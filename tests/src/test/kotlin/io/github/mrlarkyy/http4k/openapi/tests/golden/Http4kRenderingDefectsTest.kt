@@ -7,10 +7,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.http4k.contract.ContractRoute
 import org.http4k.contract.RouteMetaDsl
@@ -37,6 +39,11 @@ class Http4kRenderingDefectsTest {
         val items: List<String>,
     )
 
+    @Serializable
+    data class Entry(
+        val id: String,
+    )
+
     private val version: String =
         requireNotNull(System.getProperty("h4oa.http4k.version")) { "System property h4oa.http4k.version is not set" }
 
@@ -51,13 +58,7 @@ class Http4kRenderingDefectsTest {
 
         val document = ContractFixtures.render(OpenApiSpec.V3_0, SerializableContract.serializableRoutes())
 
-        val schemas =
-            parse(document)
-                .getValue("components")
-                .jsonObject
-                .getValue("schemas")
-                .jsonObject
-        assertEquals(expectedRequired, schemas.values.map { it.jsonObject["required"] })
+        assertEquals(expectedRequired, schemas(document).values.map { it.jsonObject["required"] })
         assertEquals(
             expectedErrors,
             validationErrors(OpenApiSpec.V3_0, document).count {
@@ -136,6 +137,101 @@ class Http4kRenderingDefectsTest {
 
         assertEquals("Cannot use an empty list to generate a schema!", failure.message)
     }
+
+    @Test
+    fun `two examples of one type at one status render oneOf branches that no value can match`() {
+        val lens = Body.auto<Entry>().toLens()
+        val routes =
+            listOf(
+                route("/a") {
+                    returning(OK, lens to Entry("1"))
+                    returning(OK, lens to Entry("2"))
+                },
+            )
+        // Neither branch requires or forbids anything the other does not, so a value matches both or neither.
+        val emptyRequired = mapOf("6.0.0.0" to """"required":[],""", "6.61.0.0" to "").getValue(version)
+        val expected =
+            listOf("1", "2").map { example ->
+                Json.parseToJsonElement(
+                    """{"type":"object",$emptyRequired"properties":{"id":{"type":"string","example":"$example"}}}""",
+                )
+            }
+
+        val branches =
+            OpenApiSpec.entries.map { spec ->
+                val document = ContractFixtures.render(spec, routes)
+                oneOfReferences(document).map { schema(document, it) }
+            }
+
+        assertEquals(listOf(expected, expected), branches)
+    }
+
+    @Test
+    fun `two examples of one type at one status reference one schema twice with KotlinxApiRenderer`() {
+        val lens = Body.auto<Entry>().toLens()
+        val routes =
+            listOf(
+                route("/a") {
+                    returning(OK, lens to Entry("1"))
+                    returning(OK, lens to Entry("2"))
+                },
+            )
+
+        val document = ContractFixtures.render(OpenApiSpec.V3_0, routes, KotlinxApiRenderer(KotlinxSerialization))
+
+        // Inherited http4k behaviour: its document assembly joins the examples of one status with oneOf.
+        assertEquals(listOf("Entry", "Entry"), oneOfReferences(document))
+    }
+
+    @Test
+    fun `example of a number property is rendered as a string`() {
+        val expected =
+            mapOf("6.0.0.0" to JsonPrimitive("1.5"), "6.61.0.0" to JsonPrimitive("1.5")).getValue(version)
+
+        val examples =
+            OpenApiSpec.entries.map { spec ->
+                val document = ContractFixtures.render(spec, SerializableContract.serializableRoutes())
+                schemas(document)
+                    .values
+                    .firstNotNullOf { it.jsonObject.getValue("properties").jsonObject["price"] }
+                    .jsonObject["example"]
+            }
+
+        assertEquals(listOf(expected, expected), examples)
+    }
+
+    private fun schemas(document: String): JsonObject =
+        parse(document)
+            .getValue("components")
+            .jsonObject
+            .getValue("schemas")
+            .jsonObject
+
+    private fun schema(
+        document: String,
+        name: String,
+    ): JsonElement = schemas(document).getValue(name)
+
+    private fun oneOfReferences(document: String): List<String> =
+        operation(document, "/a")
+            .getValue("responses")
+            .jsonObject
+            .getValue("200")
+            .jsonObject
+            .getValue("content")
+            .jsonObject
+            .getValue("application/json")
+            .jsonObject
+            .getValue("schema")
+            .jsonObject
+            .getValue("oneOf")
+            .jsonArray
+            .map {
+                it.jsonObject
+                    .getValue("\$ref")
+                    .jsonPrimitive.content
+                    .removePrefix("#/components/schemas/")
+            }
 
     private fun route(
         path: String,

@@ -64,8 +64,10 @@ this list changes with it.
 | A route without `returning` renders `"responses": {}` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | invalid document | declare a response |
 | One tag name with two descriptions is listed twice | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | tag names must be unique; the schema does not check it | one description per tag name |
 | An example holding an empty list fails with `Cannot use an empty list to generate a schema!` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | no document | non-empty lists in examples |
+| Two examples of one type at one status render a `oneOf` whose branches accept the same values (`KotlinxApiRenderer` inherits this and references one schema twice) | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | no value can match the response schema; the OpenAPI schema does not check it | one example per type and status |
+| The example of a number property is rendered as a string (`"1.5"`) | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | example contradicts its schema | `KotlinxApiRenderer`, or a body without an example |
 
-The tests assert the defective output in OpenAPI 3.0; the OpenAPI column lists every affected version.
+The OpenAPI column lists every affected version.
 
 Every golden document is validated, so an invalid rendering cannot be approved. `KotlinxApiRenderer` builds
 schemas only for examples it can read a class or object descriptor from; all other examples are delegated to http4k
