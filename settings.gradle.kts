@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "http4k-openapi-kotlinx"
 
 include(":core", ":http4k", ":tests")
-include(":samples:kotlin")
+include(":samples:java", ":samples:kotlin")
