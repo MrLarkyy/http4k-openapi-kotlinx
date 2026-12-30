@@ -1,7 +1,9 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.json.JsonElement
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Remembers which schema owns each schema name of one renderer, so a name is never shared by two different schemas when one of them comes from this renderer.
@@ -20,6 +22,9 @@ internal class DefinitionRegistry(
         val descriptor: SerialDescriptor? = null,
         val model: SchemaModel? = null,
     ) {
+        /** Default values by property, once an example has told them; no part of what makes two schemas the same. */
+        val defaults = AtomicReference<Map<String, JsonElement>>()
+
         /** Schemas that http4k rendered may share a name with different JSON: http4k itself keeps the last one. */
         fun sameAs(other: Owner): Boolean = source == other.source && (source == DELEGATED || model == other.model)
     }
@@ -46,6 +51,17 @@ internal class DefinitionRegistry(
 
     /** The model of the schema called [name], or null when this renderer did not build it. */
     fun modelOf(name: String): SchemaModel? = owners[name]?.model
+
+    /** The default values of the schema called [name], or null while no example has told them. */
+    fun defaultsOf(name: String): Map<String, JsonElement>? = owners[name]?.defaults?.get()
+
+    /** Remembers the [defaults] of the registered schema called [name]; the first ones win. */
+    fun registerDefaults(
+        name: String,
+        defaults: Map<String, JsonElement>,
+    ) {
+        owners[name]?.defaults?.compareAndSet(null, defaults)
+    }
 
     private fun register(
         name: String,

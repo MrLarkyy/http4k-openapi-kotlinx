@@ -46,8 +46,13 @@ defined once. `required` lists the properties in declaration order.
 - `Byte`, `Short` and `Int` are `integer`/`int32`, `Long` is `integer`/`int64`, `Float` is `number`/`float`, `Double`
   is `number`/`double`, `Char` is a `string` of length 1. Enums list their serial names.
 - Nullable properties use `nullable: true` in OpenAPI 3.0 and a `null` type from 3.1 on.
-- A property with a default is not `required` (the default value is not written yet), and neither is a nullable one
-  when the `Json` has `explicitNulls = false`.
+- A property with a default is not `required`, and neither is a nullable one when the `Json` has
+  `explicitNulls = false`.
+- Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
+  without the optional properties, whatever `encodeDefaults` says, so the constructors of your classes run. There is no
+  `default` when the class does not occur in any example, when decoding fails, when the value is longer than 4096
+  characters of JSON or when it is not constant (random, clock, copied from another property). A default read from the
+  environment or the current date is written as it was at that moment.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.

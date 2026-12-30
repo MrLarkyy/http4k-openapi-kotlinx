@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
 
 /**
@@ -13,5 +14,10 @@ internal data class WalkedSchema(
     data class Definition(
         val descriptor: SerialDescriptor,
         val model: SchemaModel.Object,
-    )
+    ) {
+        /** The names of the elements that may be left out of the JSON because they have a default. */
+        @OptIn(ExperimentalSerializationApi::class)
+        val optionalElements: List<String> =
+            (0 until descriptor.elementsCount).filter(descriptor::isElementOptional).map(descriptor::getElementName)
+    }
 }

@@ -1,17 +1,19 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefaultValues
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorWalker
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaModel
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
 import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -41,8 +43,17 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Supported for now: classes and objects whose properties are primitives, enums (listed by serial name) or further
  * such classes, each nullable or not. A property is `required` unless it has a default, or is nullable while the [json]
- * has `explicitNulls` off; default values are not written yet. A nullable property is written with `nullable` in
- * OpenAPI 3.0 and with a `null` type from 3.1 on. Everything else fails with an [IllegalArgumentException] that names
+ * has `explicitNulls` off. A nullable property is written with `nullable` in OpenAPI 3.0 and with a `null` type from
+ * 3.1 on.
+ *
+ * Default values come from the example, whatever `encodeDefaults` says: it is encoded, decoded again without the
+ * optional properties of one object, and the values that the constructor filled in are written as `default`. This runs
+ * the constructors and serializers of your classes. A property gets no `default` (and stays optional) when its class
+ * does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON, or when it
+ * differs between two decodings, such as a random number, the clock or a copy of another property. A default read from
+ * the environment or the current date ends up in the document as it was at that moment.
+ *
+ * Everything else fails with an [IllegalArgumentException] that names
  * the serial name and the property: lists, maps, polymorphic properties, `JsonElement` types, value classes (as
  * property or as example) and contextual serializers. A [json] with a naming strategy is rejected too.
  *
@@ -65,6 +76,7 @@ public class KotlinxApiRenderer
         private val openApi3 = OpenApi3ApiRenderer(json)
         private val walker = DescriptorWalker(explicitNulls = json.json.configuration.explicitNulls)
         private val registry = DefinitionRegistry()
+        private val defaultValues = DefaultValues(json.json)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
@@ -94,9 +106,9 @@ public class KotlinxApiRenderer
             val cached = walked[obj.javaClass]
             val schema =
                 cached
-                    ?: objectDescriptorOf(obj)?.let(walker::walk)
+                    ?: objectSerializerOf(obj)?.let { walker.walk(it.descriptor) }
                     ?: return delegate(obj, overrideDefinitionId, refModelNamePrefix)
-            val rendered = render(schema, overrideDefinitionId, refModelNamePrefix)
+            val rendered = render(obj, schema, overrideDefinitionId, refModelNamePrefix)
             if (cached == null) walked.putIfAbsent(obj.javaClass, schema)
             return rendered
         }
@@ -110,15 +122,16 @@ public class KotlinxApiRenderer
             val schemas = components["schemas"] as? JsonObject ?: return document
             val written =
                 schemas.toSortedMap().mapValues { (name, schema) ->
-                    registry.modelOf(name)?.toJson({ it }, form) ?: schema
+                    registry.modelOf(name)?.toJson({ it }, form, registry.defaultsOf(name).orEmpty()) ?: schema
                 }
             return JsonObject(root + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))))
         }
 
-        private fun objectDescriptorOf(obj: Any): SerialDescriptor? {
+        private fun objectSerializerOf(obj: Any): KSerializer<Any>? {
             if (obj is JsonElement) return null
             val serializer = json.json.serializersModule.serializerOrNull(obj.javaClass) ?: return null
-            return serializer.descriptor.takeIf { it.kind == StructureKind.CLASS || it.kind == StructureKind.OBJECT }
+            val kind = serializer.descriptor.kind
+            return serializer.takeIf { kind == StructureKind.CLASS || kind == StructureKind.OBJECT }
         }
 
         private fun delegate(
@@ -132,6 +145,7 @@ public class KotlinxApiRenderer
         }
 
         private fun render(
+            obj: Any,
             schema: WalkedSchema,
             overrideDefinitionId: String?,
             refModelNamePrefix: String?,
@@ -141,16 +155,37 @@ public class KotlinxApiRenderer
                     if (name == schema.root && overrideDefinitionId != null) overrideDefinitionId else refModelNamePrefix.orEmpty() + name,
                 )
 
-            val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
+            val models = LinkedHashMap<String, SchemaModel>(schema.definitions.size * 2)
             for ((name, definition) in schema.definitions) {
                 val documentName = documentName(name)
                 val model = definition.model.renamed(::documentName)
                 registry.register(documentName, definition.descriptor.serialName, definition.descriptor, model)
-                val json = model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD)
-                check(definitions.put(documentName, json) == null) {
+                check(models.put(documentName, model) == null) {
                     "Schema name '${SchemaNames.shorten(documentName)}' is used twice by ${SchemaNames.shorten(schema.root)}"
                 }
             }
+            resolveDefaults(obj, schema, ::documentName)
+            val definitions =
+                models.mapValuesTo(LinkedHashMap<String, JsonElement>(models.size * 2)) { (name, model) ->
+                    model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD, registry.defaultsOf(name).orEmpty())
+                }
             return factory.create(schemaRef(documentName(schema.root)), definitions)
+        }
+
+        /** Reads defaults from [obj] while a definition of [schema] with optional properties still lacks them. */
+        private fun resolveDefaults(
+            obj: Any,
+            schema: WalkedSchema,
+            documentName: (String) -> String,
+        ) {
+            val unresolved =
+                schema.definitions.any { (name, definition) ->
+                    definition.optionalElements.isNotEmpty() && registry.defaultsOf(documentName(name)) == null
+                }
+            if (!unresolved) return
+            val serializer = objectSerializerOf(obj) ?: return
+            defaultValues.probe(serializer, obj, schema).forEach { (name, defaults) ->
+                registry.registerDefaults(documentName(name), defaults)
+            }
         }
     }
