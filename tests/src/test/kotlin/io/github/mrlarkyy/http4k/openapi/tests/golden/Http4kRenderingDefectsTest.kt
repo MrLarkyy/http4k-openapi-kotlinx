@@ -44,6 +44,22 @@ class Http4kRenderingDefectsTest {
         val id: String,
     )
 
+    @Serializable
+    data class Named(
+        val name: String,
+    )
+
+    @Serializable
+    data class Extended(
+        val id: String,
+        val note: String,
+    )
+
+    private companion object {
+        const val UNEVALUATED_PATH =
+            "/paths: property '/a' is not evaluated and the schema does not allow unevaluated properties"
+    }
+
     private val version: String =
         requireNotNull(System.getProperty("h4oa.http4k.version")) { "System property h4oa.http4k.version is not set" }
 
@@ -82,27 +98,42 @@ class Http4kRenderingDefectsTest {
     @Test
     fun `route without a description renders a null description on http4k 6_0`() {
         val expectedDescription = mapOf("6.0.0.0" to JsonNull, "6.61.0.0" to null).getValue(version)
+        val nullDescription = "/paths/~1a/post/description: null found, string expected"
         val expectedErrors =
             mapOf(
-                "6.0.0.0" to listOf("/paths/~1a/post/description: null found, string expected"),
-                "6.61.0.0" to emptyList(),
+                "6.0.0.0" to listOf(listOf(nullDescription), listOf(UNEVALUATED_PATH, nullDescription)),
+                "6.61.0.0" to listOf(emptyList(), emptyList()),
             ).getValue(version)
 
-        val document = ContractFixtures.render(OpenApiSpec.V3_0, listOf(route("/a") { returning(OK) }))
+        val documents = renderAll(listOf(route("/a") { returning(OK) }))
 
-        assertEquals(expectedDescription, operation(document, "/a")["description"])
-        assertEquals(expectedErrors, validationErrors(OpenApiSpec.V3_0, document))
+        assertEquals(
+            listOf(expectedDescription, expectedDescription),
+            documents.map { (_, document) -> operation(document, "/a")["description"] },
+        )
+        assertEquals(expectedErrors, documents.map { (spec, document) -> validationErrors(spec, document) })
     }
 
     @Test
     fun `route that declares no response renders an empty responses object`() {
-        val document =
-            ContractFixtures.render(OpenApiSpec.V3_0, listOf(route("/a") { description = "No response declared." }))
+        val noResponses = "/paths/~1a/post/responses: must have at least 1 properties"
 
-        assertEquals(JsonObject(emptyMap()), operation(document, "/a")["responses"])
+        val documents = renderAll(listOf(route("/a") { description = "No response declared." }))
+
         assertEquals(
-            listOf("/paths/~1a/post/responses: must have at least 1 properties"),
-            validationErrors(OpenApiSpec.V3_0, document),
+            listOf(JsonObject(emptyMap()), JsonObject(emptyMap())),
+            documents.map { (_, document) -> operation(document, "/a")["responses"] },
+        )
+        assertEquals(
+            listOf(
+                listOf(noResponses),
+                listOf(
+                    UNEVALUATED_PATH,
+                    noResponses,
+                    "/paths/~1a/post/responses: required property 'default' not found",
+                ),
+            ),
+            documents.map { (spec, document) -> validationErrors(spec, document) },
         )
     }
 
@@ -117,15 +148,18 @@ class Http4kRenderingDefectsTest {
                 }
             }
 
-        val document = ContractFixtures.render(OpenApiSpec.V3_0, routes)
+        val documents = renderAll(routes)
 
         val expected =
             buildJsonArray {
                 add(tag("t", "one"))
                 add(tag("t", "two"))
             }
-        assertEquals(expected, parse(document).getValue("tags").jsonArray)
-        OpenApiValidator.validate(OpenApiSpec.V3_0, document)
+        assertEquals(listOf(expected, expected), documents.map { (_, document) -> parse(document)["tags"] })
+        assertEquals(
+            listOf(emptyList(), emptyList()),
+            documents.map { (spec, document) -> validationErrors(spec, document) },
+        )
     }
 
     @Test
@@ -133,9 +167,13 @@ class Http4kRenderingDefectsTest {
         val lens = Body.auto<Shelf>().toLens()
         val routes = listOf(route("/a") { receiving(lens to Shelf(emptyList())) })
 
-        val failure = assertFailsWith<Exception> { ContractFixtures.render(OpenApiSpec.V3_0, routes) }
+        val failures =
+            OpenApiSpec.entries.map { spec ->
+                assertFailsWith<Exception> { ContractFixtures.render(spec, routes) }.message
+            }
 
-        assertEquals("Cannot use an empty list to generate a schema!", failure.message)
+        val message = "Cannot use an empty list to generate a schema!"
+        assertEquals(listOf(message, message), failures)
     }
 
     @Test
@@ -149,38 +187,116 @@ class Http4kRenderingDefectsTest {
                 },
             )
         // Neither branch requires or forbids anything the other does not, so a value matches both or neither.
-        val emptyRequired = mapOf("6.0.0.0" to """"required":[],""", "6.61.0.0" to "").getValue(version)
-        val expected =
-            listOf("1", "2").map { example ->
-                Json.parseToJsonElement(
-                    """{"type":"object",$emptyRequired"properties":{"id":{"type":"string","example":"$example"}}}""",
-                )
-            }
+        val expected = listOf(stockBranch("id", "1"), stockBranch("id", "2"))
 
         val branches =
-            OpenApiSpec.entries.map { spec ->
-                val document = ContractFixtures.render(spec, routes)
-                oneOfReferences(document).map { schema(document, it) }
+            renderAll(routes).map { (_, document) ->
+                responseReferences(document).map { schema(document, it) }
             }
 
         assertEquals(listOf(expected, expected), branches)
     }
 
     @Test
-    fun `two examples of one type at one status reference one schema twice with KotlinxApiRenderer`() {
+    fun `two types at one status render oneOf branches that accept each other's examples`() {
+        val entry = Body.auto<Entry>().toLens()
+        val named = Body.auto<Named>().toLens()
+        val routes =
+            listOf(
+                route("/a") {
+                    returning(OK, entry to Entry("1"))
+                    returning(OK, named to Named("n"))
+                },
+            )
+        val expected = listOf(stockBranch("id", "1"), stockBranch("name", "n"))
+
+        val branches =
+            renderAll(routes).map { (_, document) ->
+                responseReferences(document).map { schema(document, it) }
+            }
+
+        assertEquals(listOf(expected, expected), branches)
+    }
+
+    @Test
+    fun `several request body examples render oneOf branches that accept each other's examples`() {
+        val entry = Body.auto<Entry>().toLens()
+        val named = Body.auto<Named>().toLens()
+        val oneType =
+            route("/a") {
+                receiving(entry to Entry("1"))
+                receiving(entry to Entry("2"))
+            }
+        val twoTypes =
+            route("/a") {
+                receiving(entry to Entry("1"))
+                receiving(named to Named("n"))
+            }
+        val expectedOneType = listOf(stockBranch("id", "1"), stockBranch("id", "2"))
+        val expectedTwoTypes = listOf(stockBranch("id", "1"), stockBranch("name", "n"))
+
+        val branches =
+            listOf(oneType, twoTypes).flatMap { route ->
+                renderAll(listOf(route)).map { (_, document) ->
+                    requestReferences(document).map { schema(document, it) }
+                }
+            }
+
+        assertEquals(listOf(expectedOneType, expectedOneType, expectedTwoTypes, expectedTwoTypes), branches)
+    }
+
+    @Test
+    fun `two examples of one type reference one schema twice with KotlinxApiRenderer`() {
         val lens = Body.auto<Entry>().toLens()
         val routes =
             listOf(
                 route("/a") {
+                    receiving(lens to Entry("1"))
+                    receiving(lens to Entry("2"))
                     returning(OK, lens to Entry("1"))
                     returning(OK, lens to Entry("2"))
                 },
             )
 
-        val document = ContractFixtures.render(OpenApiSpec.V3_0, routes, KotlinxApiRenderer(KotlinxSerialization))
+        val documents = renderAll(routes, KotlinxApiRenderer(KotlinxSerialization))
 
-        // Inherited http4k behaviour: its document assembly joins the examples of one status with oneOf.
-        assertEquals(listOf("Entry", "Entry"), oneOfReferences(document))
+        // Inherited http4k behaviour: its document assembly joins the examples of one body with oneOf.
+        val twice = listOf("Entry", "Entry")
+        assertEquals(
+            listOf(twice, twice, twice, twice),
+            documents.flatMap { (_, document) -> listOf(requestReferences(document), responseReferences(document)) },
+        )
+    }
+
+    @Test
+    fun `two types are kept apart by KotlinxApiRenderer only through their required properties`() {
+        val entry = Body.auto<Entry>().toLens()
+        val named = Body.auto<Named>().toLens()
+        val extended = Body.auto<Extended>().toLens()
+        val routes =
+            listOf(
+                route("/a") {
+                    // Neither example has what the other type requires.
+                    receiving(entry to Entry("1"))
+                    receiving(named to Named("n"))
+                    // The Extended example has everything Entry requires, so it matches both branches.
+                    returning(OK, entry to Entry("1"))
+                    returning(OK, extended to Extended("2", "x"))
+                },
+            )
+
+        val documents = renderAll(routes, KotlinxApiRenderer(KotlinxSerialization))
+
+        val apart = listOf(required("id"), required("name"))
+        val overlapping = listOf(required("id"), required("id", "note"))
+        assertEquals(
+            listOf(apart, overlapping, apart, overlapping),
+            documents.flatMap { (_, document) ->
+                listOf(requestReferences(document), responseReferences(document)).map { references ->
+                    references.map { schema(document, it).jsonObject["required"] }
+                }
+            },
+        )
     }
 
     @Test
@@ -212,12 +328,41 @@ class Http4kRenderingDefectsTest {
         name: String,
     ): JsonElement = schemas(document).getValue(name)
 
-    private fun oneOfReferences(document: String): List<String> =
-        operation(document, "/a")
-            .getValue("responses")
-            .jsonObject
-            .getValue("200")
-            .jsonObject
+    /** A schema as http4k builds it for an example with one string property: nothing is required of a value. */
+    private fun stockBranch(
+        property: String,
+        example: String,
+    ): JsonElement {
+        val emptyRequired = mapOf("6.0.0.0" to """"required":[],""", "6.61.0.0" to "").getValue(version)
+        return Json.parseToJsonElement(
+            """{"type":"object",$emptyRequired"properties":{"$property":{"type":"string","example":"$example"}}}""",
+        )
+    }
+
+    private fun required(vararg names: String): JsonElement = JsonArray(names.map { JsonPrimitive(it) })
+
+    private fun renderAll(routes: List<ContractRoute>): List<Pair<OpenApiSpec, String>> =
+        OpenApiSpec.entries.map { it to ContractFixtures.render(it, routes) }
+
+    private fun renderAll(
+        routes: List<ContractRoute>,
+        renderer: KotlinxApiRenderer,
+    ): List<Pair<OpenApiSpec, String>> = OpenApiSpec.entries.map { it to ContractFixtures.render(it, routes, renderer) }
+
+    private fun requestReferences(document: String): List<String> =
+        oneOfReferences(operation(document, "/a").getValue("requestBody").jsonObject)
+
+    private fun responseReferences(document: String): List<String> =
+        oneOfReferences(
+            operation(document, "/a")
+                .getValue("responses")
+                .jsonObject
+                .getValue("200")
+                .jsonObject,
+        )
+
+    private fun oneOfReferences(body: JsonObject): List<String> =
+        body
             .getValue("content")
             .jsonObject
             .getValue("application/json")
