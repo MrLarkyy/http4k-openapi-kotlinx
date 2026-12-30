@@ -131,6 +131,18 @@ class DefaultValuesTest {
     ) : Shape
 
     @Serializable
+    @SerialName("dot")
+    data object Dot : Shape
+
+    @Serializable
+    data class Outline(
+        val shape: Shape,
+        val frame: Shape?,
+        val round: Boolean = shape is Circle,
+        val framed: Boolean = frame != null,
+    )
+
+    @Serializable
     data class Canvas(
         val shape: Shape,
         val caption: String = shape.toString(),
@@ -142,6 +154,14 @@ class DefaultValuesTest {
 
         assertEquals(parse("""{"type":"string","default":"cm"}"""), property(schemas, "circle", "unit"))
         assertEquals(parse("""{"type":"string"}"""), property(schemas, "Canvas", "caption"))
+    }
+
+    @Test
+    fun `a default read from the subclass or the presence of a polymorphic value is left out`() {
+        val schemas = definitions(KotlinxApiRenderer(), Outline(Circle(1), frame = null))
+
+        assertEquals(parse("""{"type":"boolean"}"""), property(schemas, "Outline", "round"))
+        assertEquals(parse("""{"type":"boolean"}"""), property(schemas, "Outline", "framed"))
     }
 
     @Test

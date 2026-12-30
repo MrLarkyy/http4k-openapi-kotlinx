@@ -16,7 +16,8 @@ import kotlinx.serialization.json.booleanOrNull
 
 /**
  * Other JSON values for an encoded value, to tell whether a default is read from it. Lists and maps change their size
- * and their first and last entries, objects their properties, and a null or an empty collection gets a value.
+ * and their first and last entries, objects their properties, polymorphic values their subclass, and a null or an empty
+ * collection gets a value.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class ExampleVariants(
@@ -86,8 +87,23 @@ internal class ExampleVariants(
         depth: Int,
     ): List<JsonElement> {
         val subclass = polymorphic.subclassOf(base, value) ?: return emptyList()
-        return ofObject(subclass, value, depth)
+        val other = samplePolymorphic(base, 0, except = subclass.serialName)
+        return listOfNotNull(other) + ofObject(subclass, value, depth)
     }
+
+    private fun samplePolymorphic(
+        base: SerialDescriptor,
+        depth: Int,
+        except: String? = null,
+    ): JsonObject? =
+        polymorphic
+            .subclasses(base)
+            .filter { it.serialName != except }
+            .firstNotNullOfOrNull { subclass ->
+                sampleObject(subclass, depth)?.let {
+                    JsonObject(it + (polymorphic.discriminator(base) to JsonPrimitive(subclass.serialName)))
+                }
+            }
 
     private fun ofObject(
         type: SerialDescriptor,
@@ -146,6 +162,7 @@ internal class ExampleVariants(
             StructureKind.LIST -> JsonArray(emptyList())
             StructureKind.MAP -> JsonObject(emptyMap())
             StructureKind.CLASS, StructureKind.OBJECT -> sampleObject(type, depth)
+            is PolymorphicKind -> samplePolymorphic(type, depth)
             else -> null
         }
 
