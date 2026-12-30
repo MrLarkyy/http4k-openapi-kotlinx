@@ -58,8 +58,10 @@ internal object ReadmeSnippets {
         return problems
     }
 
-    private fun isIndented(line: String): Boolean =
-        line.startsWith("    ") || line.takeWhile { it == ' ' || it == '\t' }.contains('\t')
+    private fun isIndented(line: String): Boolean {
+        val indent = line.takeWhile { it == ' ' || it == '\t' }
+        return line.startsWith("    ") || '\t' in indent
+    }
 
     /** The run of backticks or tildes that opens a fenced block on [line], if it opens one. */
     private fun fenceOf(line: String): String? {
