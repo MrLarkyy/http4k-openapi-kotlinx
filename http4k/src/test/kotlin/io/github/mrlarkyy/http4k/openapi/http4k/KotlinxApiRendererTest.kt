@@ -5,7 +5,11 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaFixtures
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.node
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +41,43 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalSerializationApi::class)
 class KotlinxApiRendererTest {
+    @Serializable
+    sealed interface Payment
+
+    @Serializable
+    @SerialName("cash")
+    data class Cash(
+        val amount: Int,
+    ) : Payment
+
+    @Serializable
+    @SerialName("card")
+    data class Card(
+        val last4: String,
+    ) : Payment
+
+    @Serializable
+    data class Till(
+        val payment: Payment,
+    )
+
+    @Serializable
+    @JsonClassDiscriminator("tag")
+    sealed interface Tagged
+
+    @Serializable
+    @SerialName("alias")
+    data class Alias(
+        val name: String,
+    ) : Tagged
+
+    @Serializable
+    data class Named(
+        val value: Tagged,
+    )
+
     private val subject = KotlinxApiRenderer(KotlinxSerialization)
     private val http4k = OpenApi3ApiRenderer(KotlinxSerialization)
     private val item = SchemaFixtures.Item("a", 1, 2L, 1.5, true, SchemaFixtures.Inner("x"))
@@ -237,6 +277,60 @@ class KotlinxApiRendererTest {
     }
 
     @OptIn(ExperimentalSerializationApi::class)
+    @Test
+    fun `a sealed property is a choice of one variant per subclass under the configured discriminator`() {
+        val renderer = KotlinxApiRenderer(ConfigurableKotlinxSerialization(json = { classDiscriminator = "kind" }))
+
+        val schema = renderer.toSchema(Till(Cash(1)), null, null)
+
+        assertEquals(
+            parse(
+                """
+                {"oneOf":[{"${'$'}ref":"#/components/schemas/Payment_card"},{"${'$'}ref":"#/components/schemas/Payment_cash"}],
+                 "discriminator":{"propertyName":"kind","mapping":{
+                   "card":"#/components/schemas/Payment_card","cash":"#/components/schemas/Payment_cash"}}}
+                """.trimIndent(),
+            ),
+            JsonSchemaAccess.definitions(schema).getValue("Payment"),
+        )
+        assertEquals(
+            parse(
+                """
+                {"allOf":[{"${'$'}ref":"#/components/schemas/cash"},
+                 {"type":"object","properties":{"kind":{"type":"string","enum":["cash"]}},"required":["kind"]}]}
+                """.trimIndent(),
+            ),
+            JsonSchemaAccess.definitions(schema).getValue("Payment_cash"),
+        )
+    }
+
+    @Test
+    fun `the discriminator of the base class wins over the configured one`() {
+        val renderer = KotlinxApiRenderer(ConfigurableKotlinxSerialization(json = { classDiscriminator = "kind" }))
+
+        val schema = renderer.toSchema(Named(Alias("a")), null, null)
+
+        val discriminator =
+            JsonSchemaAccess
+                .definitions(schema)
+                .getValue("Tagged")
+                .jsonObject
+                .getValue("discriminator")
+        assertEquals(parse("""{"propertyName":"tag","mapping":{"alias":"#/components/schemas/Tagged_alias"}}"""), discriminator)
+    }
+
+    @Test
+    fun `a json that puts a discriminator on every class is rejected`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                KotlinxApiRenderer(
+                    ConfigurableKotlinxSerialization(json = { classDiscriminatorMode = ClassDiscriminatorMode.ALL_JSON_OBJECTS }),
+                )
+            }
+
+        assertTrue(failure.message.orEmpty().contains("ALL_JSON_OBJECTS"), failure.message)
+    }
+
     @Test
     fun `a json with a naming strategy is rejected`() {
         val snakeCase = ConfigurableKotlinxSerialization(json = { namingStrategy = JsonNamingStrategy.SnakeCase })

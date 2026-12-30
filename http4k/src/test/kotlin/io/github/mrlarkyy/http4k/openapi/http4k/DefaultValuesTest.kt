@@ -120,6 +120,30 @@ class DefaultValuesTest {
         val differs: Int = 3,
     )
 
+    @Serializable
+    sealed interface Shape
+
+    @Serializable
+    @SerialName("circle")
+    data class Circle(
+        val radius: Int,
+        val unit: String = "cm",
+    ) : Shape
+
+    @Serializable
+    data class Canvas(
+        val shape: Shape,
+        val caption: String = shape.toString(),
+    )
+
+    @Test
+    fun `a default of a sealed subclass is found and one read from that subclass is left out`() {
+        val schemas = definitions(KotlinxApiRenderer(), Canvas(Circle(1, "mm")))
+
+        assertEquals(parse("""{"type":"string","default":"cm"}"""), property(schemas, "circle", "unit"))
+        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Canvas", "caption"))
+    }
+
     @Test
     fun `defaults are the constructor values whatever the example holds and the format encodes`() {
         val example = Settings("a", limit = 99, label = "set", size = Size.SMALL, nested = Nested(8))

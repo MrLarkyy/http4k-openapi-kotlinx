@@ -1,6 +1,7 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.booleanOrNull
 @OptIn(ExperimentalSerializationApi::class)
 internal class ExampleVariants(
     private val maxDepth: Int,
+    private val polymorphic: PolymorphicDescriptors,
 ) {
     /**
      * Replacements for [value] of [descriptor], none when there is no other value to offer. The first changes as much as
@@ -36,6 +38,7 @@ internal class ExampleVariants(
         return when {
             type.kind == StructureKind.LIST && value is JsonArray -> ofList(type, value, depth)
             type.kind == StructureKind.MAP && value is JsonObject -> ofMap(type, value, depth)
+            type.kind is PolymorphicKind && value is JsonObject -> ofSubclass(type, value, depth)
             value is JsonObject -> ofObject(type, value, depth)
             value is JsonPrimitive -> listOfNotNull(ofPrimitive(type, value))
             else -> emptyList()
@@ -74,6 +77,16 @@ internal class ExampleVariants(
         val added = ofPrimitive(keys, JsonPrimitive(first))?.content
         if (added != null && added !in grown) grown[added] = grown.getValue(first)
         return listOf(JsonObject(grown), JsonObject(emptyMap()))
+    }
+
+    // The discriminator is no element of the subclass, so it stays as it is.
+    private fun ofSubclass(
+        base: SerialDescriptor,
+        value: JsonObject,
+        depth: Int,
+    ): List<JsonElement> {
+        val subclass = polymorphic.subclassOf(base, value) ?: return emptyList()
+        return ofObject(subclass, value, depth)
     }
 
     private fun ofObject(

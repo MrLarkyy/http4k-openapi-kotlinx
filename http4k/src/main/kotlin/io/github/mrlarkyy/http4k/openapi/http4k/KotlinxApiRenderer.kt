@@ -15,6 +15,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.serializerOrNull
@@ -41,8 +42,11 @@ import java.util.concurrent.ConcurrentHashMap
  * by http4k), rendering fails with an [IllegalStateException] instead of one schema silently overwriting the other.
  * Two different schemas that were both rendered by http4k keep http4k's behaviour: the last one wins.
  *
- * Supported for now: classes and objects whose properties are primitives, enums (listed by serial name) or further
- * such classes, each nullable or not. A property is `required` unless it has a default, or is nullable while the [json]
+ * Supported for now: classes and objects whose properties are primitives, enums (listed by serial name), further such
+ * classes or sealed and open polymorphic types, each nullable or not. A polymorphic type is a `oneOf` with a
+ * `discriminator` and its `mapping`; each subclass appears as the schema `<Base>_<Subclass>`, which adds the
+ * discriminator property to the subclass schema. The discriminator is named by `JsonClassDiscriminator`, else by the
+ * `classDiscriminator` of the [json]; open subclasses are the ones registered in its serializers module. A property is `required` unless it has a default, or is nullable while the [json]
  * has `explicitNulls` off. A nullable property is written with `nullable` in OpenAPI 3.0 and with a `null` type from
  * 3.1 on.
  *
@@ -55,8 +59,11 @@ import java.util.concurrent.ConcurrentHashMap
  * the environment or the current date ends up in the document as it was at that moment.
  *
  * Everything else fails with an [IllegalArgumentException] that names
- * the serial name and the property: lists, maps, polymorphic properties, `JsonElement` types, value classes (as
- * property or as example) and contextual serializers. A [json] with a naming strategy is rejected too.
+ * the serial name and the property: lists, maps, `JsonElement` types, value classes (as
+ * property or as example) and contextual serializers. So do a polymorphic type without registered subclasses, with a
+ * subclass that is no class or object or has a property named like the discriminator, or with `useArrayPolymorphism`
+ * or `classDiscriminatorMode = NONE`. A [json] with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS`
+ * is rejected too.
  *
  * Examples that this renderer cannot read a descriptor from, such as JSON elements, strings, numbers, generic classes
  * or types without a class or object descriptor, are rendered by http4k's [OpenApi3ApiRenderer] as without this
@@ -75,7 +82,7 @@ public class KotlinxApiRenderer
         private val json: ConfigurableKotlinxSerialization = KotlinxSerialization,
     ) : ApiRenderer<Api<JsonElement>, JsonElement> {
         private val openApi3 = OpenApi3ApiRenderer(json)
-        private val walker = DescriptorWalker(explicitNulls = json.json.configuration.explicitNulls)
+        private val walker = DescriptorWalker(json.json)
         private val registry = DefinitionRegistry()
         private val defaultValues = DefaultValues(json.json)
         private val factory = JsonSchemaFactory.resolve()
@@ -88,6 +95,10 @@ public class KotlinxApiRenderer
         init {
             require(json.json.configuration.namingStrategy == null) {
                 "KotlinxApiRenderer does not support a Json with a namingStrategy yet"
+            }
+            // It also puts a discriminator on plain classes, which the schemas would not have.
+            require(json.json.configuration.classDiscriminatorMode != ClassDiscriminatorMode.ALL_JSON_OBJECTS) {
+                "KotlinxApiRenderer does not support classDiscriminatorMode ALL_JSON_OBJECTS"
             }
         }
 

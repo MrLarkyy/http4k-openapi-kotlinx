@@ -127,6 +127,26 @@ internal object SchemaFixtures {
         val shape: Shape,
     )
 
+    interface Unregistered
+
+    @Serializable
+    data class WithOpen(
+        val shape: Unregistered,
+    )
+
+    @Serializable
+    sealed interface Clashing
+
+    @Serializable
+    data class Typed(
+        val type: String,
+    ) : Clashing
+
+    @Serializable
+    data class WithClash(
+        val shape: Clashing,
+    )
+
     @Serializable
     @SerialName("shop.Order Item!")
     data class Renamed(

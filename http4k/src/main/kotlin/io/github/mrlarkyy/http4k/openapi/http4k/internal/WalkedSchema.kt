@@ -13,11 +13,15 @@ internal data class WalkedSchema(
     /** One named schema together with the descriptor it came from. */
     data class Definition(
         val descriptor: SerialDescriptor,
-        val model: SchemaModel.Object,
+        val model: SchemaModel,
     ) {
-        /** The names of the elements that may be left out of the JSON because they have a default. */
+        /** The names of the elements of an object that may be left out of the JSON because they have a default. */
         @OptIn(ExperimentalSerializationApi::class)
         val optionalElements: List<String> =
-            (0 until descriptor.elementsCount).filter(descriptor::isElementOptional).map(descriptor::getElementName)
+            if (model is SchemaModel.Object) {
+                (0 until descriptor.elementsCount).filter(descriptor::isElementOptional).map(descriptor::getElementName)
+            } else {
+                emptyList()
+            }
     }
 }

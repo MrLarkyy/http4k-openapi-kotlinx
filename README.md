@@ -54,13 +54,19 @@ defined once. `required` lists the properties in declaration order.
   characters of JSON or when it is not constant (random, clock, copied from another property, or different in two
   classes that share one schema). A default read from the
   environment or the current date is written as it was at that moment.
+- Sealed and open polymorphic properties are a `oneOf` with a `discriminator` and its `mapping`, one schema
+  `<Base>_<Subclass>` per concrete subclass, which adds the discriminator property to the subclass schema. The
+  discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses
+  are the ones registered in its `serializersModule`.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
 Everything else throws an `IllegalArgumentException` that names the serial name and the property: collections, maps,
-polymorphic properties, `JsonElement` types, value classes (as a property or as the example) and contextual
-serializers. These are planned. A `Json` with a naming strategy is rejected too. Two different schemas that would get one name throw an
+`JsonElement` types, value classes (as a property or as the example) and contextual serializers. These are planned. So
+does a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
+named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`. A `Json` with a naming
+strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas that would get one name throw an
 `IllegalStateException` instead of overwriting each other when at least one of them comes from this renderer, also if
 the other was rendered by http4k. Two different schemas that http4k rendered alone keep http4k's behaviour (the last
 one wins).

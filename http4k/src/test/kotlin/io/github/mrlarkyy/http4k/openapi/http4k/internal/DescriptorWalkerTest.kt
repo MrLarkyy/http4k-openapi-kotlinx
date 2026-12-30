@@ -10,9 +10,12 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.descriptors.buildSerialDescriptor
+import kotlinx.serialization.json.ClassDiscriminatorMode
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalSerializationApi::class, InternalSerializationApi::class)
@@ -24,13 +27,13 @@ class DescriptorWalkerTest {
         val walked = walker.walk(Item.serializer().descriptor)
 
         assertEquals("Item", walked.root)
-        val item = walked.definitions.getValue("Item").model
+        val item = modelOf(walked, "Item")
         assertEquals(listOf("name", "count", "big", "price", "ok", "inner"), item.properties.keys.toList())
         assertEquals(property(SchemaModel.Ref("Inner")), item.properties["inner"])
         assertEquals(item.properties.keys.toList(), item.required)
         assertEquals(
             SchemaModel.Object(mapOf("id" to property(SchemaModel.Primitive("string"))), listOf("id")),
-            walked.definitions.getValue("Inner").model,
+            modelOf(walked, "Inner"),
         )
     }
 
@@ -64,7 +67,7 @@ class DescriptorWalkerTest {
 
     @Test
     fun `nullable properties are not required without explicit nulls`() {
-        val walked = DescriptorWalker(explicitNulls = false).walk(SchemaFixtures.Presence.serializer().descriptor)
+        val walked = DescriptorWalker(Json { explicitNulls = false }).walk(SchemaFixtures.Presence.serializer().descriptor)
 
         assertEquals(listOf("plain"), modelOf(walked, "Presence").required)
     }
@@ -116,7 +119,7 @@ class DescriptorWalkerTest {
         val walked = walker.walk(SchemaFixtures.Recursive.serializer().descriptor)
 
         assertEquals(listOf("Recursive"), walked.definitions.keys.toList())
-        val model = walked.definitions.getValue("Recursive").model
+        val model = modelOf(walked, "Recursive")
         assertEquals(property(SchemaModel.Ref("Recursive")), model.properties["self"])
     }
 
@@ -137,12 +140,37 @@ class DescriptorWalkerTest {
                     "kotlinx.serialization.json.JsonElement",
                 ),
                 Triple(SchemaFixtures.WithInline.serializer(), "WithInline.id", "inline CLASS"),
-                Triple(SchemaFixtures.WithSealed.serializer(), "WithSealed.shape", "SEALED"),
             )
 
         for ((serializer, location, kind) in cases) {
             val failure = assertFailsWith<IllegalArgumentException>(location) { walker.walk(serializer.descriptor) }
             assertTrue(failure.message.orEmpty().contains("$location: $kind not supported yet"), failure.message)
+        }
+    }
+
+    @Test
+    fun `a polymorphic property that cannot be told apart fails naming its path`() {
+        val cases: List<Triple<DescriptorWalker, KSerializer<*>, String>> =
+            listOf(
+                Triple(walker, SchemaFixtures.WithSealed.serializer(), "has no registered subclasses"),
+                Triple(walker, SchemaFixtures.WithOpen.serializer(), "has no registered subclasses"),
+                Triple(walker, SchemaFixtures.WithClash.serializer(), "named like the discriminator 'type'"),
+                Triple(
+                    DescriptorWalker(Json { useArrayPolymorphism = true }),
+                    SchemaFixtures.WithSealed.serializer(),
+                    "useArrayPolymorphism is not supported",
+                ),
+                Triple(
+                    DescriptorWalker(Json { classDiscriminatorMode = ClassDiscriminatorMode.NONE }),
+                    SchemaFixtures.WithSealed.serializer(),
+                    "classDiscriminatorMode NONE is not supported",
+                ),
+            )
+
+        for ((walker, serializer, reason) in cases) {
+            val failure = assertFailsWith<IllegalArgumentException>(reason) { walker.walk(serializer.descriptor) }
+            val message = failure.message.orEmpty()
+            assertTrue(message.contains(".shape: ") && message.contains(reason), message)
         }
     }
 
@@ -228,7 +256,7 @@ class DescriptorWalkerTest {
     private fun modelOf(
         walked: WalkedSchema,
         name: String,
-    ): SchemaModel.Object = walked.definitions.getValue(name).model
+    ): SchemaModel.Object = assertIs<SchemaModel.Object>(walked.definitions.getValue(name).model)
 
     private fun chain(length: Int): SerialDescriptor {
         var next: SerialDescriptor =

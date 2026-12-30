@@ -9,10 +9,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with primitive (with
-  `format`), enum and nested class (as `$ref`) properties, nullable ones in the form of the document's OpenAPI version,
+  `format`), enum, nested class (as `$ref`) and sealed or open polymorphic (`oneOf` with a `discriminator`) properties, nullable ones in the form of the document's OpenAPI version,
   and leaves optional properties out of `required`, writing their constant default values, read from the body's
-  example, as `default`; other constructs (collections, maps, polymorphism, `JsonElement`
-  types, value classes and so on) fail with an `IllegalArgumentException` naming the
+  example, as `default`; other constructs (collections, maps, `JsonElement`
+  types, value classes and so on), polymorphism that cannot be described (no registered subclasses, array polymorphism) fail with an `IllegalArgumentException` naming the
   serial name and the property, and two different schemas with one name fail with an `IllegalStateException` when at
   least one of them comes from this renderer (two that http4k rendered keep http4k's behaviour). Examples
   without a class or object descriptor, such as JSON elements, are rendered by http4k. Use one renderer per contract.

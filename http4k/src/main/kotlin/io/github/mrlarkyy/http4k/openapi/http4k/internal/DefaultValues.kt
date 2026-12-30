@@ -18,7 +18,8 @@ internal class DefaultValues(
     json: Json,
     private val maxDepth: Int = DescriptorWalker.MAX_DEPTH,
 ) {
-    private val variants = ExampleVariants(maxDepth)
+    private val polymorphic = PolymorphicDescriptors(json)
+    private val variants = ExampleVariants(maxDepth, polymorphic)
 
     // The format of the contract may leave defaults and nulls out, which would hide them here.
     private val json =
@@ -61,11 +62,18 @@ internal class DefaultValues(
         found: MutableMap<String, Occurrence>,
     ) {
         val definition = schema.definitions.getValue(name)
+        val model = definition.model
+        if (model is SchemaModel.OneOf) {
+            val subclass = polymorphic.subclassOf(definition.descriptor, value)?.serialName
+            val variant = model.mapping[subclass]?.let { schema.definitions.getValue(it).model } as? SchemaModel.Variant
+            if (variant != null) find(schema, variant.ref, value, path, found)
+            return
+        }
         if (name !in found && definition.optionalElements.isNotEmpty()) {
             found[name] = Occurrence(definition, value, path)
         }
-        if (path.size >= maxDepth) return
-        for ((property, use) in definition.model.properties) {
+        if (model !is SchemaModel.Object || path.size >= maxDepth) return
+        for ((property, use) in model.properties) {
             val ref = use.schema as? SchemaModel.Ref ?: continue
             val child = value[property] as? JsonObject ?: continue
             find(schema, ref.name, child, path + property, found)
