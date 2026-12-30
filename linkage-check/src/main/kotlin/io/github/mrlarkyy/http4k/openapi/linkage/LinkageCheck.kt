@@ -8,12 +8,19 @@ import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
+import java.lang.reflect.Field
+import java.lang.reflect.Member
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /**
- * Checks that the classes and members a compiled class refers to exist on the running classpath, and that
- * it implements the abstract methods of the supertypes it extends.
- * Resolution is by owner, name and exact descriptor, as the JVM links them; access flags are not checked.
+ * Checks that the classes and members a compiled class refers to exist on the running classpath and are
+ * accessible to it, and that it implements the abstract methods of the supertypes it extends.
+ * Resolution is by owner, name and exact descriptor, as the JVM links them.
+ *
+ * Limit: Kotlin `internal` is public in bytecode. A member that turns from public to internal is only found
+ * when the compiler mangles its name (it is then missing); for classes, constructors and fields the change is
+ * not reported, and the JVM does not reject the access either.
  */
 object LinkageCheck {
     private const val ASM_API = Opcodes.ASM9
@@ -23,6 +30,16 @@ object LinkageCheck {
     fun references(
         classBytes: ByteArray,
         ownerPrefixes: List<String>,
+    ): Set<MemberReference> = scan(classBytes, ownerPrefixes, LinkedHashSet())
+
+    /**
+     * Returns every reference and adds to [accessChecked] those the JVM access-checks: all but the classes named
+     * only in field or method descriptors and `throws` clauses.
+     */
+    private fun scan(
+        classBytes: ByteArray,
+        ownerPrefixes: List<String>,
+        accessChecked: MutableSet<MemberReference>,
     ): Set<MemberReference> {
         val found = LinkedHashSet<MemberReference>()
 
@@ -31,30 +48,39 @@ object LinkageCheck {
             name: String,
             descriptor: String,
             kind: MemberReference.Kind,
+            checked: Boolean = true,
         ) {
             if (ownerPrefixes.any { owner.startsWith(it) }) {
-                found += MemberReference(owner, name, descriptor, kind)
+                val reference = MemberReference(owner, name, descriptor, kind)
+                found += reference
+                if (checked) accessChecked += reference
             }
         }
 
-        fun addType(type: Type) {
+        fun addType(
+            type: Type,
+            checked: Boolean = true,
+        ) {
             when (type.sort) {
                 Type.ARRAY -> {
-                    addType(type.elementType)
+                    addType(type.elementType, checked)
                 }
 
                 Type.OBJECT -> {
-                    add(type.internalName, "", "", MemberReference.Kind.CLASS)
+                    add(type.internalName, "", "", MemberReference.Kind.CLASS, checked)
                 }
 
                 Type.METHOD -> {
-                    type.argumentTypes.forEach(::addType)
-                    addType(type.returnType)
+                    type.argumentTypes.forEach { addType(it, checked) }
+                    addType(type.returnType, checked)
                 }
             }
         }
 
-        fun addClass(internalName: String) = addType(Type.getObjectType(internalName))
+        fun addClass(
+            internalName: String,
+            checked: Boolean = true,
+        ) = addType(Type.getObjectType(internalName), checked)
 
         fun addHandle(handle: Handle) {
             val kind =
@@ -125,7 +151,10 @@ object LinkageCheck {
                 ) = addType(Type.getType(descriptor))
 
                 override fun visitLdcInsn(value: Any?) {
-                    if (value is Type) addType(value)
+                    when (value) {
+                        is Type -> addType(value)
+                        is Handle -> addHandle(value)
+                    }
                 }
 
                 override fun visitTryCatchBlock(
@@ -149,7 +178,7 @@ object LinkageCheck {
                     interfaces: Array<out String>?,
                 ) {
                     if (superName != null) addClass(superName)
-                    interfaces?.forEach(::addClass)
+                    interfaces?.forEach { addClass(it) }
                 }
 
                 override fun visitField(
@@ -159,7 +188,7 @@ object LinkageCheck {
                     signature: String?,
                     value: Any?,
                 ): FieldVisitor? {
-                    addType(Type.getType(descriptor))
+                    addType(Type.getType(descriptor), checked = false)
                     return null
                 }
 
@@ -170,8 +199,8 @@ object LinkageCheck {
                     signature: String?,
                     exceptions: Array<out String>?,
                 ): MethodVisitor {
-                    addType(Type.getMethodType(descriptor))
-                    exceptions?.forEach(::addClass)
+                    addType(Type.getMethodType(descriptor), checked = false)
+                    exceptions?.forEach { addClass(it, checked = false) }
                     return methodVisitor
                 }
             },
@@ -189,19 +218,53 @@ object LinkageCheck {
         val reportedClasses = HashSet<String>()
         val loaded = HashMap<String, Class<*>?>()
         for (reference in references) {
-            val type =
-                loaded.getOrPut(reference.owner) {
-                    try {
-                        Class.forName(reference.owner.replace('/', '.'), false, classLoader)
-                    } catch (_: ClassNotFoundException) {
-                        null
-                    } catch (_: LinkageError) {
-                        null
-                    }
-                }
+            val type = loaded.getOrPut(reference.owner) { load(reference.owner, classLoader) }
             when {
-                type == null -> if (reportedClasses.add(reference.owner)) result += "class ${reference.owner}"
-                !resolves(type, reference) -> result += reference.toString()
+                type == null -> {
+                    if (reportedClasses.add(reference.owner)) result += "class ${reference.owner}"
+                }
+
+                reference.kind != MemberReference.Kind.CLASS && find(type, reference) == null -> {
+                    result += reference.toString()
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Classes and members referenced by [classBytes], with an owner starting with one of [ownerPrefixes], that
+     * exist but that the class may not access (JVMS 5.4.4), as the JVM would fail with an `IllegalAccessError`.
+     * An inaccessible class is reported once and its members are skipped; absent ones are left to [missing].
+     * A class that cannot be loaded is reported as such.
+     */
+    fun inaccessible(
+        classBytes: ByteArray,
+        ownerPrefixes: List<String>,
+        classLoader: ClassLoader,
+    ): List<String> {
+        val checked = LinkedHashSet<MemberReference>()
+        scan(classBytes, ownerPrefixes, checked)
+        val className = ClassReader(classBytes).className
+        val caller =
+            try {
+                Class.forName(className.replace('/', '.'), false, classLoader)
+            } catch (error: ClassNotFoundException) {
+                return listOf(cannotLoad(className, error))
+            } catch (error: LinkageError) {
+                return listOf(cannotLoad(className, error))
+            }
+        val result = ArrayList<String>()
+        val reportedClasses = HashSet<String>()
+        val loaded = HashMap<String, Class<*>?>()
+        for (reference in checked) {
+            val type = loaded.getOrPut(reference.owner) { load(reference.owner, classLoader) } ?: continue
+            val classLevel = AccessCheck.denied(type, caller)
+            if (classLevel != null) {
+                if (reportedClasses.add(reference.owner)) result += "class ${reference.owner} is $classLevel"
+            } else if (reference.kind != MemberReference.Kind.CLASS) {
+                val member = find(type, reference) ?: continue
+                AccessCheck.denied(member, type, caller)?.let { result += "$reference is $it" }
             }
         }
         return result
@@ -221,16 +284,17 @@ object LinkageCheck {
             try {
                 Class.forName(className.replace('/', '.'), false, classLoader)
             } catch (error: ClassNotFoundException) {
-                return listOf("class $className cannot be loaded: $error")
+                return listOf(cannotLoad(className, error))
             } catch (error: LinkageError) {
-                return listOf("class $className cannot be loaded: $error")
+                return listOf(cannotLoad(className, error))
             }
         if (type.isInterface || Modifier.isAbstract(type.modifiers)) return emptyList()
         return try {
-            val hierarchy = hierarchy(type, interfacesFirst = false).toList()
+            val classes = superclasses(type)
+            val hierarchy = classes + superinterfaces(classes)
             val implemented =
                 hierarchy
-                    .flatMap { owner -> owner.declaredMethods.filterNot { Modifier.isAbstract(it.modifiers) } }
+                    .flatMap { owner -> owner.declaredMethods.filter { implementsAbstract(it) } }
                     .map { it.name + methodDescriptor(it.parameterTypes, it.returnType) }
                     .toSet()
             hierarchy
@@ -248,68 +312,103 @@ object LinkageCheck {
         }
     }
 
-    private fun resolves(
-        type: Class<*>,
-        reference: MemberReference,
-    ): Boolean =
+    private fun load(
+        internalName: String,
+        classLoader: ClassLoader,
+    ): Class<*>? =
         try {
-            resolvesUnchecked(type, reference)
+            Class.forName(internalName.replace('/', '.'), false, classLoader)
+        } catch (_: ClassNotFoundException) {
+            null
         } catch (_: LinkageError) {
-            false
+            null
         }
 
-    private fun resolvesUnchecked(
+    private fun cannotLoad(
+        className: String,
+        error: Throwable,
+    ): String = "class $className cannot be loaded: $error"
+
+    /** The member [reference] resolves to on [type]; null for a class, an absent member or one that cannot be linked. */
+    private fun find(
         type: Class<*>,
         reference: MemberReference,
-    ): Boolean =
-        when (reference.kind) {
-            MemberReference.Kind.CLASS -> {
-                true
-            }
+    ): Member? =
+        try {
+            when (reference.kind) {
+                MemberReference.Kind.CLASS -> {
+                    null
+                }
 
-            MemberReference.Kind.CONSTRUCTOR -> {
-                type.declaredConstructors.any { methodDescriptor(it.parameterTypes, Void.TYPE) == reference.descriptor }
-            }
-
-            MemberReference.Kind.METHOD -> {
-                hierarchy(type, interfacesFirst = false).any { owner ->
-                    owner.declaredMethods.any {
-                        it.name == reference.name && methodDescriptor(it.parameterTypes, it.returnType) == reference.descriptor
+                MemberReference.Kind.CONSTRUCTOR -> {
+                    type.declaredConstructors.firstOrNull {
+                        methodDescriptor(it.parameterTypes, Void.TYPE) == reference.descriptor
                     }
                 }
-            }
 
-            MemberReference.Kind.FIELD -> {
-                hierarchy(type, interfacesFirst = true).any { owner ->
-                    owner.declaredFields.any { it.name == reference.name && it.type.descriptor() == reference.descriptor }
+                MemberReference.Kind.METHOD -> {
+                    findMethod(type, reference)
+                }
+
+                MemberReference.Kind.FIELD -> {
+                    findField(type, reference)
                 }
             }
+        } catch (_: LinkageError) {
+            null
         }
 
-    private fun hierarchy(
+    /** JVMS 5.4.3.3 and 5.4.3.4: superclasses come first; private and static interface methods are not inherited. */
+    private fun findMethod(
         type: Class<*>,
-        interfacesFirst: Boolean,
-    ): Sequence<Class<*>> =
-        sequence {
-            val classes = generateSequence(type) { it.superclass }.toList()
-            val interfaces = LinkedHashSet<Class<*>>()
+        reference: MemberReference,
+    ): Method? {
+        val classes = superclasses(type)
+        return classes.firstNotNullOfOrNull { declaredMethod(it, reference) }
+            ?: Any::class.java
+                .takeIf { type.isInterface }
+                ?.let { declaredMethod(it, reference) }
+                ?.takeIf { Modifier.isPublic(it.modifiers) && !Modifier.isStatic(it.modifiers) }
+            ?: superinterfaces(classes).firstNotNullOfOrNull { parent ->
+                declaredMethod(parent, reference)?.takeIf { isInheritableInstanceMethod(it) }
+            }
+    }
 
-            fun collect(candidate: Class<*>) {
-                for (parent in candidate.interfaces) {
-                    if (interfaces.add(parent)) collect(parent)
-                }
-            }
-            classes.forEach(::collect)
-            val extra = if (type.isInterface) listOf<Class<*>>(Any::class.java) else emptyList()
-            if (interfacesFirst) {
-                yieldAll(interfaces)
-                yieldAll(classes)
-            } else {
-                yieldAll(classes)
-                yieldAll(interfaces)
-            }
-            yieldAll(extra)
+    /** JVMS 5.4.3.2: the class itself, then its superinterfaces, then its superclass. */
+    private fun findField(
+        type: Class<*>,
+        reference: MemberReference,
+    ): Field? =
+        type.declaredFields.firstOrNull { it.name == reference.name && it.type.descriptor() == reference.descriptor }
+            ?: type.interfaces.firstNotNullOfOrNull { findField(it, reference) }
+            ?: type.superclass?.let { findField(it, reference) }
+
+    private fun declaredMethod(
+        owner: Class<*>,
+        reference: MemberReference,
+    ): Method? =
+        owner.declaredMethods.firstOrNull {
+            it.name == reference.name && methodDescriptor(it.parameterTypes, it.returnType) == reference.descriptor
         }
+
+    private fun isInheritableInstanceMethod(method: Method): Boolean =
+        !Modifier.isPrivate(method.modifiers) && !Modifier.isStatic(method.modifiers)
+
+    private fun implementsAbstract(method: Method): Boolean = !Modifier.isAbstract(method.modifiers) && isInheritableInstanceMethod(method)
+
+    private fun superclasses(type: Class<*>): List<Class<*>> = generateSequence(type) { it.superclass }.toList()
+
+    private fun superinterfaces(classes: List<Class<*>>): Set<Class<*>> {
+        val interfaces = LinkedHashSet<Class<*>>()
+
+        fun collect(candidate: Class<*>) {
+            for (parent in candidate.interfaces) {
+                if (interfaces.add(parent)) collect(parent)
+            }
+        }
+        classes.forEach(::collect)
+        return interfaces
+    }
 
     private fun methodDescriptor(
         parameters: Array<Class<*>>,

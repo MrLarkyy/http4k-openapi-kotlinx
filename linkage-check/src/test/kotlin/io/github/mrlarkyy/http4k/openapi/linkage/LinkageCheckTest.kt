@@ -3,8 +3,10 @@ package io.github.mrlarkyy.http4k.openapi.linkage
 import io.github.mrlarkyy.http4k.openapi.linkage.ClassFixtures.abstractMethod
 import io.github.mrlarkyy.http4k.openapi.linkage.ClassFixtures.method
 import io.github.mrlarkyy.http4k.openapi.linkage.MemberReference.Kind
+import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Handle
 import org.objectweb.asm.Label
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import kotlin.test.Test
@@ -15,6 +17,187 @@ class LinkageCheckTest {
     private val classLoader = LinkageCheckTest::class.java.classLoader
 
     private fun missing(vararg references: MemberReference) = LinkageCheck.missing(references.toList(), classLoader)
+
+    private fun inaccessible(
+        subject: ByteArray,
+        vararg library: Pair<String, ByteArray>,
+    ) = LinkageCheck.inaccessible(subject, listOf("p/", "t/"), ClassFixtures.loader(mapOf("t/Subject" to subject, *library)))
+
+    private fun MethodVisitor.invokeStatic(
+        owner: String,
+        name: String,
+    ) = visitMethodInsn(Opcodes.INVOKESTATIC, owner, name, "()V", false)
+
+    private fun MethodVisitor.invokeVirtual(
+        owner: String,
+        name: String,
+    ) = visitMethodInsn(Opcodes.INVOKEVIRTUAL, owner, name, "()V", false)
+
+    private fun ClassWriter.constructor(access: Int) {
+        method("<init>", access = access) {
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false)
+        }
+    }
+
+    @Test
+    fun `members the caller may not access are reported`() {
+        val lib =
+            ClassFixtures.define("p/Lib") {
+                visitField(Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC, "secret", "I", null, null).visitEnd()
+                constructor(Opcodes.ACC_PRIVATE)
+                method("hidden", access = Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC)
+                method("local", access = Opcodes.ACC_STATIC)
+                method("guarded", access = Opcodes.ACC_PROTECTED or Opcodes.ACC_STATIC)
+            }
+        val subject =
+            ClassFixtures.define("t/Subject") {
+                method("m") {
+                    invokeStatic("p/Lib", "hidden")
+                    visitFieldInsn(Opcodes.GETSTATIC, "p/Lib", "secret", "I")
+                    visitMethodInsn(Opcodes.INVOKESPECIAL, "p/Lib", "<init>", "()V", false)
+                    invokeStatic("p/Lib", "local")
+                    invokeStatic("p/Lib", "guarded")
+                }
+            }
+
+        assertEquals(
+            listOf(
+                "method p/Lib.hidden()V is private",
+                "field p/Lib.secret:I is private",
+                "constructor p/Lib.<init>()V is private",
+                "method p/Lib.local()V is package-private",
+                "method p/Lib.guarded()V is protected",
+            ),
+            inaccessible(subject, "p/Lib" to lib),
+        )
+    }
+
+    @Test
+    fun `members the JVM lets the caller access are not reported`() {
+        val base =
+            ClassFixtures.define("p/Base") {
+                method("open", access = Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC)
+                method("guarded", access = Opcodes.ACC_PROTECTED)
+                method("shared", access = Opcodes.ACC_PROTECTED or Opcodes.ACC_STATIC)
+            }
+        val peer = ClassFixtures.define("t/Peer") { method("local", access = Opcodes.ACC_STATIC) }
+        val host =
+            ClassFixtures.define("t/Host") {
+                visitNestMember("t/Subject")
+                method("nest", access = Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC)
+            }
+        val subject =
+            ClassFixtures.define("t/Subject", superName = "p/Base") {
+                visitNestHost("t/Host")
+                method("own", access = Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC)
+                method("m") {
+                    invokeStatic("p/Base", "open")
+                    invokeVirtual("p/Base", "guarded")
+                    invokeVirtual("t/Subject", "guarded")
+                    invokeStatic("p/Base", "shared")
+                    invokeStatic("t/Peer", "local")
+                    invokeStatic("t/Subject", "own")
+                    invokeStatic("t/Host", "nest")
+                }
+            }
+
+        assertEquals(emptyList(), inaccessible(subject, "p/Base" to base, "t/Peer" to peer, "t/Host" to host))
+    }
+
+    @Test
+    fun `a protected instance member referenced through a sibling class is reported`() {
+        val base = ClassFixtures.define("p/Base") { method("guarded", access = Opcodes.ACC_PROTECTED) }
+        val sibling = ClassFixtures.define("p/Sibling", superName = "p/Base")
+        val subject =
+            ClassFixtures.define("t/Subject", superName = "p/Base") {
+                method("m") { invokeVirtual("p/Sibling", "guarded") }
+            }
+
+        assertEquals(
+            listOf("method p/Sibling.guarded()V is protected"),
+            inaccessible(subject, "p/Base" to base, "p/Sibling" to sibling),
+        )
+    }
+
+    @Test
+    fun `a class that stopped being public is reported once`() {
+        val lib =
+            ClassFixtures.define("p/Lib", access = 0) {
+                method("a", access = Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC)
+                method("b", access = Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC)
+            }
+        val subject =
+            ClassFixtures.define("t/Subject") {
+                method("m") {
+                    invokeStatic("p/Lib", "a")
+                    invokeStatic("p/Lib", "b")
+                    visitTypeInsn(Opcodes.CHECKCAST, "p/Lib")
+                }
+            }
+
+        assertEquals(listOf("class p/Lib is package-private"), inaccessible(subject, "p/Lib" to lib))
+    }
+
+    @Test
+    fun `a class named only in a descriptor or a protected nested class is not reported`() {
+        val hidden = ClassFixtures.define("p/Hidden", access = 0)
+        val nested =
+            ClassFixtures.define("p/Outer\$Nested") {
+                visitInnerClass("p/Outer\$Nested", "p/Outer", "Nested", Opcodes.ACC_PROTECTED or Opcodes.ACC_STATIC)
+            }
+        val subject =
+            ClassFixtures.define("t/Subject") {
+                visitField(Opcodes.ACC_PUBLIC, "field", "Lp/Hidden;", null, null).visitEnd()
+                method("m", "(Lp/Hidden;)Lp/Hidden;", exceptions = listOf("p/Hidden")) {
+                    visitTypeInsn(Opcodes.NEW, "p/Outer\$Nested")
+                }
+            }
+
+        assertEquals(emptyList(), inaccessible(subject, "p/Hidden" to hidden, "p/Outer\$Nested" to nested))
+    }
+
+    @Test
+    fun `a private member hides the public one of its superclass`() {
+        val base = ClassFixtures.define("p/Base") { method("f", access = Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC) }
+        val lib =
+            ClassFixtures.define("p/Lib", superName = "p/Base") {
+                method("f", access = Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC)
+            }
+        val subject = ClassFixtures.define("t/Subject") { method("m") { invokeStatic("p/Lib", "f") } }
+
+        assertEquals(listOf("method p/Lib.f()V is private"), inaccessible(subject, "p/Base" to base, "p/Lib" to lib))
+    }
+
+    @Test
+    fun `a static interface method is not inherited by an implementing class`() {
+        val reference = MemberReference("java/util/ArrayList", "of", "()Ljava/util/List;", Kind.METHOD)
+
+        assertEquals(listOf("method java/util/ArrayList.of()Ljava/util/List;"), missing(reference))
+    }
+
+    @Test
+    fun `a private or static method does not implement an abstract method`() {
+        val api =
+            ClassFixtures.defineInterface("p/Api") {
+                abstractMethod("run", "()V")
+                abstractMethod("stop", "()V")
+            }
+        val impl =
+            ClassFixtures.define("t/Impl", interfaces = listOf("p/Api")) {
+                method("run", access = Opcodes.ACC_PRIVATE)
+                method("stop", access = Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC)
+            }
+        val loader = ClassFixtures.loader(mapOf("p/Api" to api, "t/Impl" to impl))
+
+        assertEquals(
+            listOf(
+                "abstract method p/Api.run()V is not implemented by t/Impl",
+                "abstract method p/Api.stop()V is not implemented by t/Impl",
+            ),
+            LinkageCheck.unimplemented("t/Impl", listOf("p/"), loader),
+        )
+    }
 
     @Test
     fun `existing method resolves and absent method is reported`() {
@@ -84,6 +267,7 @@ class LinkageCheckTest {
                         Handle(Opcodes.H_INVOKEVIRTUAL, "p/Lib", "call", "()V", false),
                         Type.getMethodType("(Lp/Arg;)V"),
                     )
+                    visitLdcInsn(Handle(Opcodes.H_INVOKEVIRTUAL, "p/Lib", "constant", "()V", false))
                 }
             }
 
@@ -96,6 +280,7 @@ class LinkageCheckTest {
                 MemberReference("p/Lib", "<init>", "()V", Kind.CONSTRUCTOR),
                 MemberReference("p/Lib", "call", "()V", Kind.METHOD),
                 MemberReference("p/Arg", "", "", Kind.CLASS),
+                MemberReference("p/Lib", "constant", "()V", Kind.METHOD),
             ),
             references,
         )

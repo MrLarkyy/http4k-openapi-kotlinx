@@ -40,9 +40,10 @@ object ClassFixtures {
         name: String,
         descriptor: String = "()V",
         exceptions: List<String> = emptyList(),
+        access: Int = Opcodes.ACC_PUBLIC,
         code: MethodVisitor.() -> Unit = {},
     ) {
-        val visitor = visitMethod(Opcodes.ACC_PUBLIC, name, descriptor, null, exceptions.toTypedArray().ifEmpty { null })
+        val visitor = visitMethod(access, name, descriptor, null, exceptions.toTypedArray().ifEmpty { null })
         visitor.visitCode()
         visitor.code()
         visitor.visitInsn(Opcodes.RETURN)

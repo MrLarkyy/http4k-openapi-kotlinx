@@ -4,7 +4,9 @@ plugins {
 
 kotlin {
     // Without it this module lifts kotlin-stdlib above the lowest supported version on the test classpaths that use it.
-    coreLibrariesVersion = libs.versions.kotlin.stdlib.lowest.get()
+    coreLibrariesVersion =
+        libs.versions.kotlin.stdlib.lowest
+            .get()
 }
 
 dependencies {
