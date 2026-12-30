@@ -26,3 +26,4 @@ All notable changes to this project are documented in this file. The format foll
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
+- The linkage test also covers the `core` module and reports members that are no longer accessible.

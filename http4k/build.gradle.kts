@@ -1,6 +1,7 @@
 plugins {
     id("h4oa.kotlin-library")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("h4oa.linkage")
 }
 
 h4oaLibrary {
@@ -11,21 +12,4 @@ dependencies {
     api(project(":core"))
     api(libs.http4k.api.openapi)
     api(libs.http4k.format.kotlinx.serialization)
-}
-
-dependencies {
-    testImplementation(project(":linkage-check"))
-}
-
-tasks.withType<Test>().configureEach {
-    val mainOutput = sourceSets.main.get().output
-    val mainClasses = mainOutput.classesDirs
-    inputs
-        .files(mainClasses)
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    jvmArgumentProviders.add(
-        CommandLineArgumentProvider {
-            listOf("-Dh4oa.linkage.classes=" + mainClasses.files.joinToString(File.pathSeparator) { it.absolutePath })
-        },
-    )
 }

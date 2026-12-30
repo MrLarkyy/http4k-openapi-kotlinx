@@ -1,0 +1,30 @@
+package io.github.mrlarkyy.http4k.openapi.linkage
+
+import org.objectweb.asm.ClassReader
+
+/** Runs every [LinkageCheck] over a set of class files. */
+object LinkageScan {
+    /**
+     * The missing, inaccessible and unimplemented members of [classes] for owners starting with one of
+     * [ownerPrefixes], one sorted line each that names [entry], the referring class and the problem.
+     */
+    fun problems(
+        classes: List<ByteArray>,
+        ownerPrefixes: List<String>,
+        classLoader: ClassLoader,
+        entry: VersionEntry,
+    ): List<String> =
+        classes
+            .flatMap { bytes ->
+                val className = ClassReader(bytes).className
+                val missing =
+                    LinkageCheck
+                        .missing(LinkageCheck.references(bytes, ownerPrefixes), classLoader)
+                        .map { "$it is missing" }
+                val others =
+                    LinkageCheck.inaccessible(bytes, ownerPrefixes, classLoader) +
+                        LinkageCheck.unimplemented(className, ownerPrefixes, classLoader)
+                (missing + others).map { "$entry: $className -> $it" }
+            }.distinct()
+            .sorted()
+}

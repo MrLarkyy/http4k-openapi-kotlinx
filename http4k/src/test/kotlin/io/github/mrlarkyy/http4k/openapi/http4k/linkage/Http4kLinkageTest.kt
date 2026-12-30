@@ -1,44 +1,26 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.linkage
 
 import io.github.mrlarkyy.http4k.openapi.linkage.LinkageCheck
+import io.github.mrlarkyy.http4k.openapi.linkage.LinkageScan
+import io.github.mrlarkyy.http4k.openapi.linkage.MainClasses
 import io.github.mrlarkyy.http4k.openapi.linkage.MemberReference
-import org.objectweb.asm.ClassReader
-import java.io.File
+import io.github.mrlarkyy.http4k.openapi.linkage.VersionEntry
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 class Http4kLinkageTest {
     private val prefixes = listOf("org/http4k/", "kotlinx/serialization/")
     private val classLoader = Http4kLinkageTest::class.java.classLoader
-
-    private val runtimeHttp4k: List<Int> =
-        requireNotNull(System.getProperty("h4oa.http4k.version")) {
-            "System property h4oa.http4k.version is not set; the version-matrix build wiring is lost"
-        }.split('.').map { it.toInt() }
+    private val entry = VersionEntry.current()
+    private val runtimeHttp4k: List<Int> = entry.http4k.split('.').map { it.toInt() }
 
     @Test
     fun `main classes only reference http4k and serialization members the runtime has`() {
-        val roots =
-            requireNotNull(System.getProperty("h4oa.linkage.classes")) {
-                "System property h4oa.linkage.classes is not set; the http4k build wiring is lost"
-            }.split(File.pathSeparator).filter { it.isNotEmpty() }.map(::File)
+        val problems = LinkageScan.problems(MainClasses.read(), prefixes, classLoader, entry)
 
-        val classes =
-            roots
-                .filter { it.isDirectory }
-                .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "class" }.toList() }
-                .sortedBy { it.path }
-                .map { it.readBytes() }
-
-        val missing =
-            LinkageCheck.missing(classes.flatMap { LinkageCheck.references(it, prefixes) }.toSet(), classLoader) +
-                classes.flatMap { LinkageCheck.unimplemented(ClassReader(it).className, prefixes, classLoader) }
-
-        val version = runtimeHttp4k.joinToString(".")
-        assertTrue(missing.isEmpty(), "Unresolved references against http4k $version:\n${missing.joinToString("\n")}")
+        assertEquals(emptyList(), problems)
     }
 
     @Test

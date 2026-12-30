@@ -1,6 +1,7 @@
 plugins {
     id("h4oa.kotlin-library")
     id("h4oa.http4k-free")
+    id("h4oa.linkage")
 }
 
 h4oaLibrary {
