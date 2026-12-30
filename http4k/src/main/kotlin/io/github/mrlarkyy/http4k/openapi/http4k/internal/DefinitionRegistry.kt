@@ -1,12 +1,12 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
-import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.descriptors.SerialDescriptor
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Remembers which schema owns each schema name of one renderer, so a name is never shared by two different schemas when one of them comes from this renderer.
  *
- * A schema is identified by its source (a serial name, or [DELEGATED] for schemas that http4k rendered) and its JSON,
+ * A schema is identified by its source (a serial name, or [DELEGATED] for schemas that http4k rendered) and its model,
  * because kotlinx descriptors of two types with one serial name compare equal even when their elements differ.
  *
  * Safe for concurrent use without locking: the first schema registered under a name wins and every other thread
@@ -15,30 +15,46 @@ import java.util.concurrent.ConcurrentHashMap
 internal class DefinitionRegistry(
     private val maxDefinitions: Int = DescriptorWalker.MAX_DEFINITIONS,
 ) {
-    private data class Owner(
+    private class Owner(
         val source: String,
-        val schema: JsonElement,
+        val descriptor: SerialDescriptor? = null,
+        val model: SchemaModel? = null,
     ) {
         /** Schemas that http4k rendered may share a name with different JSON: http4k itself keeps the last one. */
-        fun sameAs(other: Owner): Boolean = source == other.source && (source == DELEGATED || schema == other.schema)
+        fun sameAs(other: Owner): Boolean = source == other.source && (source == DELEGATED || model == other.model)
     }
 
     private val owners = ConcurrentHashMap<String, Owner>()
 
     /**
-     * Registers the [schema] that [source] renders under [name]; fails when a different schema owns [name] or the
-     * registry is full.
+     * Registers the [model] that [source] renders from [descriptor] under [name], with references by document name;
+     * fails when a different schema owns [name] or the registry is full.
      */
     fun register(
         name: String,
         source: String,
-        schema: JsonElement,
+        descriptor: SerialDescriptor,
+        model: SchemaModel,
     ) {
-        val candidate = Owner(source, schema)
+        register(name, Owner(source, descriptor, model))
+    }
+
+    /** Registers that http4k rendered the schema called [name]; fails like [register]. */
+    fun registerDelegated(name: String) {
+        register(name, Owner(DELEGATED))
+    }
+
+    /** The model of the schema called [name], or null when this renderer did not build it. */
+    fun modelOf(name: String): SchemaModel? = owners[name]?.model
+
+    private fun register(
+        name: String,
+        candidate: Owner,
+    ) {
         val owner = owners[name] ?: addOrGetOwner(name, candidate)
         check(owner == null || owner.sameAs(candidate)) {
             "Schema name '${SchemaNames.shorten(name)}' is used by two different schemas: " +
-                "'${SchemaNames.shorten(owner?.source.orEmpty())}' and '${SchemaNames.shorten(source)}'"
+                "'${SchemaNames.shorten(owner?.source.orEmpty())}' and '${SchemaNames.shorten(candidate.source)}'"
         }
     }
 

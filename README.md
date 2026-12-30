@@ -41,16 +41,20 @@ defined once. `required` lists the properties in declaration order.
 
 ### What is supported
 
-- Classes and objects whose properties are non-null, non-optional `String`, `Boolean`, `Int`, `Long` or `Double`, or
-  further such classes (rendered as `$ref`).
+- Classes and objects whose properties are primitives, enums or further such classes (rendered as `$ref`), each
+  nullable or not.
+- `Byte`, `Short` and `Int` are `integer`/`int32`, `Long` is `integer`/`int64`, `Float` is `number`/`float`, `Double`
+  is `number`/`double`, `Char` is a `string` of length 1. Enums list their serial names.
+- Nullable properties use `nullable: true` in OpenAPI 3.0 and a `null` type from 3.1 on.
+- A property with a default is not `required` (the default value is not written yet), and neither is a nullable one
+  when the `Json` has `explicitNulls = false`.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
-Everything else throws an `IllegalArgumentException` that names the serial name and the property: nullable and
-optional properties (so a class that refers to itself fails too), enums, collections, maps, floats, polymorphic
-properties, value classes (as a property or as the example) and contextual serializers. These are planned. A `Json`
-with a naming strategy is rejected too. Two different schemas that would get one name throw an
+Everything else throws an `IllegalArgumentException` that names the serial name and the property: collections, maps,
+polymorphic properties, `JsonElement` types, value classes (as a property or as the example) and contextual
+serializers. These are planned. A `Json` with a naming strategy is rejected too. Two different schemas that would get one name throw an
 `IllegalStateException` instead of overwriting each other when at least one of them comes from this renderer, also if
 the other was rendered by http4k. Two different schemas that http4k rendered alone keep http4k's behaviour (the last
 one wins).

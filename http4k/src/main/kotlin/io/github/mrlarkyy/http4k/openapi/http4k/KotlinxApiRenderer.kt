@@ -4,14 +4,17 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorWalker
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.serializerOrNull
 import org.http4k.contract.jsonschema.JsonSchema
 import org.http4k.contract.openapi.ApiRenderer
@@ -36,11 +39,12 @@ import java.util.concurrent.ConcurrentHashMap
  * by http4k), rendering fails with an [IllegalStateException] instead of one schema silently overwriting the other.
  * Two different schemas that were both rendered by http4k keep http4k's behaviour: the last one wins.
  *
- * Supported for now: classes and objects whose properties are non-null, non-optional strings, booleans, ints, longs,
- * doubles or further such classes. Everything else fails with an [IllegalArgumentException] that names the serial name
- * and the property: nullable and optional properties, lists, maps, enums, floats, polymorphic properties, value
- * classes (as property or as example) and a [json] with a naming strategy. A class that refers to itself therefore fails
- * too, because it needs a nullable or collection property.
+ * Supported for now: classes and objects whose properties are primitives, enums (listed by serial name) or further
+ * such classes, each nullable or not. A property is `required` unless it has a default, or is nullable while the [json]
+ * has `explicitNulls` off; default values are not written yet. A nullable property is written with `nullable` in
+ * OpenAPI 3.0 and with a `null` type from 3.1 on. Everything else fails with an [IllegalArgumentException] that names
+ * the serial name and the property: lists, maps, polymorphic properties, `JsonElement` types, value classes (as
+ * property or as example) and contextual serializers. A [json] with a naming strategy is rejected too.
  *
  * Examples that this renderer cannot read a descriptor from, such as JSON elements, strings, numbers, generic classes
  * or types without a class or object descriptor, are rendered by http4k's [OpenApi3ApiRenderer] as without this
@@ -59,7 +63,7 @@ public class KotlinxApiRenderer
         private val json: ConfigurableKotlinxSerialization = KotlinxSerialization,
     ) : ApiRenderer<Api<JsonElement>, JsonElement> {
         private val openApi3 = OpenApi3ApiRenderer(json)
-        private val walker = DescriptorWalker()
+        private val walker = DescriptorWalker(explicitNulls = json.json.configuration.explicitNulls)
         private val registry = DefinitionRegistry()
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
@@ -70,13 +74,17 @@ public class KotlinxApiRenderer
             }
         }
 
-        /** Renders [api] as http4k does for any kotlinx.serialization format. */
-        override fun api(api: Api<JsonElement>): JsonElement = openApi3.api(api)
+        /**
+         * Renders [api] as http4k does for any kotlinx.serialization format, then writes the schemas of this renderer
+         * in the form of the document's OpenAPI version and sorts `components/schemas` by name.
+         */
+        override fun api(api: Api<JsonElement>): JsonElement = inForm(openApi3.api(api), SchemaForm.of(api.openapi))
 
         /**
          * Renders the schema of [obj] from its descriptor when it is an instance of a `@Serializable` class or
          * object, otherwise as http4k does. The result is a reference to the schema, which is named [overrideDefinitionId]
-         * or [refModelNamePrefix] followed by the serial name, with every schema it reaches as a definition.
+         * or [refModelNamePrefix] followed by the serial name, with every schema it reaches as a definition. The
+         * definitions are in the OpenAPI 3.0 form, because the version of the document is only known to [api].
          */
         override fun toSchema(
             obj: Any,
@@ -93,6 +101,20 @@ public class KotlinxApiRenderer
             return rendered
         }
 
+        private fun inForm(
+            document: JsonElement,
+            form: SchemaForm,
+        ): JsonElement {
+            val root = document as? JsonObject ?: return document
+            val components = root["components"] as? JsonObject ?: return document
+            val schemas = components["schemas"] as? JsonObject ?: return document
+            val written =
+                schemas.toSortedMap().mapValues { (name, schema) ->
+                    registry.modelOf(name)?.toJson({ it }, form) ?: schema
+                }
+            return JsonObject(root + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))))
+        }
+
         private fun objectDescriptorOf(obj: Any): SerialDescriptor? {
             if (obj is JsonElement) return null
             val serializer = json.json.serializersModule.serializerOrNull(obj.javaClass) ?: return null
@@ -105,9 +127,7 @@ public class KotlinxApiRenderer
             refModelNamePrefix: String?,
         ): JsonSchema<JsonElement> {
             val schema = openApi3.toSchema(obj, overrideDefinitionId, refModelNamePrefix)
-            for ((name, definition) in JsonSchemaAccess.definitions(schema)) {
-                registry.register(name, DefinitionRegistry.DELEGATED, definition)
-            }
+            JsonSchemaAccess.definitions(schema).keys.forEach(registry::registerDelegated)
             return schema
         }
 
@@ -124,8 +144,9 @@ public class KotlinxApiRenderer
             val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
             for ((name, definition) in schema.definitions) {
                 val documentName = documentName(name)
-                val json = definition.model.toJson(::documentName)
-                registry.register(documentName, definition.descriptor.serialName, json)
+                val model = definition.model.renamed(::documentName)
+                registry.register(documentName, definition.descriptor.serialName, definition.descriptor, model)
+                val json = model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD)
                 check(definitions.put(documentName, json) == null) {
                     "Schema name '${SchemaNames.shorten(documentName)}' is used twice by ${SchemaNames.shorten(schema.root)}"
                 }

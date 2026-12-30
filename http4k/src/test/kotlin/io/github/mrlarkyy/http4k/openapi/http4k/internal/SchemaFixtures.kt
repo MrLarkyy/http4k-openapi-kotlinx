@@ -2,6 +2,8 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 /** `@Serializable` types for the schema tests; the schema name of each is its simple name. */
 internal object SchemaFixtures {
@@ -62,15 +64,48 @@ internal object SchemaFixtures {
     )
 
     @Serializable
-    data class WithFloat(
-        val value: Float,
-    )
-
-    enum class Color { RED }
+    enum class Color {
+        @SerialName("dark-red")
+        RED,
+        GREEN,
+    }
 
     @Serializable
-    data class WithEnum(
+    data class Kinds(
+        val byte: Byte,
+        val short: Short,
+        val int: Int,
+        val long: Long,
+        val float: Float,
+        val double: Double,
+        val char: Char,
+        val text: String,
+        val flag: Boolean,
         val color: Color,
+    )
+
+    @Serializable
+    data class Forms(
+        val text: String?,
+        val color: Color?,
+        val inner: Inner?,
+    )
+
+    @Serializable
+    data class Presence(
+        val plain: String,
+        val defaulted: String = "x",
+        val nullable: String?,
+    )
+
+    @Serializable
+    data class WithJsonPrimitive(
+        val value: JsonPrimitive,
+    )
+
+    @Serializable
+    data class WithJsonElement(
+        val value: JsonElement?,
     )
 
     @Serializable
@@ -131,7 +166,7 @@ internal object SchemaFixtures {
     @Serializable
     @SerialName(LONG_NAME)
     data class LongNamed(
-        val value: String?,
+        val value: Id,
     )
 
     const val LONG_NAME =

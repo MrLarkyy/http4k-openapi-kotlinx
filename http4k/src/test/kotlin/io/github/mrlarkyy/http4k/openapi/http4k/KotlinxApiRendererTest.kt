@@ -57,8 +57,9 @@ class KotlinxApiRendererTest {
             parse(
                 """
                 {"type":"object","properties":{
-                  "name":{"type":"string"},"count":{"type":"integer"},"big":{"type":"integer"},
-                  "price":{"type":"number"},"ok":{"type":"boolean"},"inner":{"${'$'}ref":"#/components/schemas/Inner"}},
+                  "name":{"type":"string"},"count":{"type":"integer","format":"int32"},
+                  "big":{"type":"integer","format":"int64"},"price":{"type":"number","format":"double"},
+                  "ok":{"type":"boolean"},"inner":{"${'$'}ref":"#/components/schemas/Inner"}},
                  "required":["name","count","big","price","ok","inner"]}
                 """.trimIndent(),
             ),
@@ -195,9 +196,44 @@ class KotlinxApiRendererTest {
 
     @Test
     fun `an unsupported property fails naming the type and the property`() {
-        val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(SchemaFixtures.Nullable("a"), null, null) }
+        val example = SchemaFixtures.WithList(listOf("a"))
 
-        assertTrue(failure.message.orEmpty().contains("Nullable.value: nullable STRING not supported yet"), failure.message)
+        val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(example, null, null) }
+
+        assertTrue(failure.message.orEmpty().contains("WithList.values: LIST not supported yet"), failure.message)
+    }
+
+    @Test
+    fun `an openapi 3_0 document writes null with the nullable keyword`() {
+        assertEquals(
+            parse(
+                """
+                {"type":"object","properties":{
+                  "text":{"type":"string","nullable":true},
+                  "color":{"type":"string","enum":["dark-red","GREEN",null],"nullable":true},
+                  "inner":{"anyOf":[{"${'$'}ref":"#/components/schemas/Inner"},
+                    {"type":"object","nullable":true,"enum":[null]}]}},
+                 "required":["text","color","inner"]}
+                """.trimIndent(),
+            ),
+            formsSchema(OpenApiVersion._3_0_0),
+        )
+    }
+
+    @Test
+    fun `an openapi 3_1 document writes null as a type`() {
+        assertEquals(
+            parse(
+                """
+                {"type":"object","properties":{
+                  "text":{"type":["string","null"]},
+                  "color":{"type":["string","null"],"enum":["dark-red","GREEN",null]},
+                  "inner":{"anyOf":[{"${'$'}ref":"#/components/schemas/Inner"},{"type":"null"}]}},
+                 "required":["text","color","inner"]}
+                """.trimIndent(),
+            ),
+            formsSchema(OpenApiVersion._3_1_0),
+        )
     }
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -296,6 +332,33 @@ class KotlinxApiRendererTest {
         }
 
         assertEquals(document(OpenApi3ApiRenderer(KotlinxSerialization)), document(KotlinxApiRenderer()))
+    }
+
+    private fun formsSchema(version: OpenApiVersion): JsonElement {
+        val lens = Body.auto<SchemaFixtures.Forms>().toLens()
+        val handler =
+            contract {
+                renderer =
+                    OpenApi3(
+                        TestApiInfo.create("kotlinx", "v1"),
+                        KotlinxSerialization,
+                        apiRenderer = KotlinxApiRenderer(),
+                        version = version,
+                    )
+                descriptionPath = "/openapi.json"
+                routes +=
+                    "/forms" meta {
+                        returning(OK, lens to SchemaFixtures.Forms("a", null, null))
+                    } bindContract GET to { _: Request -> Response(OK) }
+            }
+
+        val document = Json.parseToJsonElement(handler(Request(GET, "/openapi.json")).bodyString()).jsonObject
+        return document
+            .getValue("components")
+            .jsonObject
+            .getValue("schemas")
+            .jsonObject
+            .getValue("Forms")
     }
 
     private fun content(message: JsonElement): JsonElement =
