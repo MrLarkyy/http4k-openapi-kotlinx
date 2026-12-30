@@ -50,7 +50,8 @@ import java.util.concurrent.ConcurrentHashMap
  * optional properties of one object, and the values that the constructor filled in are written as `default`. This runs
  * the constructors and serializers of your classes. A property gets no `default` (and stays optional) when its class
  * does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON, or when it
- * differs between two decodings, such as a random number, the clock or a copy of another property. A default read from
+ * differs between two decodings, such as a random number, the clock or a copy of another property, or differs between
+ * two classes that share one schema. A default read from
  * the environment or the current date ends up in the document as it was at that moment.
  *
  * Everything else fails with an [IllegalArgumentException] that names
@@ -79,6 +80,10 @@ public class KotlinxApiRenderer
         private val defaultValues = DefaultValues(json.json)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
+
+        // The document names whose defaults the examples of a class have told. Every class is asked, because classes
+        // with one schema name may have different defaults.
+        private val probed = ConcurrentHashMap<Class<*>, MutableSet<String>>()
 
         init {
             require(json.json.configuration.namingStrategy == null) {
@@ -172,20 +177,25 @@ public class KotlinxApiRenderer
             return factory.create(schemaRef(documentName(schema.root)), definitions)
         }
 
-        /** Reads defaults from [obj] while a definition of [schema] with optional properties still lacks them. */
+        /** Reads defaults from [obj] while a definition of [schema] with optional properties lacks one of its class. */
         private fun resolveDefaults(
             obj: Any,
             schema: WalkedSchema,
             documentName: (String) -> String,
         ) {
+            val told = probed.computeIfAbsent(obj.javaClass) { ConcurrentHashMap.newKeySet() }
             val unresolved =
                 schema.definitions.any { (name, definition) ->
-                    definition.optionalElements.isNotEmpty() && registry.defaultsOf(documentName(name)) == null
+                    definition.optionalElements.isNotEmpty() && documentName(name) !in told
                 }
             if (!unresolved) return
             val serializer = objectSerializerOf(obj) ?: return
             defaultValues.probe(serializer, obj, schema).forEach { (name, defaults) ->
-                registry.registerDefaults(documentName(name), defaults)
+                val documentName = documentName(name)
+                if (documentName !in told) {
+                    registry.registerDefaults(documentName, defaults)
+                    told.add(documentName)
+                }
             }
         }
     }

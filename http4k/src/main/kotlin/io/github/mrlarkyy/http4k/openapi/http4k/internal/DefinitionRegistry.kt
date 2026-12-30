@@ -55,12 +55,17 @@ internal class DefinitionRegistry(
     /** The default values of the schema called [name], or null while no example has told them. */
     fun defaultsOf(name: String): Map<String, JsonElement>? = owners[name]?.defaults?.get()
 
-    /** Remembers the [defaults] of the registered schema called [name]; the first ones win. */
+    /**
+     * Remembers the [defaults] of the registered schema called [name]. A property keeps its default only while every
+     * call agrees on it, so the result does not depend on the order of the calls.
+     */
     fun registerDefaults(
         name: String,
         defaults: Map<String, JsonElement>,
     ) {
-        owners[name]?.defaults?.compareAndSet(null, defaults)
+        owners[name]?.defaults?.updateAndGet { known ->
+            known?.filter { (property, value) -> defaults[property] == value } ?: defaults
+        }
     }
 
     private fun register(

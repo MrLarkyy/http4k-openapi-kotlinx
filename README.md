@@ -51,7 +51,8 @@ defined once. `required` lists the properties in declaration order.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
   without the optional properties, whatever `encodeDefaults` says, so the constructors of your classes run. There is no
   `default` when the class does not occur in any example, when decoding fails, when the value is longer than 4096
-  characters of JSON or when it is not constant (random, clock, copied from another property). A default read from the
+  characters of JSON or when it is not constant (random, clock, copied from another property, or different in two
+  classes that share one schema). A default read from the
   environment or the current date is written as it was at that moment.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object

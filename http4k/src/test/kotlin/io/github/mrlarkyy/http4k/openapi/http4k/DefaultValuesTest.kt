@@ -1,10 +1,15 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefaultValues
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaModel
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.http4k.format.ConfigurableKotlinxSerialization
 import kotlin.random.Random
@@ -75,6 +80,44 @@ class DefaultValuesTest {
     data class Huge(
         val text: String = "x".repeat(5000),
         val short: String = "s",
+    )
+
+    @Serializable
+    data class Owner(
+        val name: String,
+    )
+
+    @Serializable
+    data class Tagged(
+        val owner: Owner,
+        val nick: String?,
+        val label: String = owner.name,
+        val shown: String = nick ?: "none",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Cart(
+        val items: List<String>,
+        val prices: Map<Int, String>,
+        val count: Int = items.size,
+        val head: String = items.firstOrNull() ?: "none",
+        val priced: Int = prices.size,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Twin")
+    data class FirstTwin(
+        val same: Int = 1,
+        val differs: Int = 2,
+    )
+
+    @Serializable
+    @SerialName("Twin")
+    data class SecondTwin(
+        val same: Int = 1,
+        val differs: Int = 3,
     )
 
     @Test
@@ -148,6 +191,45 @@ class DefaultValuesTest {
 
         assertEquals(parse("""{"type":"string"}"""), property(schemas, "Huge", "text"))
         assertEquals(parse("""{"type":"string","default":"s"}"""), property(schemas, "Huge", "short"))
+    }
+
+    @Test
+    fun `a default read from a nested object is left out`() {
+        val schemas = definitions(KotlinxApiRenderer(), Tagged(Owner("a"), nick = null))
+
+        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Tagged", "label"))
+        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Tagged", "shown"))
+        assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Tagged", "fixed"))
+    }
+
+    // Internal because lists are not rendered yet, so no contract can reach a list element.
+    @Test
+    fun `a default read from the size or an entry of a list or map is not constant`() {
+        val descriptor = Cart.serializer().descriptor
+        val schema = WalkedSchema("Cart", mapOf("Cart" to WalkedSchema.Definition(descriptor, SchemaModel.Object())))
+
+        for (example in listOf(Cart(listOf("a"), mapOf(1 to "b")), Cart(emptyList(), emptyMap()))) {
+            val defaults = DefaultValues(Json).probe(Cart.serializer(), example, schema)
+
+            assertEquals(mapOf("Cart" to mapOf("fixed" to JsonPrimitive(7))), defaults)
+        }
+    }
+
+    @Test
+    fun `classes that share a schema keep no default they disagree on whatever the order`() {
+        val expected =
+            parse(
+                """{"same":{"type":"integer","format":"int32","default":1},
+                    "differs":{"type":"integer","format":"int32"}}""",
+            )
+
+        for (examples in listOf(listOf(FirstTwin(), SecondTwin()), listOf(SecondTwin(), FirstTwin()))) {
+            val renderer = KotlinxApiRenderer()
+            examples.forEach { definitions(renderer, it) }
+            val schemas = definitions(renderer, examples.first())
+
+            assertEquals(expected, schemas.getValue("Twin").jsonObject.getValue("properties"))
+        }
     }
 
     private fun definitions(
