@@ -83,6 +83,7 @@ Kotlin 2.2 need an older http4k.
 |---------|-----------------------------------------------------------|-----------------------------------|
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
+| `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
 
 The `tests` module holds cross-module tests and is not published.
 
