@@ -43,6 +43,15 @@ class ForbiddenDependencyCheckTest {
     }
 
     @Test
+    fun `fails and names the coordinates when a module is outside the allowed groups`() {
+        val project = newProject(withForbidden = true, rule = "allowedGroups.addAll('org.jetbrains', project.group.toString())")
+
+        val result = runner(project).buildAndFail()
+
+        assertContains(result.output, "core must not depend on org.http4k: org.http4k:fake:1.0 in compileClasspath")
+    }
+
+    @Test
     fun `convention plugin fails resolution of a dynamic version`() {
         val failure = conventionProject("implementation 'org.http4k:fake:1.+'").buildAndFail()
 
@@ -89,7 +98,10 @@ class ForbiddenDependencyCheckTest {
             .withProjectDir(project)
             .withArguments("checkForbidden", "--stacktrace")
 
-    private fun newProject(withForbidden: Boolean): File {
+    private fun newProject(
+        withForbidden: Boolean,
+        rule: String = "forbiddenGroups.add('org.http4k')",
+    ): File {
         val repo = File(root, "repo")
         publishFake(repo)
         File(root, "settings.gradle").writeText("rootProject.name = 'core'\n")
@@ -102,7 +114,7 @@ class ForbiddenDependencyCheckTest {
             dependencies { $dependency }
             tasks.register('checkForbidden', io.github.mrlarkyy.http4k.openapi.build.ForbiddenDependencyCheck) {
                 subject = project.name
-                forbiddenGroups.add('org.http4k')
+                $rule
                 marker = layout.buildDirectory.file('h4oa/ok.txt')
                 ['compileClasspath', 'runtimeClasspath'].each { inspect(configurations.getByName(it)) }
             }

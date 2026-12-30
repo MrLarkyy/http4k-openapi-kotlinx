@@ -17,3 +17,6 @@ dependencyResolutionManagement {
 rootProject.name = "http4k-openapi-kotlinx"
 
 include(":core", ":http4k", ":tests")
+
+// Unpublished example service, see reference-service/README.md.
+include(":reference-service:domain")

@@ -85,6 +85,8 @@ Kotlin 2.2 need an older http4k.
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
 
 The `tests` module holds cross-module tests and is not published.
+The modules under `reference-service/` are an example service and are not published either; see
+[its README](reference-service/README.md).
 
 ## Build
 
