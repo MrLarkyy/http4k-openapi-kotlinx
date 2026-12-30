@@ -9,6 +9,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - Module `filters` (artifact `http4k-api-extras`) for http4k server filters, independent of the OpenAPI modules; not
   published yet.
+- In `filters` (not published yet): RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
+  `application/problem+json` without internal messages (lens failures into 400 or 415 naming the parameter), with
+  custom `ProblemMapper`s and an `onUnhandled` hook; `ProblemErrorResponseRenderer` renders the errors and unknown
+  paths of an http4k contract the same way.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or

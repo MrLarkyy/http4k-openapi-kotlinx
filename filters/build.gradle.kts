@@ -8,6 +8,10 @@ h4oaLibrary {
 
 dependencies {
     api(libs.http4k.core)
+    // Only ProblemErrorResponseRenderer needs it; users of contracts already have it.
+    compileOnly(libs.http4k.api.openapi)
+
+    testImplementation(libs.http4k.api.openapi)
 }
 
 publishing.publications.withType<MavenPublication>().configureEach {

@@ -1,0 +1,39 @@
+public final class io/github/mrlarkyy/http4k/extras/problem/Problem {
+	public fun <init> (Lorg/http4k/core/Status;Ljava/lang/String;Lorg/http4k/core/Uri;Ljava/lang/String;Lorg/http4k/core/Uri;)V
+	public synthetic fun <init> (Lorg/http4k/core/Status;Ljava/lang/String;Lorg/http4k/core/Uri;Ljava/lang/String;Lorg/http4k/core/Uri;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lorg/http4k/core/Status;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lorg/http4k/core/Uri;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lorg/http4k/core/Uri;
+	public final fun copy (Lorg/http4k/core/Status;Ljava/lang/String;Lorg/http4k/core/Uri;Ljava/lang/String;Lorg/http4k/core/Uri;)Lio/github/mrlarkyy/http4k/extras/problem/Problem;
+	public static synthetic fun copy$default (Lio/github/mrlarkyy/http4k/extras/problem/Problem;Lorg/http4k/core/Status;Ljava/lang/String;Lorg/http4k/core/Uri;Ljava/lang/String;Lorg/http4k/core/Uri;ILjava/lang/Object;)Lio/github/mrlarkyy/http4k/extras/problem/Problem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getInstance ()Lorg/http4k/core/Uri;
+	public final fun getStatus ()Lorg/http4k/core/Status;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getType ()Lorg/http4k/core/Uri;
+	public fun hashCode ()I
+	public final fun toResponse ()Lorg/http4k/core/Response;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/mrlarkyy/http4k/extras/problem/ProblemDetailsFilter : org/http4k/core/Filter {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun invoke (Ljava/lang/Object;)Ljava/lang/Object;
+	public fun invoke (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function1;
+}
+
+public final class io/github/mrlarkyy/http4k/extras/problem/ProblemErrorResponseRenderer : org/http4k/contract/ErrorResponseRenderer {
+	public fun <init> ()V
+	public fun badRequest (Lorg/http4k/lens/LensFailure;)Lorg/http4k/core/Response;
+	public fun notFound ()Lorg/http4k/core/Response;
+}
+
+public abstract interface class io/github/mrlarkyy/http4k/extras/problem/ProblemMapper {
+	public abstract fun map (Lorg/http4k/core/Request;Ljava/lang/Exception;)Lio/github/mrlarkyy/http4k/extras/problem/Problem;
+}
+
