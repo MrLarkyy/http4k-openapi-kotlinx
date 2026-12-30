@@ -24,7 +24,7 @@ present across the whole supported range; `Http4kLinkageTest` fails otherwise. I
 
 ## Public API
 
-The Kotlin Gradle plugin ABI validation guards the public API of `core`, `http4k` and `gradle-plugin`; the dumps live in
+The Kotlin Gradle plugin ABI validation guards the public API of `core` and `http4k`; the dumps live in
 `<module>/api`. `apiCheck` (alias of `checkKotlinAbi`) must stay green and runs as part of `check`. Run
 `./gradlew apiDump` (alias of `updateKotlinAbi`) only for a deliberate API change and commit the updated dump
 together with a changelog entry.
