@@ -1,5 +1,4 @@
-// RequestContext is deprecated from http4k 6.x, but the lowest supported versions still raise response-side lens
-// failures against it.
+// RequestContext is deprecated, but http4k still treats a lens failure on it as a fault of the server.
 @file:Suppress("DEPRECATION")
 
 package io.github.mrlarkyy.http4k.extras.problem
