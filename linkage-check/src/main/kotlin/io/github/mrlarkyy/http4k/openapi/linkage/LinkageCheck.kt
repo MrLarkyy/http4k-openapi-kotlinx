@@ -1,4 +1,4 @@
-package io.github.mrlarkyy.http4k.openapi.http4k.linkage
+package io.github.mrlarkyy.http4k.openapi.linkage
 
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
@@ -15,7 +15,7 @@ import java.lang.reflect.Modifier
  * it implements the abstract methods of the supertypes it extends.
  * Resolution is by owner, name and exact descriptor, as the JVM links them; access flags are not checked.
  */
-internal object LinkageCheck {
+object LinkageCheck {
     private const val ASM_API = Opcodes.ASM9
     private const val LAMBDA_METAFACTORY = "java/lang/invoke/LambdaMetafactory"
 

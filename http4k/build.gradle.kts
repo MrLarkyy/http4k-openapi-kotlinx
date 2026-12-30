@@ -14,7 +14,7 @@ dependencies {
 }
 
 dependencies {
-    testImplementation(libs.asm)
+    testImplementation(project(":linkage-check"))
 }
 
 tasks.withType<Test>().configureEach {

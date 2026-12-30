@@ -1,15 +1,14 @@
-package io.github.mrlarkyy.http4k.openapi.http4k.linkage
+package io.github.mrlarkyy.http4k.openapi.linkage
 
-import io.github.mrlarkyy.http4k.openapi.http4k.linkage.ClassFixtures.abstractMethod
-import io.github.mrlarkyy.http4k.openapi.http4k.linkage.ClassFixtures.method
-import io.github.mrlarkyy.http4k.openapi.http4k.linkage.MemberReference.Kind
+import io.github.mrlarkyy.http4k.openapi.linkage.ClassFixtures.abstractMethod
+import io.github.mrlarkyy.http4k.openapi.linkage.ClassFixtures.method
+import io.github.mrlarkyy.http4k.openapi.linkage.MemberReference.Kind
 import org.objectweb.asm.Handle
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class LinkageCheckTest {
@@ -55,20 +54,6 @@ class LinkageCheckTest {
         val wrongDescriptor = MemberReference("java/lang/System", "out", "Ljava/lang/String;", Kind.FIELD)
 
         assertEquals(listOf(wrongDescriptor.toString()), missing(present, wrongDescriptor))
-    }
-
-    @Test
-    fun `references keep only owners with a wanted prefix`() {
-        val bytes =
-            assertNotNull(
-                classLoader.getResourceAsStream("io/github/mrlarkyy/http4k/openapi/http4k/linkage/LegacyApiInfoCaller.class"),
-            ).use { it.readBytes() }
-
-        val references = LinkageCheck.references(bytes, listOf("org/http4k/"))
-
-        assertTrue(references.isNotEmpty())
-        assertTrue(references.all { it.owner.startsWith("org/http4k/") })
-        assertTrue(references.any { it.owner == "org/http4k/contract/openapi/ApiInfo" && it.kind == Kind.CONSTRUCTOR })
     }
 
     @Test

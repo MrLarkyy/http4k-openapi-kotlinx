@@ -1,8 +1,11 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.linkage
 
+import io.github.mrlarkyy.http4k.openapi.linkage.LinkageCheck
+import io.github.mrlarkyy.http4k.openapi.linkage.MemberReference
 import org.objectweb.asm.ClassReader
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -46,7 +49,17 @@ class Http4kLinkageTest {
                 "fixture class file not found",
             ).use { it.readBytes() }
 
-        val missing = LinkageCheck.missing(LinkageCheck.references(bytes, prefixes), classLoader)
+        val references = LinkageCheck.references(bytes, prefixes)
+        assertContains(
+            references,
+            MemberReference(
+                "org/http4k/contract/openapi/ApiInfo",
+                "<init>",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+                MemberReference.Kind.CONSTRUCTOR,
+            ),
+        )
+        val missing = LinkageCheck.missing(references, classLoader)
 
         val changesAt = listOf(6, 54, 0, 0)
         val expected =

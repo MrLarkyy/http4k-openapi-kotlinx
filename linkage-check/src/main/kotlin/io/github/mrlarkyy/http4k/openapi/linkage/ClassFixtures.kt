@@ -1,11 +1,11 @@
-package io.github.mrlarkyy.http4k.openapi.http4k.linkage
+package io.github.mrlarkyy.http4k.openapi.linkage
 
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 
 /** Builds small class files with ASM and loads them, so linkage checks need no real library. */
-internal object ClassFixtures {
+object ClassFixtures {
     /** A class file named [name]; [members] adds methods through [method] and [abstractMethod]. */
     fun define(
         name: String,
