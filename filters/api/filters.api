@@ -1,3 +1,52 @@
+public abstract interface class io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult {
+}
+
+public final class io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult$Claimed : io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getClaimId ()Ljava/lang/String;
+}
+
+public final class io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult$Completed : io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult {
+	public fun <init> (Ljava/lang/String;Lio/github/mrlarkyy/http4k/extras/idempotency/StoredResponse;)V
+	public final fun getFingerprint ()Ljava/lang/String;
+	public final fun getResponse ()Lio/github/mrlarkyy/http4k/extras/idempotency/StoredResponse;
+}
+
+public final class io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult$InProgress : io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getFingerprint ()Ljava/lang/String;
+}
+
+public final class io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult$StoreFull : io/github/mrlarkyy/http4k/extras/idempotency/ClaimResult {
+	public static final field INSTANCE Lio/github/mrlarkyy/http4k/extras/idempotency/ClaimResult$StoreFull;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/github/mrlarkyy/http4k/extras/idempotency/IdempotencyStore {
+	public abstract fun claim (Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;)Lio/github/mrlarkyy/http4k/extras/idempotency/ClaimResult;
+	public abstract fun complete (Ljava/lang/String;Ljava/lang/String;Lio/github/mrlarkyy/http4k/extras/idempotency/StoredResponse;Ljava/time/Duration;)V
+	public abstract fun release (Ljava/lang/String;Ljava/lang/String;)V
+}
+
+public final class io/github/mrlarkyy/http4k/extras/idempotency/InMemoryIdempotencyStore : io/github/mrlarkyy/http4k/extras/idempotency/IdempotencyStore {
+	public fun <init> ()V
+	public fun <init> (IJLjava/time/Clock;)V
+	public synthetic fun <init> (IJLjava/time/Clock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun claim (Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;)Lio/github/mrlarkyy/http4k/extras/idempotency/ClaimResult;
+	public fun complete (Ljava/lang/String;Ljava/lang/String;Lio/github/mrlarkyy/http4k/extras/idempotency/StoredResponse;Ljava/time/Duration;)V
+	public fun release (Ljava/lang/String;Ljava/lang/String;)V
+}
+
+public final class io/github/mrlarkyy/http4k/extras/idempotency/StoredResponse {
+	public fun <init> (ILjava/lang/String;Ljava/util/List;[B)V
+	public final fun getBody ()[B
+	public final fun getHeaders ()Ljava/util/List;
+	public final fun getStatusCode ()I
+	public final fun getStatusDescription ()Ljava/lang/String;
+}
+
 public final class io/github/mrlarkyy/http4k/extras/problem/Problem {
 	public fun <init> (Lorg/http4k/core/Status;Ljava/lang/String;Lorg/http4k/core/Uri;Ljava/lang/String;Lorg/http4k/core/Uri;)V
 	public synthetic fun <init> (Lorg/http4k/core/Status;Ljava/lang/String;Lorg/http4k/core/Uri;Ljava/lang/String;Lorg/http4k/core/Uri;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
