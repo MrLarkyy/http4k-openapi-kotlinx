@@ -51,3 +51,25 @@ or renders differently on a second run. Never edit an approved file by hand. A f
 output to `tests/build/golden-received`. When a version entry legitimately renders differently, approval
 writes `<name>.current.json` or `<name>.newest.json` next to the shared file; such a file exists only while
 that entry differs.
+
+### Known http4k rendering defects
+
+`Http4kRenderingDefectsTest` pins these; it fails when an http4k version in the matrix changes one of them, and
+this list changes with it.
+
+| Defect | http4k | OpenAPI | Effect | Avoid it in a fixture |
+| --- | --- | --- | --- | --- |
+| Object schemas built by http4k carry `"required": []` | 6.0.0.0 | 3.0 | invalid document | `KotlinxApiRenderer`, or a body without an example |
+| A route without `description` renders `"description": null` | 6.0.0.0 | 3.0, 3.1 | invalid document | set `description` |
+| A route without `returning` renders `"responses": {}` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | invalid document | declare a response |
+| One tag name with two descriptions is listed twice | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | tag names must be unique; the schema does not check it | one description per tag name |
+| An example holding an empty list fails with `Cannot use an empty list to generate a schema!` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | no document | non-empty lists in examples |
+
+The tests assert the defective output in OpenAPI 3.0; the OpenAPI column lists every affected version.
+
+Every golden document is validated, so an invalid rendering cannot be approved. `KotlinxApiRenderer` builds
+schemas only for examples it can read a class or object descriptor from; all other examples are delegated to http4k
+and keep its behaviour.
+
+Fixtures must link on every matrix entry: create tags with `RouteTags.of` (the constructor of http4k's `Tag`
+changed between 6.0.0.0 and 6.61.0.0) and declare bodies with `Body.auto` lenses.
