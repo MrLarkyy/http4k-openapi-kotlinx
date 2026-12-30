@@ -19,7 +19,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `a changed block, an unmarked block and an unknown region are reported`() {
+    fun `changed, unmarked and indented blocks and an unknown region are reported`() {
         val source = "    // snippet:start a\n    val a = 1\n    // snippet:end a\n"
         val markdown =
             """
@@ -35,6 +35,20 @@ class ReadmeSnippetsTest {
             ```kotlin
             val a = 1
             ```
+
+            ~~~kotlin
+            val c = 1
+            ~~~
+
+                val d = 1
+
+            Text.
+
+            ${'\t'}val e = 1
+
+            - A list item.
+
+                Its continuation.
             """.trimIndent()
 
         val problems = ReadmeSnippets.problems(markdown) { source }
@@ -44,6 +58,9 @@ class ReadmeSnippetsTest {
                 "README line 3: differs from samples/A.kt#a, line 1 of the snippet",
                 "README line 6: the block has no snippet marker",
                 "README line 10: samples/A.kt#b needs exactly one start and one end line",
+                "README line 14: the block has no snippet marker",
+                "README line 18: indented code block, use a fenced block with a snippet marker",
+                "README line 22: indented code block, use a fenced block with a snippet marker",
             ),
             problems,
         )

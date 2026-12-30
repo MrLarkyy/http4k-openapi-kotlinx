@@ -1,13 +1,15 @@
 package io.github.mrlarkyy.http4k.openapi.samples.readme
 
 /**
- * Compares the fenced code blocks of a Markdown document with their sources.
+ * Compares the code blocks of a Markdown document with their sources.
  *
- * The line above a block names its source: `<!-- snippet: samples/path#region -->`, where a region lies between the
- * `// snippet:start region` and `// snippet:end region` lines. Without `#region` the source is the whole file.
+ * The line above a fenced block names its source: `<!-- snippet: samples/path#region -->`, where a region lies between
+ * the `// snippet:start region` and `// snippet:end region` lines. Without `#region` the source is the whole file.
+ * An indented code block cannot name a source, so every one is reported.
  */
 internal object ReadmeSnippets {
     private val marker = Regex("""<!-- snippet: ([^#\s]+)(?:#(\S+))? -->""")
+    private val listItem = Regex(""" {0,3}([-*+]|\d+[.)])(\s.*)?""")
 
     /** One message for every block of [markdown] that is not equal to its source, read with [source]. */
     fun problems(
@@ -17,21 +19,60 @@ internal object ReadmeSnippets {
         val lines = markdown.lines()
         val problems = mutableListOf<String>()
         var index = 0
+        var inList = false
+        // True where an indented line starts a code block instead of continuing a paragraph.
+        var atBlockStart = true
         while (index < lines.size) {
-            if (!lines[index].trimStart().startsWith("```")) {
+            val line = lines[index]
+            if (line.isBlank()) {
+                atBlockStart = true
                 index++
                 continue
             }
-            val length = lines.drop(index + 1).indexOfFirst { it.trim() == "```" }
+            if (atBlockStart && !inList && isIndented(line)) {
+                problems += "README line ${index + 1}: indented code block, use a fenced block with a snippet marker"
+                while (index < lines.size && (lines[index].isBlank() || isIndented(lines[index]))) index++
+                continue
+            }
+            if (listItem.matches(line)) {
+                inList = true
+            } else if (atBlockStart && !line.first().isWhitespace()) {
+                inList = false
+            }
+            val fence = fenceOf(line)
+            if (fence == null) {
+                atBlockStart = line.startsWith("#")
+                index++
+                continue
+            }
+            val length = lines.drop(index + 1).indexOfFirst { closes(it, fence) }
             if (length < 0) {
                 problems += "README line ${index + 1}: the block is not closed"
                 break
             }
             val block = lines.subList(index + 1, index + 1 + length)
             problem(lines.getOrElse(index - 1) { "" }, block, index + 1, source)?.let { problems += it }
+            atBlockStart = true
             index += length + 2
         }
         return problems
+    }
+
+    private fun isIndented(line: String): Boolean =
+        line.startsWith("    ") || line.takeWhile { it == ' ' || it == '\t' }.contains('\t')
+
+    /** The run of backticks or tildes that opens a fenced block on [line], if it opens one. */
+    private fun fenceOf(line: String): String? {
+        val text = line.trimStart()
+        return text.takeWhile { it == text.first() }.takeIf { it.length >= 3 && it.first() in "`~" }
+    }
+
+    private fun closes(
+        line: String,
+        fence: String,
+    ): Boolean {
+        val text = line.trim()
+        return text.startsWith(fence) && text.all { it == fence.first() }
     }
 
     private fun problem(

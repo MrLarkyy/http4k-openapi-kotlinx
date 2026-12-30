@@ -29,6 +29,13 @@ class QuickStartTest {
         assertEquals(JsonPrimitive("Creates an item from the request body."), description)
     }
 
+    @Test
+    fun `the quick start document declares OpenAPI 3_1_0`() {
+        val version = document().getValue("openapi")
+
+        assertEquals(JsonPrimitive("3.1.0"), version)
+    }
+
     private fun document(): JsonObject {
         val body = itemsApi()(Request(GET, "/openapi.json")).bodyString()
         return Json.parseToJsonElement(body).jsonObject

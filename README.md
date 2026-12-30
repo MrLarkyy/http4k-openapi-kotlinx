@@ -29,7 +29,8 @@ It brings the lowest supported http4k and kotlinx.serialization. To use newer on
 ## Quick start
 
 Pass the renderer to `OpenApi3` and give every body an example. http4k only asks for a schema of the example of a
-body, so a body needs an example.
+body, so a body needs an example. Pass the OpenAPI version too: a newer http4k may default to a version that this
+library does not check.
 
 <!-- snippet: samples/kotlin/src/main/kotlin/io/github/mrlarkyy/http4k/openapi/samples/quickstart/QuickStart.kt#quick-start -->
 ```kotlin
@@ -38,6 +39,7 @@ import kotlinx.serialization.Serializable
 import org.http4k.contract.contract
 import org.http4k.contract.meta
 import org.http4k.contract.openapi.ApiInfo
+import org.http4k.contract.openapi.OpenApiVersion
 import org.http4k.contract.openapi.v3.OpenApi3
 import org.http4k.core.Body
 import org.http4k.core.HttpHandler
@@ -74,6 +76,7 @@ fun itemsApi(): HttpHandler {
                 ApiInfo("Items API", "1.0.0"),
                 KotlinxSerialization,
                 apiRenderer = KotlinxApiRenderer(KotlinxSerialization),
+                version = OpenApiVersion._3_1_0,
             )
         descriptionPath = "/openapi.json"
         routes +=
@@ -161,8 +164,9 @@ Use one `KotlinxApiRenderer` per contract: the instance remembers the schema nam
 | http4k                  | 6.0.0.0 to 6.61.0.0            | lowest, current and newest |
 | kotlinx.serialization   | 1.8.0 to 1.13.0                | lowest, current and newest |
 
-The library is compiled against the lowest supported versions and every test suite also runs against the
-current and newest ones.
+The library is compiled against the lowest supported versions and its test suites also run against the current and
+newest ones. The [samples](samples) are the exception: they are compiled and tested against the lowest supported
+versions only.
 
 http4k changed the `ApiInfo` constructor in 6.54.0.0, so code compiled against an earlier version does not link
 against a later one. Construct `ApiInfo` in your own code against the http4k version you use; the library never
@@ -218,6 +222,16 @@ Java has to spell out what Kotlin leaves implicit:
 - There are no default arguments, so every argument of `OpenApi3` is passed.
 - Lambdas that configure a route or a contract return `Unit.INSTANCE`.
 - Companion objects are reached through `Companion`, as in `ContentNegotiation.Companion`.
+- A Kotlin `object` is reached through `INSTANCE`, as in `KotlinxSerialization.INSTANCE`.
+- Top-level and extension functions and properties are static members of `...Kt` classes: `ExtensionsKt.meta` and
+  `ExtensionsKt.contract`, `AutoMarshallingJsonKt.httpBodyLens` and
+  `OpenApi3SecurityRendererKt.getOpenApi3SecurityRenderer()`.
+- A `KClass` is obtained with `JvmClassMappingKt.getKotlinClass(Item.class)`.
+- `routes += route` is written `getRoutes().plusAssign(route)`.
+- Infix functions are ordinary method calls, as `bindContract` and `to`.
+- Properties are read and written through getters and setters, such as `setSummary`.
+- Some functions have another name in Java: `returning` with an example is `returningStatus`, and `Response(OK)` is
+  `Response.create(Status.OK)`.
 - Examples are `kotlin.Pair` values of a lens and an object.
 - There is no `auto`; the body lens is built from the format.
 - From http4k 6.54.0.0 the `ApiInfo` constructor needs two more `null` arguments.
@@ -229,6 +243,12 @@ Java has to spell out what Kotlin leaves implicit:
 - A body without an example gets no schema.
 - Give every route a `description`. Without one, http4k 6.0.0.0 writes `null`, which is not valid OpenAPI
   (6.61.0.0 omits it).
+- Declare a response on every route. Without one, http4k writes `"responses": {}`, which is not valid OpenAPI.
+- Declare one example per status and per request body. Several become a `oneOf` that the examples themselves can fail,
+  also with `KotlinxApiRenderer`.
+- Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
+- Do not put an empty list in an example that http4k renders itself, such as a JSON element: rendering the document
+  fails.
 - Generated documents are checked for OpenAPI 3.0 and 3.1 only.
 
 ## Modules
@@ -243,7 +263,7 @@ examples of this file; they are compiled and tested, not published.
 
 ## Build
 
-- `./gradlew build`: compile, ktlint, tests on all version entries, API check (Kotlin ABI validation).
+- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only), API check (Kotlin ABI validation).
 - `./gradlew ktlintFormat`: fix formatting.
 - `./gradlew testCurrent`: one version matrix entry (`testNewest` likewise).
 - `./gradlew apiCheck`: verify the public API against the committed dumps.

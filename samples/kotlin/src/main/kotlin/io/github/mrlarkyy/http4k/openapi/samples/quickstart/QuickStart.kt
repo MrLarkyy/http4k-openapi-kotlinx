@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import org.http4k.contract.contract
 import org.http4k.contract.meta
 import org.http4k.contract.openapi.ApiInfo
+import org.http4k.contract.openapi.OpenApiVersion
 import org.http4k.contract.openapi.v3.OpenApi3
 import org.http4k.core.Body
 import org.http4k.core.HttpHandler
@@ -42,6 +43,7 @@ fun itemsApi(): HttpHandler {
                 ApiInfo("Items API", "1.0.0"),
                 KotlinxSerialization,
                 apiRenderer = KotlinxApiRenderer(KotlinxSerialization),
+                version = OpenApiVersion._3_1_0,
             )
         descriptionPath = "/openapi.json"
         routes +=
