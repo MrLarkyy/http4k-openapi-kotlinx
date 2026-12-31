@@ -10,6 +10,7 @@ import io.github.mrlarkyy.http4k.openapi.reference.domain.port.OrderRepository
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.Tables.ORDERS
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.Tables.ORDER_LINE
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import java.util.Currency
 
 internal class JooqOrderRepository(
@@ -41,17 +42,20 @@ internal class JooqOrderRepository(
             .set(ORDERS.STATUS, order.status.name)
             .set(ORDERS.CURRENCY, order.total.currency.currencyCode)
             .execute()
-        val inserts =
+        val rows =
             order.lines.mapIndexed { position, line ->
-                context
-                    .insertInto(ORDER_LINE)
-                    .set(ORDER_LINE.ORDER_ID, order.id.value)
-                    .set(ORDER_LINE.POSITION, position)
-                    .set(ORDER_LINE.SKU, line.sku)
-                    .set(ORDER_LINE.QUANTITY, line.quantity)
-                    .set(ORDER_LINE.UNIT_PRICE_MINOR, line.unitPrice.minorUnits)
+                DSL.row(order.id.value, position, line.sku, line.quantity, line.unitPrice.minorUnits)
             }
-        context.batch(inserts).execute()
+        context
+            .insertInto(
+                ORDER_LINE,
+                ORDER_LINE.ORDER_ID,
+                ORDER_LINE.POSITION,
+                ORDER_LINE.SKU,
+                ORDER_LINE.QUANTITY,
+                ORDER_LINE.UNIT_PRICE_MINOR,
+            ).valuesOfRows(rows)
+            .execute()
     }
 
     override fun update(order: Order) {
