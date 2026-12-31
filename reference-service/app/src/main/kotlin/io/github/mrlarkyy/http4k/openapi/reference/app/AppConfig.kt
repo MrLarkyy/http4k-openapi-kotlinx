@@ -1,6 +1,9 @@
 package io.github.mrlarkyy.http4k.openapi.reference.app
 
+import org.postgresql.Driver
 import java.net.URLDecoder
+import java.util.logging.Level
+import java.util.logging.Logger
 
 /** What the service needs to start. A plain class, so no `toString` can print the password. */
 public class AppConfig(
@@ -45,7 +48,9 @@ public class AppConfig(
             val defaults = AppConfig("", "", "", "")
             return AppConfig(
                 databaseUrl =
-                    valid("DB_URL", required("DB_URL"), "a jdbc:postgresql: URL without credentials", ::isCredentialFreeUrl),
+                    valid("DB_URL", required("DB_URL"), "a jdbc:postgresql: URL without credentials") {
+                        isCredentialFreeUrl(it) && isParsableByDriver(it)
+                    },
                 databaseUser = required("DB_USER"),
                 databasePassword = required("DB_PASSWORD"),
                 kafkaBootstrapServers =
@@ -76,6 +81,19 @@ public class AppConfig(
                 }
             // `user:secret@host` is not a form pgjdbc reads: it fails quoting all of it. `password=` covers sslpassword.
             return url.startsWith("jdbc:postgresql:") && '@' !in decoded && !decoded.contains("password=", ignoreCase = true)
+        }
+
+        // A URL the driver cannot parse is quoted in full by the pool that is given it, and by the driver while parsing:
+        // its logger is off for the length of the check.
+        private fun isParsableByDriver(url: String): Boolean {
+            val logger = Logger.getLogger(Driver::class.java.name)
+            val level = logger.level
+            logger.level = Level.OFF
+            return try {
+                Driver().acceptsURL(url)
+            } finally {
+                logger.level = level
+            }
         }
 
         private fun isServer(entry: String): Boolean {

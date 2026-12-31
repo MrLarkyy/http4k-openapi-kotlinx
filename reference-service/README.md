@@ -80,8 +80,9 @@ The service exports over OTLP and reads the standard `OTEL_*` variables.
 
 Spans and metrics name requests by route template. The telemetry and the request log never record client addresses, user
 agents, raw paths, query strings, request or response bodies, customer ids or the keys and payloads of records. Of the
-request headers, two reach them: a valid `X-Request-Id` of the client is logged as the request id, and the trace id of
-its `traceparent` is kept. No other header is recorded, `tracestate` of requests and records included.
+request headers, two reach them: a valid `X-Request-Id` of the client is logged as the request id, and a valid
+`traceparent` is continued, so its trace id is kept and its span id is exported as the parent span id of the server
+span. No other header is recorded, `tracestate` of requests and records included.
 Of an unhandled request failure and of the failures the relay and the consumer retry, only the exception classes and
 stack frames are logged, for the relay and the consumer with the SQL state of the database. No exported span carries an
 exception message, stack trace or status description, because a message can quote a value: a failed database statement

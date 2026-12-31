@@ -1,5 +1,8 @@
 package io.github.mrlarkyy.http4k.openapi.reference.app
 
+import java.util.logging.Handler
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -68,5 +71,42 @@ class AppConfigTest {
             }
 
         assertEquals(List(urls.size) { "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials" }, messages)
+    }
+
+    @Test
+    fun `a database URL the driver cannot parse is refused without quoting or logging it`() {
+        val urls = listOf("jdbc:postgresql://db.example", "jdbc:postgresql://db.example:54x2/ordersdb")
+
+        val (messages, logged) =
+            recordingDriverLog {
+                urls.map { url ->
+                    assertFailsWith<IllegalArgumentException> { AppConfig.fromEnvironment(required + ("DB_URL" to url)) }.message
+                }
+            }
+
+        assertEquals(List(urls.size) { "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials" }, messages)
+        assertEquals(emptyList(), logged.filter { "db.example" in it })
+    }
+
+    // pgjdbc logs through java.util.logging; a record holds the URL in its parameters, not in its message.
+    private fun <T> recordingDriverLog(block: () -> T): Pair<T, List<String>> {
+        val logged = mutableListOf<String>()
+        val handler =
+            object : Handler() {
+                override fun publish(record: LogRecord) {
+                    logged += "${record.message} ${record.parameters.orEmpty().joinToString()}"
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            }
+        val logger = Logger.getLogger("org.postgresql")
+        logger.addHandler(handler)
+        return try {
+            block() to logged
+        } finally {
+            logger.removeHandler(handler)
+        }
     }
 }

@@ -35,7 +35,7 @@ fail() {
 
 for ((attempt = 0; ; attempt++)); do
     kill -0 "$service" 2>/dev/null || fail "runLocal ended before the service listened"
-    curl --silent --output /dev/null "$api/openapi.json" && break
+    curl --silent --max-time 5 --output /dev/null "$api/openapi.json" && break
     [ "$attempt" -lt 150 ] || fail "the service did not listen on $api within 5 minutes"
     sleep 2
 done
