@@ -55,6 +55,11 @@ class GenericSealedTest {
     )
 
     @Serializable
+    data class MaybeReply(
+        val outcome: Outcome<Int?>,
+    )
+
+    @Serializable
     data class ListReply(
         val outcome: Outcome<List<Int>>,
     )
@@ -235,6 +240,23 @@ class GenericSealedTest {
             schemas.keys.toList(),
         )
         assertEquals(schemas, schemas(texts, numbers))
+    }
+
+    // A documented limitation, pinned so that a change of it is noticed: the descriptor of Outcome<Int?> equals that of
+    // Outcome<Int>, so the schema says a value is never null although the JSON can hold null.
+    @Test
+    fun `a nullable type argument of a generic sealed type is described as non-null`() {
+        val json = Json.encodeToString<Outcome<Int?>>(Ok(null))
+
+        val schemas = schemas(answer("/maybe", MaybeReply(Err("no"))))
+
+        assertEquals("""{"type":"ok","value":null}""", json)
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"type":"object","properties":{"value":{"type":"integer","format":"int32"}},"required":["value"]}""",
+            ),
+            schemas.getValue("ok"),
+        )
     }
 
     // The descriptor of the inner chain claims Unit values where the JSON holds numbers.

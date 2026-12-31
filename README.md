@@ -77,6 +77,9 @@ defined once. `required` lists the properties in declaration order.
 - Instantiations of one generic sealed type, such as `Result<Int>` and `Result<String>`, are separate schemas too,
   named `Result_Int` and `Result_String` after the element types of their subclasses, each with its own variants such
   as `Result_Int_Err`. A generic base of open polymorphism carries no type argument and is one schema.
+- Limitation: the nullability of a type argument of a generic sealed type is not in the descriptor of
+  kotlinx.serialization. `Result<Int?>` is described like `Result<Int>`, with a non-null value, although its JSON can
+  hold `null`.
 - A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
   called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
   keep their names. An id that equals the name of another schema, such as a serial name that several classes share,
