@@ -33,10 +33,12 @@ fail() {
     exit 1
 }
 
-for ((attempt = 0; ; attempt++)); do
+# Both waits are bounded by time, not by tries: a try takes anything up to the limit of its curl.
+deadline=$((SECONDS + 300))
+while true; do
     kill -0 "$service" 2>/dev/null || fail "runLocal ended before the service listened"
     curl --silent --max-time 5 --output /dev/null "$api/openapi.json" && break
-    [ "$attempt" -lt 150 ] || fail "the service did not listen on $api within 5 minutes"
+    [ "$SECONDS" -lt "$deadline" ] || fail "the service did not listen on $api within 5 minutes"
     sleep 2
 done
 
@@ -52,7 +54,8 @@ location=$(
 curl --silent --show-error --fail --max-time 30 --output /dev/null --request POST "$api$location/payment" \
     --header "Idempotency-Key: pay-$trace_id" --header "traceparent: 00-$trace_id-00f067aa0ba902b7-01"
 
-for ((attempt = 0; attempt < 60; attempt++)); do
+deadline=$((SECONDS + 120))
+while [ "$SECONDS" -lt "$deadline" ]; do
     # 404 until the first span of the trace arrived.
     trace=$(curl --silent --fail --max-time 10 --header 'Accept: application/json' "$traces/$trace_id" || true)
     if [[ $trace == *SPAN_KIND_SERVER* && $trace == *SPAN_KIND_CONSUMER* ]]; then
