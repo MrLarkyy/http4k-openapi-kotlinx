@@ -69,7 +69,7 @@ internal class DescriptorWalker(
 
     // An empty override says nothing about the JSON, not even that it is no null.
     private fun overridden(override: JsonObject): SchemaModel =
-        if (override.isEmpty()) SchemaModel.Unknown else SchemaModel.Override(override.toString())
+        if (override.isEmpty()) SchemaModel.Unknown else SchemaModel.Override(override)
 
     private inner class Run {
         val definitions = LinkedHashMap<String, WalkedSchema.Definition>()
