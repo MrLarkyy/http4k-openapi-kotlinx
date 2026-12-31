@@ -69,7 +69,8 @@ curl -i -X POST http://127.0.0.1:8080/orders/<orderId>/payment -H 'Idempotency-K
 ```
 
 With the containers up, [`local/verify-trace.sh`](local/verify-trace.sh) runs the service, pays an order and waits
-until its trace is in Grafana; CI runs it on every pull request.
+until its trace is in Grafana; CI runs it on every pull request. It refuses to run while port 8080 is in use, and at the
+end stops only the service it started.
 
 - **Traces** of the service `reference-service`: the payment request, its database statements, the publication of each
   event by the relay and its consumption form one trace. An incoming `traceparent` header is continued.

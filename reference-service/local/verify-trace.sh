@@ -10,15 +10,28 @@ api=http://127.0.0.1:8080
 # Grafana of grafana/otel-lgtm 0.44.0 allows anonymous access and provisions its Tempo data source with the uid `tempo`.
 traces=http://127.0.0.1:3000/api/datasources/proxy/uid/tempo/api/traces
 trace_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+
+fail() {
+    echo "verify-trace: $1" >&2
+    exit 1
+}
+
+# A service that already listens would take the order and the payment below. Only a refused connection (curl exit 7)
+# shows that nothing does.
+probe=0
+curl --silent --max-time 5 --output /dev/null "$api" || probe=$?
+[ "$probe" -eq 7 ] || fail "$api is not free (curl exit $probe): stop what listens there, nothing was started"
+
 log=$(mktemp)
 
-./gradlew :reference-service:app:runLocal >"$log" 2>&1 &
+# main() ignores its arguments: this one only tells the service of this run from any other.
+./gradlew :reference-service:app:runLocal --args="verify-$trace_id" >"$log" 2>&1 &
 service=$!
 
 finish() {
     status=$?
-    # The service is a child of the Gradle daemon, not of this shell, so it is found by its main class.
-    pkill -f 'openapi\.reference\.app\.MainKt' || true
+    # The service is a child of the Gradle daemon, not of this shell, so it is found by its command line.
+    pkill -f "MainKt verify-$trace_id" || true
     kill "$service" 2>/dev/null || true
     if [ "$status" -ne 0 ]; then
         echo "--- output of runLocal ---"
@@ -27,11 +40,6 @@ finish() {
     rm -f "$log"
 }
 trap finish EXIT
-
-fail() {
-    echo "verify-trace: $1" >&2
-    exit 1
-}
 
 # Both waits are bounded by time, not by tries: a try takes anything up to the limit of its curl.
 deadline=$((SECONDS + 300))
