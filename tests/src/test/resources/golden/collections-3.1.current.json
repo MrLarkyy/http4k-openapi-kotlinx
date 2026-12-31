@@ -1,0 +1,458 @@
+{
+  "components": {
+    "schemas": {
+      "Box_Int": {
+        "properties": {
+          "value": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
+      "Box_String": {
+        "properties": {
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
+      "Catalog": {
+        "properties": {
+          "byName": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": "object"
+          },
+          "byNumber": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "bySide": {
+            "additionalProperties": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "counted": {
+            "$ref": "#/components/schemas/Box_Int"
+          },
+          "gaps": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Item"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "grid": {
+            "items": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": "array"
+          },
+          "maybeItems": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ping": {
+            "$ref": "#/components/schemas/Ping"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "titled": {
+            "$ref": "#/components/schemas/Box_String"
+          },
+          "tree": {
+            "$ref": "#/components/schemas/Tree"
+          }
+        },
+        "required": [
+          "items",
+          "tags",
+          "grid",
+          "gaps",
+          "maybeItems",
+          "byName",
+          "byNumber",
+          "bySide",
+          "counted",
+          "titled",
+          "tree",
+          "ping"
+        ],
+        "type": "object"
+      },
+      "Item": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "default": 1,
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "Ping": {
+        "properties": {
+          "pong": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pong"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pong"
+        ],
+        "type": "object"
+      },
+      "Pong": {
+        "properties": {
+          "pings": {
+            "items": {
+              "$ref": "#/components/schemas/Ping"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pings"
+        ],
+        "type": "object"
+      },
+      "Tree": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/Tree"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Tree"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "children",
+          "next"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {}
+  },
+  "info": {
+    "description": "",
+    "title": "golden",
+    "version": "v1"
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "openapi": "3.1.0",
+  "paths": {
+    "/catalogs": {
+      "post": {
+        "deprecated": false,
+        "description": "Stores a catalog.",
+        "operationId": "postCatalogs",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "byName": {
+                  "pen": {
+                    "name": "pen",
+                    "quantity": 2
+                  }
+                },
+                "byNumber": {
+                  "1": "one"
+                },
+                "bySide": {
+                  "LEFT": [
+                    3
+                  ]
+                },
+                "counted": {
+                  "value": 4
+                },
+                "gaps": [
+                  {
+                    "name": "pen",
+                    "quantity": 2
+                  },
+                  null
+                ],
+                "grid": [
+                  [
+                    1,
+                    2
+                  ],
+                  []
+                ],
+                "items": [
+                  {
+                    "name": "pen",
+                    "quantity": 2
+                  }
+                ],
+                "maybeItems": null,
+                "ping": {
+                  "pong": {
+                    "pings": [
+                      {
+                        "pong": null
+                      }
+                    ]
+                  }
+                },
+                "tags": [
+                  "new"
+                ],
+                "titled": {
+                  "value": "title"
+                },
+                "tree": {
+                  "children": [
+                    {
+                      "children": [],
+                      "label": "leaf",
+                      "next": null
+                    }
+                  ],
+                  "label": "root",
+                  "next": null
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Catalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "byName": {
+                    "pen": {
+                      "name": "pen",
+                      "quantity": 2
+                    }
+                  },
+                  "byNumber": {
+                    "1": "one"
+                  },
+                  "bySide": {
+                    "LEFT": [
+                      3
+                    ]
+                  },
+                  "counted": {
+                    "value": 4
+                  },
+                  "gaps": [
+                    {
+                      "name": "pen",
+                      "quantity": 2
+                    },
+                    null
+                  ],
+                  "grid": [
+                    [
+                      1,
+                      2
+                    ],
+                    []
+                  ],
+                  "items": [
+                    {
+                      "name": "pen",
+                      "quantity": 2
+                    }
+                  ],
+                  "maybeItems": null,
+                  "ping": {
+                    "pong": {
+                      "pings": [
+                        {
+                          "pong": null
+                        }
+                      ]
+                    }
+                  },
+                  "tags": [
+                    "new"
+                  ],
+                  "titled": {
+                    "value": "title"
+                  },
+                  "tree": {
+                    "children": [
+                      {
+                        "children": [],
+                        "label": "leaf",
+                        "next": null
+                      }
+                    ],
+                    "label": "root",
+                    "next": null
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "Create a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/items": {
+      "get": {
+        "deprecated": false,
+        "description": "Returns every item.",
+        "operationId": "getItems",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": [
+                  {
+                    "name": "pen",
+                    "quantity": 2
+                  },
+                  {
+                    "name": "ink"
+                  }
+                ],
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Item"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "List items",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/items/first": {
+      "get": {
+        "deprecated": false,
+        "description": "Returns the first item.",
+        "operationId": "getItemsFirst",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "name": "pen",
+                  "quantity": 2
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "First item",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "",
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Catalog operations",
+      "name": "catalogs"
+    }
+  ]
+}

@@ -11,16 +11,40 @@ and Security. Entries are written for users of the library and name every breaki
 
 ### Added
 
+- Module `filters` (artifact `http4k-api-extras`) for http4k server filters, independent of the OpenAPI modules; not
+  published yet.
+- In `filters` (not published yet): RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
+  `application/problem+json` without internal messages (lens failures on the request into 400 or 415 naming the parameter), with
+  custom `ProblemMapper`s and an `onUnhandled` hook; `ProblemErrorResponseRenderer` renders the errors and unknown
+  paths of an http4k contract the same way.
+- In `filters` (not published yet): `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
+  and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
+  details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
+  bytes.
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - Both artifacts come with a sources jar and a Javadoc jar. The Javadoc jar holds the README; the KDoc is in the
   sources jar.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
-  response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
-  `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or
-  optional properties, collections, enums, value classes and so on) fail with an `IllegalArgumentException` naming the
-  serial name and the property, and two different schemas with one name fail with an `IllegalStateException` when at
-  least one of them comes from this renderer (two that http4k rendered keep http4k's behaviour). Examples
-  without a class or object descriptor, such as JSON elements, are rendered by http4k. Use one renderer per contract.
+  response examples from their kotlinx.serialization descriptors. Use one renderer per contract.
+  - Classes and objects with primitive (with `format`), enum, nested class (as `$ref`) and sealed or open polymorphic
+    (`oneOf` with a `discriminator`) properties, nullable ones in the form of the document's OpenAPI version.
+  - Lists and sets as `array`s, maps with primitive or enum keys as `object`s with `additionalProperties`, recursive
+    types referring to their own schema.
+  - Optional properties are not `required`; their constant default values, read from the body's example, are written as
+    `default`.
+  - Instantiations of a generic class or generic sealed type get their own schemas, named after their element types
+    when there are several. A type argument that the Kotlin compiler drops (described as `kotlin.Unit`) accepts any
+    JSON.
+  - A list, set or array of one class as a body example is an `array` of its schema, without a discriminator also when
+    that class is a subtype of a sealed or open hierarchy.
+  - Types that refer back to a type renamed by a definition id are called `<id>_<Name>`.
+  - `SchemaLimits` (a constructor argument) bounds nesting and the number of schemas.
+  - Schemas of webhook bodies that http4k 6.0.0.0 leaves out of `components/schemas` are added.
+  - Other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described fail with
+    an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
+    `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.
+  - Two different schemas with one name fail with an `IllegalStateException` when at least one of them comes from this
+    renderer. Examples without a class or object descriptor, such as JSON elements, are rendered by http4k.
 - Gradle build skeleton with the `core` and `http4k` library modules and a `tests` module, published as
   `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx` (0.1.0-SNAPSHOT).
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
@@ -43,6 +67,7 @@ and Security. Entries are written for users of the library and name every breaki
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the
   library never constructs it); a linkage test checks the http4k and kotlinx.serialization references of the
   `http4k` module against every tested version.
+- The linkage test also covers the `core` module and reports members that are no longer accessible.
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.

@@ -118,7 +118,8 @@ Run `main` to print the document. Its `components/schemas` is:
         "type": "string"
       },
       "count": {
-        "type": "integer"
+        "type": "integer",
+        "format": "int32"
       },
       "inner": {
         "$ref": "#/components/schemas/Inner"
@@ -139,19 +140,71 @@ defined once. `required` lists the properties in declaration order.
 
 ### What is supported
 
-- Classes and objects whose properties are non-null, non-optional `String`, `Boolean`, `Int`, `Long` or `Double`, or
-  further such classes (rendered as `$ref`).
+- Classes and objects whose properties are primitives, enums, further such classes (rendered as `$ref`), lists, sets
+  and maps of these, each nullable or not.
+- Lists and sets are an `array` with `items`, maps an `object` with `additionalProperties`. Map keys are primitives or
+  enums. A recursive type refers to its own schema.
+- `KotlinxApiRenderer(format, SchemaLimits(maxDepth, maxDefinitions))` bounds the nesting of classes, lists and maps
+  (default 32, at most 256) and the number of schemas (default 4096). Going beyond fails with the path to the type.
+- `Byte`, `Short` and `Int` are `integer`/`int32`, `Long` is `integer`/`int64`, `Float` is `number`/`float`, `Double`
+  is `number`/`double`, `Char` is a `string` of length 1. Enums list their serial names.
+- Nullable properties use `nullable: true` in OpenAPI 3.0 and a `null` type from 3.1 on.
+- A property with a default is not `required`, and neither is a nullable one when the `Json` has
+  `explicitNulls = false`.
+- Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
+  without the optional properties and with changed values, whatever `encodeDefaults` says, so the constructors and
+  serializers of your classes run several times, also with values that are not in your example.
+- There is no `default` when the class does not occur in any example, when decoding fails, when the value is longer
+  than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
+  property, or different in two examples or two classes with one serial name. It is also left out while another value
+  of the object accepts no change, such as a checked plan name, because the default may be computed from it. A class
+  with more than 256 different examples, or with examples that together are too large to be read that often, has no
+  defaults.
+- What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
+  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
+  values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
+  document then shows the value of that moment, so keep secrets out of default arguments.
+- Sealed and open polymorphic properties are a `oneOf` with a `discriminator` and its `mapping`, one schema
+  `<Base>_<Subclass>` per concrete subclass, which adds the discriminator property to the subclass schema. The
+  discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses
+  are the ones registered in its `serializersModule`.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
+  The same holds for a list, set or array body: a `List<Payment>` example that holds only `Cash` values is an array of
+  `Cash` without a discriminator, because http4k hands the renderer the objects and not the declared type.
+- Instantiations of one generic class are separate schemas: `Box` when the document has one, otherwise each named after
+  its element types, such as `Box_Int` and `Box_String`, with a digest where those are equal.
+- Instantiations of one generic sealed type, such as `Result<Int>` and `Result<String>`, are separate schemas too,
+  named `Result_Int` and `Result_String` after the element types of their subclasses, each with its own variants such
+  as `Result_Int_Err`. A generic base of open polymorphism carries no type argument and is one schema.
+- A property declared as `Result<Int?>` has the schema of `Result<Int>`, with a non-null value, because
+  kotlinx.serialization can neither write nor read a `null` there. The serializer of `Result<Int?>` itself, as in a
+  `List<Result<Int?>>` or an `Envelope<Int?>(val result: Result<T>)`, can write one.
+- Limitation: a type argument that the Kotlin compiler drops is the schema `{}`, which accepts any JSON. Some versions
+  (2.4.21, but not 2.5.0) describe `T` as `kotlin.Unit` in a `Result<T>` inside another generic class, such as
+  `Envelope<T>(val result: Result<T>)`, and below the first level of a recursive `Tree<T>`. The schemas of
+  `Envelope<Int>` and `Envelope<String>` are then one. An example with such a value has no `default`s, as
+  kotlinx.serialization cannot read it back. A property that really is a `Unit` is `{}` too. On Kotlin 2.2.0, a
+  `List`, `Map` or generic class of `Result<T>` inside a generic class, and a recursive `Tree<T>`, do not work:
+  kotlinx.serialization itself fails to encode them.
+- A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
+  called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
+  keep their names. An id that equals the name of another schema, such as a serial name that several classes share,
+  fails in every route order.
+- A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
-Everything else throws an `IllegalArgumentException` that names the serial name and the property: nullable and
-optional properties (so a class that refers to itself fails too), enums, collections, maps, floats, polymorphic
-properties, value classes (as a property or as the example) and contextual serializers. These are planned. A `Json`
-with a naming strategy is rejected too. Two different schemas that would get one name throw an
-`IllegalStateException` instead of overwriting each other when at least one of them comes from this renderer, also if
-the other was rendered by http4k. Two different schemas that http4k rendered alone keep http4k's behaviour (the last
-one wins).
+Everything else throws an `IllegalArgumentException` that names the path to the property:
+
+- maps with other keys, `JsonElement` types, value classes (as a property, item or example) and contextual serializers,
+  all of which are planned;
+- a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
+  named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
+
+A `Json` with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas
+that would get one name throw an `IllegalStateException` instead of overwriting each other when at least one of them
+comes from this renderer, also if the other was rendered by http4k. Two different schemas that http4k rendered alone
+keep http4k's behaviour (the last one wins).
 
 Use one `KotlinxApiRenderer` per contract: the instance remembers the schema names it has handed out.
 
@@ -170,8 +223,8 @@ versions only.
 
 http4k changed the `ApiInfo` constructor in 6.54.0.0, so code compiled against an earlier version does not link
 against a later one. Construct `ApiInfo` in your own code against the http4k version you use; the library never
-constructs it. A linkage test checks the http4k and kotlinx.serialization references of the `http4k` module
-against the lowest, current and newest versions.
+constructs it. A linkage test checks the kotlinx.serialization references of the `core` module and the http4k and
+kotlinx.serialization references of the `http4k` module against the lowest, current and newest versions.
 
 http4k 6.54.0.0 and newer pull in kotlin-stdlib 2.4.0 and kotlinx-serialization 1.11.0, so projects that stay on
 Kotlin 2.2 need an older http4k.
@@ -259,7 +312,10 @@ Java has to spell out what Kotlin leaves implicit:
 |---------|-----------------------------------------------------------|-----------------------------------|
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
+| `filters` | not published yet                                       | http4k server filters, independent of the OpenAPI modules |
 | `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
+
+The `linkage-check` module holds the checks behind the linkage tests and is not published.
 
 The `tests` module holds cross-module tests and is not published. The modules under [`samples`](samples) hold the
 examples of this file; they are compiled and tested, not published.
@@ -267,7 +323,7 @@ The modules under [`reference-service/`](reference-service/README.md) are an exa
 
 ## Build
 
-- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only, the Gradle plugin in one test run), API check (Kotlin ABI validation).
+- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only, the Gradle plugin and `linkage-check` in one test run each), API check (Kotlin ABI validation).
 - `./gradlew ktlintFormat`: fix formatting.
 - `./gradlew testCurrent`: one version matrix entry (`testNewest` likewise).
 - `./gradlew apiCheck`: verify the public API against the committed dumps.

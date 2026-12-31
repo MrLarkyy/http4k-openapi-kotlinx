@@ -1,10 +1,10 @@
-package io.github.mrlarkyy.http4k.openapi.http4k.linkage
+package io.github.mrlarkyy.http4k.openapi.linkage
 
 /**
  * A class, or a member of a class, that a compiled class refers to, in JVM internal naming.
  * A [Kind.CLASS] reference has an empty name and descriptor.
  */
-internal data class MemberReference(
+data class MemberReference(
     val owner: String,
     val name: String,
     val descriptor: String,

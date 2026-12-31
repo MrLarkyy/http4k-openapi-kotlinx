@@ -17,7 +17,9 @@ fun AttributeContainer.copyFrom(source: AttributeContainer) {
 }
 
 tasks.named<Test>("test") {
+    systemProperty("h4oa.matrix.entry", "lowest")
     systemProperty("h4oa.http4k.version", catalog.findVersion("http4k-lowest").get().requiredVersion)
+    systemProperty("h4oa.serialization.version", catalog.findVersion("kotlinx-serialization-lowest").get().requiredVersion)
 }
 
 for (entry in listOf("current", "newest")) {
@@ -48,7 +50,9 @@ for (entry in listOf("current", "newest")) {
         tasks.register<Test>("test$title") {
             description = "Runs the tests against http4k $http4kVersion and kotlinx.serialization $serializationVersion."
             group = "verification"
+            systemProperty("h4oa.matrix.entry", entry)
             systemProperty("h4oa.http4k.version", http4kVersion)
+            systemProperty("h4oa.serialization.version", serializationVersion)
             testClassesDirs = sourceSets.getByName("test").output.classesDirs
             classpath = sourceSets.getByName("test").output + sourceSets.getByName("main").output + matrixClasspath
         }
