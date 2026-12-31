@@ -40,7 +40,7 @@ object GoldenOpenApi {
         val canonical = CanonicalJson.canonical(first, "golden '$name'")
         val files = GoldenFiles(settings.dir, settings.receivedDir, settings.entry)
         if (settings.mode == ApprovalMode.Approve) {
-            files.approve(name, canonical)
+            files.approve(name, canonical, spec.firstEntry)
             return
         }
         val approved = files.approved(name)

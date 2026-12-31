@@ -78,5 +78,6 @@ and Security. Entries are written for users of the library and name every breaki
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
+- Generated documents are also checked against the OpenAPI 3.2 schema on http4k 6.61.0.0.
 
 [Unreleased]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/commits/main
