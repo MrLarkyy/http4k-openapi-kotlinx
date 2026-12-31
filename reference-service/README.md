@@ -83,8 +83,9 @@ agents, raw paths, query strings, request or response bodies, customer ids or th
 request headers, two reach them: a valid `X-Request-Id` of the client is logged as the request id, and the trace id of
 its `traceparent` is kept. No other header is recorded, `tracestate` of requests and records included.
 Of an unhandled request failure and of the failures the relay and the consumer retry, only the exception classes and
-stack frames are logged, for the relay and the consumer with the SQL state of the database. A span of a failed database
-statement is recorded with the database's message; the error detail that quotes row values is switched off.
+stack frames are logged, for the relay and the consumer with the SQL state of the database. No exported span carries an
+exception message, stack trace or status description, because a message can quote a value: a failed database statement
+keeps its error status, exception type and SQL state.
 
 ## Event delivery
 

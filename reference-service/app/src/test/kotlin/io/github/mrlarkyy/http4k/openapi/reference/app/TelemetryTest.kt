@@ -1,13 +1,17 @@
 package io.github.mrlarkyy.http4k.openapi.reference.app
 
 import com.sun.net.httpserver.HttpServer
+import io.opentelemetry.api.trace.StatusCode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URI
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class TelemetryTest {
     @Test
@@ -52,5 +56,41 @@ class TelemetryTest {
         }
 
         assertEquals(setOf("/v1/traces", "/v1/metrics"), received.toSet())
+    }
+
+    @Test
+    fun `an exception recorded on a span is exported without its message`() {
+        val exported = ByteArrayOutputStream()
+        val collector = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        collector.createContext("/") { exchange ->
+            exchange.requestBody.copyTo(exported)
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        collector.start()
+        val properties =
+            mapOf(
+                "otel.exporter.otlp.endpoint" to "http://127.0.0.1:${collector.address.port}",
+                "otel.exporter.otlp.protocol" to "http/protobuf",
+                "otel.metrics.exporter" to "none",
+            )
+        properties.forEach(System::setProperty)
+
+        try {
+            openTelemetrySdk().use { telemetry ->
+                val span = telemetry.getTracer("test").spanBuilder("span").startSpan()
+                span.recordException(IllegalStateException("PRIVATE-VALUE"))
+                span.setStatus(StatusCode.ERROR, "PRIVATE-DESCRIPTION")
+                span.end()
+            }
+        } finally {
+            properties.keys.forEach(System::clearProperty)
+            collector.stop(0)
+        }
+
+        // The strings of an uncompressed protobuf message are readable in its bytes.
+        val bytes = exported.toString(Charsets.ISO_8859_1)
+        assertContains(bytes, "java.lang.IllegalStateException")
+        assertFalse("PRIVATE-" in bytes)
     }
 }

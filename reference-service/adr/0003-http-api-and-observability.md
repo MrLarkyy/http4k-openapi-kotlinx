@@ -37,6 +37,9 @@ Server spans:
   parent of the producer span and sends the producer's context in the `traceparent` header of the record.
 - No client data goes into telemetry: spans and metrics carry route templates, never raw paths, client addresses or user
   agents, and an own filter creates the server span.
+- Exception messages, stack traces and status descriptions are removed from every span by a wrapper around the span
+  exporter, since the JDBC instrumentation records the database's message, which can quote a value. The exception type
+  and the SQL state stay.
 - An incoming `traceparent` is accepted, so a caller's trace continues through the service.
 
 ## Consequences

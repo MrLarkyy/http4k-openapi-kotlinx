@@ -4,8 +4,9 @@ import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk
 
 /**
- * The SDK as the `OTEL_*` variables configure it, exporting over OTLP by default. It is not set as the global one,
- * and the caller closes it, which flushes it.
+ * The SDK as the `OTEL_*` variables configure it, exporting over OTLP by default, with exception messages removed
+ * from all spans by [RedactingSpanExporter]. It is not set as the global one, and the caller closes it, which flushes
+ * it.
  */
 internal fun openTelemetrySdk(): OpenTelemetrySdk =
     AutoConfiguredOpenTelemetrySdk
@@ -14,5 +15,6 @@ internal fun openTelemetrySdk(): OpenTelemetrySdk =
         .disableShutdownHook()
         // Logs go to stdout only.
         .addPropertiesSupplier { mapOf("otel.service.name" to "reference-service", "otel.logs.exporter" to "none") }
+        .addSpanExporterCustomizer { exporter, _ -> RedactingSpanExporter(exporter) }
         .build()
         .openTelemetrySdk

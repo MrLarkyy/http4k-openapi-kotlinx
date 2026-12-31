@@ -1,8 +1,10 @@
 package io.github.mrlarkyy.http4k.openapi.reference.container
 
+import io.github.mrlarkyy.http4k.openapi.reference.app.RedactingSpanExporter
 import io.github.mrlarkyy.http4k.openapi.reference.app.ReferenceApplication
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.trace.SpanKind
+import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator
 import io.opentelemetry.context.propagation.ContextPropagators
 import io.opentelemetry.sdk.OpenTelemetrySdk
@@ -14,6 +16,7 @@ import org.http4k.client.JavaHttpClient
 import org.http4k.core.Method.POST
 import org.http4k.core.Request
 import org.http4k.core.Status.Companion.CREATED
+import org.http4k.core.Status.Companion.INTERNAL_SERVER_ERROR
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -37,6 +40,8 @@ private const val PAID =
 private const val TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 private const val CALLER_SPAN_ID = "00f067aa0ba902b7"
 private val EVENT_TYPE = AttributeKey.stringKey("event.type")
+private val EXCEPTION_TYPE = AttributeKey.stringKey("exception.type")
+private val SQL_STATE = AttributeKey.stringKey("db.response.status_code")
 private val TIMEOUT = Duration.ofSeconds(30)
 
 class TraceTest {
@@ -46,8 +51,12 @@ class TraceTest {
     private val telemetry =
         OpenTelemetrySdk
             .builder()
-            .setTracerProvider(SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build())
-            .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
+            .setTracerProvider(
+                SdkTracerProvider
+                    .builder()
+                    .addSpanProcessor(SimpleSpanProcessor.create(RedactingSpanExporter(exporter)))
+                    .build(),
+            ).setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
             .build()
     private val client = JavaHttpClient()
 
@@ -97,6 +106,38 @@ class TraceTest {
             )
             val exported = exporter.finishedSpanItems.flatMap { it.texts() }
             assertEquals(emptyList(), exported.filter { text -> CUSTOMER_DATA.any { it in text } })
+        }
+    }
+
+    @Test
+    fun `a failed database statement keeps its sql state and leaves its message out of the spans`() {
+        ReferenceApplication(applicationConfig(database, topic), telemetry).use { application ->
+            database.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute(
+                        "create function reject_order() returns trigger language plpgsql " +
+                            "as 'begin raise exception ''rejected REJECTED-VALUE''; end'",
+                    )
+                    it.execute("create trigger reject before insert on orders execute function reject_order()")
+                }
+            }
+
+            val response =
+                client(
+                    Request(POST, "http://127.0.0.1:${application.port}/orders")
+                        .header("Idempotency-Key", "rejected")
+                        .header("Content-Type", "application/json")
+                        .body(NEW_ORDER),
+                )
+
+            assertEquals(INTERNAL_SERVER_ERROR, response.status)
+            val spans = await { spans -> spans.takeIf { it.ofKind(SpanKind.SERVER).isNotEmpty() } }
+            val failed = spans.ofKind(SpanKind.CLIENT).single { it.status.statusCode == StatusCode.ERROR }
+            val exception = failed.events.single { it.name == "exception" }
+            assertEquals("org.postgresql.util.PSQLException", exception.attributes.get(EXCEPTION_TYPE))
+            // PL/pgSQL raises P0001 unless told otherwise.
+            assertEquals("P0001", exception.attributes.get(SQL_STATE))
+            assertEquals(emptyList(), spans.flatMap { it.texts() }.filter { "REJECTED-VALUE" in it })
         }
     }
 
