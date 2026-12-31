@@ -2,22 +2,27 @@ package io.github.mrlarkyy.http4k.openapi.http4k
 
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefaultValues
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorWalker
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.DocumentNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaModel
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.withRenamedRefs
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializerOrNull
 import org.http4k.contract.jsonschema.JsonSchema
 import org.http4k.contract.openapi.ApiRenderer
@@ -41,6 +46,14 @@ import java.util.concurrent.ConcurrentHashMap
  * schemas would get one name and at least one of them was built by this renderer (also when the other one was rendered
  * by http4k), rendering fails with an [IllegalStateException] instead of one schema silently overwriting the other.
  * Two different schemas that were both rendered by http4k keep http4k's behaviour: the last one wins.
+ *
+ * Instantiations of one generic class, such as `Box<Int>` and `Box<String>`, are separate schemas. A document with one
+ * of them calls it `Box`; a document with several calls each after its element types, such as `Box_Int` and
+ * `Box_String`, with a digest where those are equal. The same holds for any classes that share a serial name, element
+ * names and optionality. A name given by `overrideDefinitionId` is never changed.
+ *
+ * A non-empty list, set or object array of one `@Serializable` class as a body example is an `array` of that class.
+ * Its items have no discriminator, also when the class is a subtype of a sealed or open hierarchy.
  *
  * Supported for now: classes and objects whose properties are primitives, enums (listed by serial name), further such
  * classes, sealed and open polymorphic types, lists, sets and maps of these, each nullable or not. A list or set is an
@@ -90,7 +103,11 @@ public class KotlinxApiRenderer
 
         private val openApi3 = OpenApi3ApiRenderer(json)
         private val walker = DescriptorWalker(json.json, limits.maxDepth, limits.maxDefinitions)
-        private val registry = DefinitionRegistry(limits.maxDefinitions)
+        private val registry =
+            DefinitionRegistry(
+                limits.maxDefinitions,
+                DescriptorEquivalence(PolymorphicDescriptors(json.json), limits.maxDepth),
+            )
         private val defaultValues = DefaultValues(json.json, limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
@@ -111,29 +128,47 @@ public class KotlinxApiRenderer
 
         /**
          * Renders [api] as http4k does for any kotlinx.serialization format, then writes the schemas of this renderer
-         * in the form of the document's OpenAPI version and sorts `components/schemas` by name.
+         * in the form of the document's OpenAPI version, names the instantiations of generic classes after their
+         * element types, and sorts `components/schemas` by name.
          */
         override fun api(api: Api<JsonElement>): JsonElement = inForm(openApi3.api(api), SchemaForm.of(api.openapi))
 
         /**
          * Renders the schema of [obj] from its descriptor when it is an instance of a `@Serializable` class or
          * object, otherwise as http4k does. The result is a reference to the schema, which is named [overrideDefinitionId]
-         * or [refModelNamePrefix] followed by the serial name, with every schema it reaches as a definition. The
-         * definitions are in the OpenAPI 3.0 form, because the version of the document is only known to [api].
+         * or [refModelNamePrefix] followed by the serial name, with every schema it reaches as a definition. A
+         * non-empty `Iterable` or object array of instances of one such class is an `array` of that reference.
+         *
+         * The definitions are in the OpenAPI 3.0 form, because the version of the document is only known to [api].
+         * For the same reason further instantiations of a generic class are called `Box-2` and so on here; [api]
+         * gives them their document names.
          */
         override fun toSchema(
             obj: Any,
             overrideDefinitionId: String?,
             refModelNamePrefix: String?,
-        ): JsonSchema<JsonElement> {
-            val cached = walked[obj.javaClass]
-            val schema =
-                cached
-                    ?: objectSerializerOf(obj)?.let { walker.walk(it.descriptor) }
-                    ?: return delegate(obj, overrideDefinitionId, refModelNamePrefix)
-            val rendered = render(obj, schema, overrideDefinitionId, refModelNamePrefix)
-            if (cached == null) walked.putIfAbsent(obj.javaClass, schema)
-            return rendered
+        ): JsonSchema<JsonElement> =
+            fromDescriptor(listOf(obj), overrideDefinitionId, refModelNamePrefix) { it }
+                ?: listSchema(obj, overrideDefinitionId, refModelNamePrefix)
+                ?: delegate(obj, overrideDefinitionId, refModelNamePrefix)
+
+        private fun listSchema(
+            obj: Any,
+            overrideDefinitionId: String?,
+            refModelNamePrefix: String?,
+        ): JsonSchema<JsonElement>? {
+            val items =
+                when (obj) {
+                    is Iterable<*> -> obj.toList()
+                    is Array<*> -> obj.toList()
+                    else -> return null
+                }
+            val examples = items.filterNotNull()
+            val type = examples.firstOrNull()?.javaClass ?: return null
+            if (examples.size != items.size || examples.any { it.javaClass != type }) return null
+            return fromDescriptor(examples, overrideDefinitionId, refModelNamePrefix) { reference ->
+                JsonObject(mapOf("type" to JsonPrimitive("array"), "items" to reference))
+            }
         }
 
         private fun inForm(
@@ -143,11 +178,25 @@ public class KotlinxApiRenderer
             val root = document as? JsonObject ?: return document
             val components = root["components"] as? JsonObject ?: return document
             val schemas = components["schemas"] as? JsonObject ?: return document
-            val written =
-                schemas.toSortedMap().mapValues { (name, schema) ->
-                    registry.modelOf(name)?.toJson({ it }, form, registry.defaultsOf(name).orEmpty()) ?: schema
+            val owners = registry.ownersOf(schemas.keys)
+            val names = DocumentNames(owners).resolve()
+            val written = sortedMapOf<String, JsonElement>()
+            for ((name, schema) in schemas) {
+                val model = owners[name]?.model?.get()
+                val documentName = names[name] ?: name
+                val node = model?.toJson({ names[it] ?: it }, form, registry.defaultsOf(name).orEmpty()) ?: schema
+                check(written.put(documentName, node) == null) {
+                    "Schema name '${SchemaNames.shorten(documentName)}' is used by two different schemas"
                 }
-            return JsonObject(root + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))))
+            }
+            val refs =
+                names.entries
+                    .filter { (name, documentName) -> name != documentName }
+                    .associate { (name, documentName) -> SCHEMA_REF_PREFIX + name to SCHEMA_REF_PREFIX + documentName }
+            val renamed = root["paths"]?.takeIf { refs.isNotEmpty() }?.let { mapOf("paths" to it.withRenamedRefs(refs)) }
+            return JsonObject(
+                root + renamed.orEmpty() + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))),
+            )
         }
 
         private fun objectSerializerOf(obj: Any): KSerializer<Any>? {
@@ -167,32 +216,26 @@ public class KotlinxApiRenderer
             return schema
         }
 
-        private fun render(
-            obj: Any,
-            schema: WalkedSchema,
+        // The schema of the one class of the examples, or null when this renderer cannot read a descriptor from it.
+        private fun fromDescriptor(
+            examples: List<Any>,
             overrideDefinitionId: String?,
             refModelNamePrefix: String?,
-        ): JsonSchema<JsonElement> {
-            fun documentName(name: String): String =
-                SchemaNames.sanitize(
-                    if (name == schema.root && overrideDefinitionId != null) overrideDefinitionId else refModelNamePrefix.orEmpty() + name,
-                )
-
-            val models = LinkedHashMap<String, SchemaModel>(schema.definitions.size * 2)
-            for ((name, definition) in schema.definitions) {
-                val documentName = documentName(name)
-                val model = definition.model.renamed(::documentName)
-                registry.register(documentName, definition.descriptor.serialName, definition.descriptor, model)
-                check(models.put(documentName, model) == null) {
-                    "Schema name '${SchemaNames.shorten(documentName)}' is used twice by ${SchemaNames.shorten(schema.root)}"
-                }
+            node: (JsonObject) -> JsonObject,
+        ): JsonSchema<JsonElement>? {
+            val type = examples.first().javaClass
+            val cached = walked[type]
+            val schema = cached ?: objectSerializerOf(examples.first())?.let { walker.walk(it.descriptor) } ?: return null
+            val names = registry.register(schema, overrideDefinitionId, refModelNamePrefix.orEmpty())
+            examples.forEach { resolveDefaults(it, schema, names::getValue) }
+            val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
+            for ((local, definition) in schema.definitions) {
+                val name = names.getValue(local)
+                val model = definition.model.renamed(names::getValue)
+                definitions[name] = model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD, registry.defaultsOf(name).orEmpty())
             }
-            resolveDefaults(obj, schema, ::documentName)
-            val definitions =
-                models.mapValuesTo(LinkedHashMap<String, JsonElement>(models.size * 2)) { (name, model) ->
-                    model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD, registry.defaultsOf(name).orEmpty())
-                }
-            return factory.create(schemaRef(documentName(schema.root)), definitions)
+            if (cached == null) walked.putIfAbsent(type, schema)
+            return factory.create(node(schemaRef(names.getValue(schema.root))), definitions)
         }
 
         /** Reads defaults from [obj] while a definition of [schema] with optional properties lacks one of its class. */

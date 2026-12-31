@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import org.http4k.contract.ContractRoute
 import org.http4k.contract.contract
 import org.http4k.contract.jsonschema.JsonSchema
 import org.http4k.contract.meta
@@ -24,6 +25,7 @@ import org.http4k.contract.openapi.v3.Api
 import org.http4k.contract.openapi.v3.OpenApi3
 import org.http4k.contract.openapi.v3.OpenApi3ApiRenderer
 import org.http4k.core.Body
+import org.http4k.core.HttpHandler
 import org.http4k.core.Method.GET
 import org.http4k.core.Method.POST
 import org.http4k.core.Request
@@ -103,6 +105,46 @@ class KotlinxApiRendererTest {
     @Serializable
     data class Named(
         val value: Tagged,
+    )
+
+    @Serializable
+    data class Box<T>(
+        val value: T,
+    )
+
+    @Serializable
+    data class Crate(
+        val plain: Box<Int>,
+        val nested: Box<Box<Int>>,
+    )
+
+    @Serializable
+    data class Sack(
+        val plain: Box<String>,
+        val nested: Box<Box<String>>,
+    )
+
+    @Serializable
+    data class Present(
+        val box: Box<Int>,
+        val label: String = "present",
+    )
+
+    @Serializable
+    data class Absent(
+        val box: Box<Int?>,
+    )
+
+    @Serializable
+    @SerialName("Card")
+    data class NumberCard(
+        val value: Int,
+    )
+
+    @Serializable
+    @SerialName("Card")
+    data class TextCard(
+        val value: String,
     )
 
     private val subject = KotlinxApiRenderer(KotlinxSerialization)
@@ -430,6 +472,28 @@ class KotlinxApiRendererTest {
     }
 
     @Test
+    fun `eight threads rendering generics with defaults at once produce the document of one`() {
+        val answers = arrayOf(answer("/numbers", Crate(Box(1), Box(Box(2)))), answer("/present", Present(Box(1))))
+        val expected = document(*answers)
+        val shared = service(*answers)
+        val barrier = CyclicBarrier(THREADS)
+        val pool = Executors.newFixedThreadPool(THREADS)
+        try {
+            val futures =
+                (1..THREADS).map {
+                    pool.submit<JsonObject> {
+                        barrier.await(30, TimeUnit.SECONDS)
+                        described(shared)
+                    }
+                }
+
+            futures.forEach { assertEquals(expected, it.get(30, TimeUnit.SECONDS)) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `a contract renders request and response schemas once under components`() {
         val lens = Body.auto<SchemaFixtures.Item>().toLens()
         for (version in listOf(OpenApiVersion._3_0_0, OpenApiVersion._3_1_0)) {
@@ -491,6 +555,100 @@ class KotlinxApiRendererTest {
 
         assertEquals(document(OpenApi3ApiRenderer(KotlinxSerialization)), document(KotlinxApiRenderer()))
     }
+
+    @Test
+    fun `generic instantiations get names from their element types whatever the route order`() {
+        val numbers = answer("/numbers", Crate(Box(1), Box(Box(2))))
+        val texts = answer("/texts", Sack(Box("a"), Box(Box("b"))))
+
+        val document = document(numbers, texts)
+        val swapped = document(texts, numbers)
+
+        val schemas = schemas(document)
+        assertEquals(
+            listOf("Box_Box_Int", "Box_Box_String", "Box_Int", "Box_String", "Crate", "Sack"),
+            schemas.keys.toList(),
+        )
+        assertEquals(document.getValue("components"), swapped.getValue("components"))
+        assertEquals(
+            parse("""{"type":"object","properties":{"value":${ref("Box_String")}},"required":["value"]}"""),
+            schemas.getValue("Box_Box_String"),
+        )
+        assertEquals(
+            parse(
+                """{"type":"object","properties":{"plain":${ref("Box_Int")},"nested":${ref("Box_Box_Int")}},""" +
+                    """"required":["plain","nested"]}""",
+            ),
+            schemas.getValue("Crate"),
+        )
+    }
+
+    @Test
+    fun `instantiations with equal element labels are told apart by a digest whatever the route order`() {
+        val present = answer("/present", Present(Box(1)))
+        val absent = answer("/absent", Absent(Box(null)))
+
+        val schemas = schemas(document(present, absent))
+
+        assertEquals(schemas, schemas(document(absent, present)))
+        val boxes = schemas.keys.filter { it.startsWith("Box") }
+        assertEquals(2, boxes.size)
+        assertTrue(boxes.all { it.matches(Regex("Box_Int_[0-9a-f]{8}")) }, boxes.toString())
+    }
+
+    @Test
+    fun `a root list and a single item share one schema and the list is an array of it`() {
+        val document = document(answer("/one", item), answer("/many", listOf(item, item)))
+
+        assertEquals(listOf("Inner", "Item"), schemas(document).keys.toList())
+        assertEquals(parse("""{"type":"array","items":${ref("Item")}}"""), answered(document, "/many"))
+    }
+
+    @Test
+    fun `the references of the paths follow a schema that the document renames`() {
+        val document = document(answer("/numbers", NumberCard(1)), answer("/texts", listOf(TextCard("a"))))
+
+        assertEquals(listOf("Card_Int", "Card_String"), schemas(document).keys.toList())
+        assertEquals(ref("Card_Int"), answered(document, "/numbers"))
+        assertEquals(parse("""{"type":"array","items":${ref("Card_String")}}"""), answered(document, "/texts"))
+    }
+
+    private fun answered(
+        document: JsonObject,
+        path: String,
+    ): JsonElement {
+        val operation = child(child(document, "paths"), path).getValue("get")
+        return content(child(operation.jsonObject, "responses").getValue("200"))
+    }
+
+    private inline fun <reified T : Any> answer(
+        path: String,
+        example: T,
+    ): ContractRoute {
+        val lens = Body.auto<T>().toLens()
+        return path meta {
+            returning(OK, lens to example)
+        } bindContract GET to { _: Request -> Response(OK) }
+    }
+
+    private fun child(
+        node: JsonObject,
+        key: String,
+    ): JsonObject = node.getValue(key).jsonObject
+
+    private fun schemas(document: JsonObject): JsonObject = child(child(document, "components"), "schemas")
+
+    private fun document(vararg answers: ContractRoute): JsonObject = described(service(*answers))
+
+    private fun service(vararg answers: ContractRoute): HttpHandler =
+        contract {
+            renderer = OpenApi3(TestApiInfo.create("kotlinx", "v1"), KotlinxSerialization, apiRenderer = KotlinxApiRenderer())
+            descriptionPath = "/openapi.json"
+            answers.forEach { routes += it }
+        }
+
+    private fun described(service: HttpHandler): JsonObject =
+        Json.parseToJsonElement(service(Request(GET, "/openapi.json")).bodyString()).jsonObject
 
     private fun formsSchema(version: OpenApiVersion): JsonElement {
         val lens = Body.auto<SchemaFixtures.Forms>().toLens()

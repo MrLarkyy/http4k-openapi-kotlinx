@@ -86,7 +86,7 @@ class DescriptorWalkerTest {
     }
 
     @Test
-    fun `two enums with one serial name but different entries in one class fail`() {
+    fun `two classes with one serial name but different enum entries are numbered apart`() {
         fun tagged(entry: String) =
             buildClassSerialDescriptor("Tagged") {
                 element("mode", buildSerialDescriptor("Mode", SerialKind.ENUM) { element(entry, String.serializer().descriptor) })
@@ -97,7 +97,9 @@ class DescriptorWalkerTest {
                 element("second", tagged("B"))
             }
 
-        assertFailsWith<IllegalStateException> { walker.walk(holder) }
+        val walked = walker.walk(holder)
+
+        assertEquals(listOf("Holder", "Tagged", "Tagged-2"), walked.definitions.keys.toList())
     }
 
     @Test
@@ -164,7 +166,7 @@ class DescriptorWalkerTest {
     }
 
     @Test
-    fun `two classes with one serial name but different list items fail`() {
+    fun `two classes with one serial name but different list items are numbered apart`() {
         fun same(item: SerialDescriptor) = buildClassSerialDescriptor("Same") { element("values", listSerialDescriptor(item)) }
         val holder =
             buildClassSerialDescriptor("Holder") {
@@ -172,7 +174,9 @@ class DescriptorWalkerTest {
                 element("second", same(String.serializer().descriptor))
             }
 
-        assertFailsWith<IllegalStateException> { walker.walk(holder) }
+        val walked = walker.walk(holder)
+
+        assertEquals(listOf("Holder", "Same", "Same-2"), walked.definitions.keys.toList())
     }
 
     @Test

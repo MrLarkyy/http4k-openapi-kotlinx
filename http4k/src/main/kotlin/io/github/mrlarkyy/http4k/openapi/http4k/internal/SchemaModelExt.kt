@@ -30,6 +30,36 @@ internal fun SchemaModel.renamed(refName: (String) -> String): SchemaModel =
 private fun SchemaModel.Property.renamed(refName: (String) -> String): SchemaModel.Property = copy(schema = schema.renamed(refName))
 
 /**
+ * This document node with every `$ref` under a `schema` key replaced as [refs] says. Examples are data and stay as
+ * they are.
+ */
+internal fun JsonElement.withRenamedRefs(
+    refs: Map<String, String>,
+    inSchema: Boolean = false,
+): JsonElement =
+    when (this) {
+        is JsonObject -> {
+            JsonObject(
+                mapValues { (key, value) ->
+                    when {
+                        key == "example" || key == "examples" -> value
+                        inSchema && key == "\$ref" && value is JsonPrimitive -> refs[value.content]?.let(::JsonPrimitive) ?: value
+                        else -> value.withRenamedRefs(refs, inSchema || key == "schema")
+                    }
+                },
+            )
+        }
+
+        is JsonArray -> {
+            JsonArray(map { it.withRenamedRefs(refs, inSchema) })
+        }
+
+        else -> {
+            this
+        }
+    }
+
+/**
  * Renders this model as a JSON schema node of [form]. [refName] maps the model's definition names to the names used in
  * the document and [defaults] holds the default values of an object's properties. An empty `required` list is left
  * out, because OpenAPI 3.0 does not allow it.

@@ -13,7 +13,9 @@ All notable changes to this project are documented in this file. The format foll
   and leaves optional properties out of `required`, writing their constant default values, read from the body's
   example, as `default`; lists and sets are `array`s, maps with primitive or enum keys `object`s with
   `additionalProperties`, recursive types refer to their own schema, and `SchemaLimits` (a new constructor argument)
-  bounds nesting and the number of schemas; other constructs (`JsonElement`
+  bounds nesting and the number of schemas; instantiations of a generic class get their own schemas, named after their
+  element types when there are several, and a list, set or array of one class as a body example is an `array` of its
+  schema, named after the serial name; other constructs (`JsonElement`
   types, value classes and so on), polymorphism that cannot be described (no registered subclasses, array polymorphism) fail with an `IllegalArgumentException` naming the
   path to the property, and two different schemas with one name fail with an `IllegalStateException` when at
   least one of them comes from this renderer (two that http4k rendered keep http4k's behaviour). Examples

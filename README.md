@@ -63,6 +63,10 @@ defined once. `required` lists the properties in declaration order.
   discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses
   are the ones registered in its `serializersModule`.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
+- Instantiations of one generic class are separate schemas: `Box` when the document has one, otherwise each named after
+  its element types, such as `Box_Int` and `Box_String`, with a digest where those are equal. A name you give as
+  definition id stays.
+- A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 

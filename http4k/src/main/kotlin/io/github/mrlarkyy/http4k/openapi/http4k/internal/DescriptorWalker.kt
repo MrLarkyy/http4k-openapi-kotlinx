@@ -18,7 +18,8 @@ import kotlinx.serialization.json.Json
  * choice of one variant per concrete subclass, which is the subclass with the discriminator of [json]. An element is
  * required unless it is optional, or nullable while [json] has no explicit nulls. Anything else fails with an
  * [IllegalArgumentException]. Every failure starts with the path to the type, such as `Order.lines[].product`. A type
- * met again becomes a reference, so recursive types terminate.
+ * met again becomes a reference, so recursive types terminate. Further instantiations of a generic class are called
+ * `Box-2` and so on.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DescriptorWalker(
@@ -28,6 +29,7 @@ internal class DescriptorWalker(
 ) {
     private val explicitNulls = json.configuration.explicitNulls
     private val polymorphic = PolymorphicDescriptors(json)
+    private val equivalence = DescriptorEquivalence(polymorphic, maxDepth)
 
     /** Walks [root], which must be a class or an object but not a value class, whose JSON is its single property. */
     fun walk(root: SerialDescriptor): WalkedSchema {
@@ -44,23 +46,31 @@ internal class DescriptorWalker(
         private val seen = HashMap<String, SerialDescriptor>()
         private val variants = HashSet<String>()
 
+        // The names of each schema name: more than one for the instantiations of a generic class.
+        private val named = HashMap<String, MutableList<String>>()
+
         fun visit(
             descriptor: SerialDescriptor,
             depth: Int,
             location: String,
         ): String {
             val isPolymorphic = descriptor.kind is PolymorphicKind
-            val name = located(location) { if (isPolymorphic) polymorphic.nameOf(descriptor) else SchemaNames.of(descriptor) }
-            val known = seen[name]
-            if (known != null) {
-                check(same(known, descriptor)) { collision(location, name, known, descriptor) }
-                return name
+            val stem = located(location) { if (isPolymorphic) polymorphic.nameOf(descriptor) else SchemaNames.of(descriptor) }
+            val known = named.getOrPut(stem) { ArrayList() }
+            known.firstOrNull { equivalence.same(seen.getValue(it), descriptor) }?.let { return it }
+            known.forEach {
+                val other = seen.getValue(it)
+                check(equivalence.isOtherInstantiation(other, descriptor)) { collision(location, stem, other, descriptor) }
             }
-            check(name !in variants) { collision(location, name, null, descriptor) }
+            check(known.isNotEmpty() || stem !in variants) { collision(location, stem, null, descriptor) }
             claim(descriptor, depth, location)
+            var name = stem
+            var number = 2
+            while (name in seen || name in variants) name = "$stem-${number++}"
+            known += name
             seen[name] = descriptor
             val model = if (isPolymorphic) oneOf(name, descriptor, depth, location) else objectModel(descriptor, depth, location)
-            definitions[name] = WalkedSchema.Definition(descriptor, model)
+            definitions[name] = WalkedSchema.Definition(descriptor, model, stem.takeIf { it != name })
             return name
         }
 
@@ -243,54 +253,6 @@ internal class DescriptorWalker(
     private fun isJsonType(descriptor: SerialDescriptor): Boolean = descriptor.nonNullOriginal.serialName.startsWith(JSON_PACKAGE)
 
     private fun entryNames(descriptor: SerialDescriptor): List<String> = List(descriptor.elementsCount, descriptor::getElementName)
-
-    private fun same(
-        known: SerialDescriptor,
-        descriptor: SerialDescriptor,
-    ): Boolean {
-        if (known != descriptor) return false
-        if (known.kind !is PolymorphicKind) return sameElements(known, descriptor)
-        val first = polymorphic.subclasses(known)
-        val second = polymorphic.subclasses(descriptor)
-        return first == second && first.indices.all { sameElements(first[it], second[it]) }
-    }
-
-    // Descriptor equality ignores element names, optionality and enum entries, so two types with one serial name would
-    // otherwise be taken as one.
-    private fun sameElements(
-        first: SerialDescriptor,
-        second: SerialDescriptor,
-    ): Boolean =
-        (0 until first.elementsCount).all { index ->
-            first.getElementName(index) == second.getElementName(index) &&
-                first.isElementOptional(index) == second.isElementOptional(index) &&
-                sameType(first.getElementDescriptor(index), second.getElementDescriptor(index), 0)
-        }
-
-    // All lists have one serial name, as all maps have, so their items and values are compared too.
-    private fun sameType(
-        first: SerialDescriptor,
-        second: SerialDescriptor,
-        depth: Int,
-    ): Boolean =
-        when (first.kind) {
-            SerialKind.ENUM -> {
-                entryNames(first) == entryNames(second)
-            }
-
-            StructureKind.LIST, StructureKind.MAP -> {
-                depth >= maxDepth ||
-                    (0 until first.elementsCount).all { index ->
-                        val item = first.getElementDescriptor(index)
-                        val other = second.getElementDescriptor(index)
-                        item.serialName == other.serialName && item.kind == other.kind && sameType(item, other, depth + 1)
-                    }
-            }
-
-            else -> {
-                true
-            }
-        }
 
     private fun isObjectLike(kind: SerialKind): Boolean = kind == StructureKind.CLASS || kind == StructureKind.OBJECT
 
