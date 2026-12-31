@@ -163,10 +163,13 @@ defined once. `required` lists the properties in declaration order.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
   `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
   values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
-  document then shows the value of that moment, so keep secrets out of default arguments.
+  document then shows the value of that moment, so keep secrets out of default arguments, or leave their `default`
+  out with `withoutDefault` or `withoutDefaults` of [`SchemaOverrides`](#schema-overrides).
 - `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.
+- A contextual serializer always needs a [schema override](#schema-overrides). A custom serializer needs none when its
+  descriptor says what it writes, such as `PrimitiveKind.STRING` for a string.
 - The JSON that an example is written as must have the JSON types of its schema. A serializer that writes, say, a string
   where its descriptor describes an object throws an `IllegalArgumentException` that names the path; describe such a
   type with `SchemaOverrides`.
@@ -184,7 +187,7 @@ defined once. `required` lists the properties in declaration order.
   as `Result_Int_Err`. A generic base of open polymorphism carries no type argument and is one schema.
 - A property declared as `Result<Int?>` has the schema of `Result<Int>`, with a non-null value, because
   kotlinx.serialization can neither write nor read a `null` there. The serializer of `Result<Int?>` itself, as in a
-  `List<Result<Int?>>` or an `Envelope<Int?>(val result: Result<T>)`, can write one.
+  `List<Result<Int?>>` body or an `Envelope<Int?>(val result: Result<T>)`, can write one.
 - Limitation: a type argument that the Kotlin compiler drops is the schema `{}`, which accepts any JSON. Some versions
   (2.4.21, but not 2.5.0) describe `T` as `kotlin.Unit` in a `Result<T>` inside another generic class, such as
   `Envelope<T>(val result: Result<T>)`, and below the first level of a recursive `Tree<T>`. The schemas of
@@ -199,7 +202,7 @@ defined once. `required` lists the properties in declaration order.
 - A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
 - A value class is rendered as what it wraps, as a property, list item, map value, map key or body example, and `null`
   is allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
-  `minimum` of 0.
+  `minimum` of 0. A value class cannot be a subclass in a sealed or open hierarchy.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
@@ -216,6 +219,156 @@ comes from this renderer, also if the other was rendered by http4k. Two differen
 keep http4k's behaviour (the last one wins).
 
 Use one `KotlinxApiRenderer` per contract: the instance remembers the schema names it has handed out.
+
+### Schema overrides
+
+`SchemaOverrides`, the third argument of `KotlinxApiRenderer`, gives the schema of a type that its descriptor does not
+describe: a contextual serializer, a custom serializer or a `JsonElement` type.
+
+<!-- snippet: samples/kotlin/src/main/kotlin/io/github/mrlarkyy/http4k/openapi/samples/overrides/Overrides.kt#schema-overrides -->
+```kotlin
+import io.github.mrlarkyy.http4k.openapi.http4k.KotlinxApiRenderer
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaLimits
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
+import kotlinx.serialization.Contextual
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.modules.SerializersModule
+import org.http4k.contract.contract
+import org.http4k.contract.meta
+import org.http4k.contract.openapi.ApiInfo
+import org.http4k.contract.openapi.OpenApiVersion
+import org.http4k.contract.openapi.v3.OpenApi3
+import org.http4k.core.Body
+import org.http4k.core.HttpHandler
+import org.http4k.core.Method.POST
+import org.http4k.core.Request
+import org.http4k.core.Response
+import org.http4k.core.Status.Companion.OK
+import org.http4k.format.ConfigurableKotlinxSerialization
+
+/** An amount of money in one currency. */
+data class Money(
+    val cents: Long,
+    val currency: String,
+)
+
+/** Writes [Money] as one string, such as `1250 EUR`. */
+object MoneyAsText : KSerializer<Money> {
+    override val descriptor = PrimitiveSerialDescriptor("shop.Money", PrimitiveKind.STRING)
+
+    override fun serialize(
+        encoder: Encoder,
+        value: Money,
+    ) = encoder.encodeString("${value.cents} ${value.currency}")
+
+    override fun deserialize(decoder: Decoder): Money {
+        val (cents, currency) = decoder.decodeString().split(' ')
+        return Money(cents.toLong(), currency)
+    }
+}
+
+/** The body of the example route. */
+@Serializable
+@SerialName("shop.Price")
+data class Price(
+    @Contextual val total: Money,
+    val attributes: JsonObject,
+    val region: String = "eu-1",
+)
+
+/** The format of the contract, which knows the serializer of [Money]. */
+object ShopJson : ConfigurableKotlinxSerialization({
+    serializersModule = SerializersModule { contextual(Money::class, MoneyAsText) }
+})
+
+/** A contract whose renderer is told the schemas that the descriptors do not give. */
+fun pricesApi(): HttpHandler {
+    val overrides =
+        SchemaOverrides
+            .Builder()
+            .type(
+                Money::class.java,
+                buildJsonObject {
+                    put("type", "string")
+                    put("pattern", "^[0-9]+ [A-Z]{3}$")
+                },
+            ).serialName("kotlinx.serialization.json.JsonObject", buildJsonObject { put("type", "object") })
+            .withoutDefault("shop.Price", "region")
+            .build()
+    val price = Price(Money(1250, "EUR"), buildJsonObject { put("color", "red") })
+    val lens = ShopJson.run { Body.auto<Price>().toLens() }
+
+    return contract {
+        renderer =
+            OpenApi3(
+                ApiInfo("Prices API", "1.0.0"),
+                ShopJson,
+                apiRenderer = KotlinxApiRenderer(ShopJson, SchemaLimits(), overrides),
+                version = OpenApiVersion._3_1_0,
+            )
+        descriptionPath = "/openapi.json"
+        routes +=
+            "/prices" meta {
+                summary = "Set a price"
+                description = "Sets the price from the request body."
+                receiving(lens to price)
+            } bindContract POST to { _: Request -> Response(OK) }
+    }
+}
+```
+
+The `components/schemas` of its document is:
+
+<!-- snippet: samples/kotlin/src/test/resources/samples/overrides/overrides-schemas.json -->
+```json
+{
+  "Price": {
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "string",
+        "pattern": "^[0-9]+ [A-Z]{3}$"
+      },
+      "attributes": {
+        "type": "object"
+      },
+      "region": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "total",
+      "attributes"
+    ]
+  }
+}
+```
+
+- `type(Money::class.java, schema)` applies to the contextual elements of a class and to body examples of it; a
+  primitive class and its boxed class are one key. `serialName("shop.Money", schema)` applies to every type with that
+  serial name. A contextual element is looked up by its class first and then by the serial name of its descriptor.
+- An override is written inline, wherever its type occurs, and is nullable where the property is. Nothing behind it is
+  read, so it has no defaults of its own. A map key needs an override with a scalar `type`. An override of a polymorphic
+  base replaces the whole `oneOf`; an override of a subclass inside one fails.
+- A schema is `{}` (any JSON) or has a single string `type`, and so has every schema nested in it. An `array` needs
+  `items`. The other keywords allowed are `format`, `title`, `description`, `pattern`, `minLength`, `maxLength`,
+  `minimum`, `maximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`, `enum`,
+  `properties`, `required`, `additionalProperties`, `default`, `example`, `deprecated`, `readOnly` and `writeOnly`.
+  `$ref`, `nullable` and composition such as `anyOf` are rejected.
+- A schema is at most 4096 characters of JSON and 16 objects or arrays deep, and one builder takes at most 1024
+  overrides and omitted defaults. A schema outside these rules or a repeated key throws an `IllegalArgumentException`.
+- An example whose JSON type contradicts the `type` of an override fails. Nothing else about an override is checked
+  against your data: not a type that no example contains, a wrong `format` or `pattern`, extra or missing keys, or an
+  override that no type uses.
 
 ## Supported versions
 
@@ -311,7 +464,8 @@ Java has to spell out what Kotlin leaves implicit:
 - With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type.
   Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them, nothing
   says which status or content belongs to which type beyond that, and client generators may name such a union
-  differently than a `oneOf`. Use a sealed type when clients have to tell the types apart.
+  differently than a `oneOf`. A branch that http4k renders itself, such as one of a JSON element, requires no property.
+  Use a sealed type when clients have to tell the types apart.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
 - Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
   with it) have these defects: an empty list in one makes rendering the document fail; a decimal such as `1.5` gives

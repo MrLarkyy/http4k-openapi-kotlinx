@@ -129,8 +129,8 @@ class SerializerWithoutOverrideTest {
             }
 
         assertEquals(
-            "Timed.at: java.time.Instant: the schema says JSON number, but the example is written as JSON string; " +
-                "describe it with SchemaOverrides.Builder().type(...)",
+            "Timed.at: java.time.Instant: the override's `type` contradicts the example: " +
+                "it says JSON number, but the example is written as JSON string",
             failure.message,
         )
     }

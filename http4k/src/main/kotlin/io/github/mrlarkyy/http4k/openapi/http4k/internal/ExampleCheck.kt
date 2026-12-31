@@ -81,7 +81,7 @@ internal class ExampleCheck(
                                 .getValue("type")
                                 .jsonPrimitive.content
                         }
-                    requireType(type, descriptor, element, location)
+                    requireType(type, descriptor, element, location, overridden = true)
                 }
 
                 is SchemaModel.Array -> {
@@ -154,6 +154,7 @@ internal class ExampleCheck(
         descriptor: SerialDescriptor,
         element: JsonElement,
         location: String,
+        overridden: Boolean = false,
     ) {
         val expected = if (type == "integer") "number" else type
         val found = jsonType(element)
@@ -161,8 +162,13 @@ internal class ExampleCheck(
             val plain = descriptor.nonNullOriginal
             // The serial name of a contextual serializer does not say which class it is for.
             val name = plain.capturedKClass?.java?.name ?: plain.serialName
-            "${SchemaNames.shorten(location)}: ${SchemaNames.shorten(name)}: the schema says JSON " +
-                "$expected, but the example is written as JSON $found${plain.overrideHint(location)}"
+            val prefix = "${SchemaNames.shorten(location)}: ${SchemaNames.shorten(name)}: "
+            val mismatch = "JSON $expected, but the example is written as JSON $found"
+            if (overridden) {
+                "${prefix}the override's `type` contradicts the example: it says $mismatch"
+            } else {
+                "${prefix}the schema says $mismatch${plain.overrideHint(location)}"
+            }
         }
     }
 

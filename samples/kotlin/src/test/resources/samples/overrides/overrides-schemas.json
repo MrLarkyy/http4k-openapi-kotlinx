@@ -1,0 +1,21 @@
+{
+  "Price": {
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "string",
+        "pattern": "^[0-9]+ [A-Z]{3}$"
+      },
+      "attributes": {
+        "type": "object"
+      },
+      "region": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "total",
+      "attributes"
+    ]
+  }
+}
