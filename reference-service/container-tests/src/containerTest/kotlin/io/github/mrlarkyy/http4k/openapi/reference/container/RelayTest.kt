@@ -56,6 +56,16 @@ class RelayTest {
     }
 
     @Test
+    fun `an event with an invalid stored trace parent is still published`() {
+        paidOrder()
+        DSL.using(database, SQLDialect.POSTGRES).execute("update outbox_event set trace_parent = '00-not-a-trace-01'")
+
+        KafkaEventPublisher(KafkaTestBroker.bootstrapServers, topic).use { publisher ->
+            assertEquals(3, OutboxRelay(store, publisher).publishBatch())
+        }
+    }
+
+    @Test
     fun `a second relay publishes nothing while the first holds the batch`() {
         paidOrder()
         var sentBySecond = 0

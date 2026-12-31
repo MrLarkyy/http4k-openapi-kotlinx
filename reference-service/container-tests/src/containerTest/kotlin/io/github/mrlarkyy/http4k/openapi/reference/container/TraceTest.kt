@@ -26,7 +26,10 @@ import kotlin.test.assertNotEquals
 
 private const val NEW_ORDER =
     """{"customerId":"3c9d8b0e-2a3b-4f55-8f6a-9b2d4c1e7a20",""" +
-        """"lines":[{"sku":"SKU-1","quantity":2,"unitPrice":{"minorUnits":1250,"currency":"EUR"}}]}"""
+        """"lines":[{"sku":"PRIVATE-SKU","quantity":2,"unitPrice":{"minorUnits":987654321,"currency":"EUR"}}]}"""
+
+// Customer id, sku, unit price and total of NEW_ORDER. Record keys are order and payment ids, which are not personal.
+private val CUSTOMER_DATA = listOf("3c9d8b0e-2a3b-4f55-8f6a-9b2d4c1e7a20", "PRIVATE-SKU", "987654321", "1975308642")
 private const val PAID =
     """{"orderId":"00000000-0000-0000-0000-000000000001",""" +
         """"customerId":"00000000-0000-0000-0000-0000000000c1","totalMinor":100,""" +
@@ -92,8 +95,21 @@ class TraceTest {
                 setOf(server.spanId, consumer.spanId),
                 trace.ofKind(SpanKind.CLIENT).map { it.parentSpanId }.toSet(),
             )
+            val exported = exporter.finishedSpanItems.flatMap { it.texts() }
+            assertEquals(emptyList(), exported.filter { text -> CUSTOMER_DATA.any { it in text } })
         }
     }
+
+    // Everything of a span that can hold free text.
+    private fun SpanData.texts(): List<String> =
+        listOf(name, status.description) +
+            attributes.asMap().values.map { it.toString() } +
+            events.flatMap { event ->
+                event.attributes
+                    .asMap()
+                    .values
+                    .map { it.toString() } + event.name
+            }
 
     @Test
     fun `a record with an invalid traceparent is processed in a new trace`() {
