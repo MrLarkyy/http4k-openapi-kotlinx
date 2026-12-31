@@ -47,6 +47,8 @@ public class Http4kOpenApiPlugin : Plugin<Project> {
         generate.configure { task ->
             val approved = check.get().baselineFile
             val output = task.outputFile
+            // The path of a baseline that another task writes may be known only once that task has run.
+            task.dependsOn(target.files(approved))
             task.onlyIf {
                 requireSeparate(approved.orNull?.asFile, output.get().asFile)
                 true

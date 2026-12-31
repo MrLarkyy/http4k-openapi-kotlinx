@@ -85,11 +85,24 @@ class GenerateOpenApiTest {
             |}
             |http4kOpenApi { outputFile.set(layout.projectDirectory.file("openapi/other.json")) }
             """.trimMargin()
+        val ownOutput =
+            """
+            val generate = tasks.named<io.github.mrlarkyy.http4k.openapi.gradle.GenerateOpenApiTask>("generateOpenApi")
+            http4kOpenApi { baselineFile.set(generate.flatMap { it.outputFile }) }
+            """.trimIndent()
+        val same = "are the same file"
         return listOf(
-            SameFile("generateOpenApi", "generateOpenApi", sameOutput, "openapi/baseline.json"),
-            SameFile("check", "check", sameOutput, "openapi/baseline.json"),
-            SameFile("a baseline set on the task", "generateOpenApi", sameTaskBaseline, "openapi/other.json"),
-        ).map { (name, task, script, approved) ->
+            SameFile("generateOpenApi", "generateOpenApi", sameOutput, "openapi/baseline.json", same),
+            SameFile("check", "check", sameOutput, "openapi/baseline.json", same),
+            SameFile("a baseline set on the task", "generateOpenApi", sameTaskBaseline, "openapi/other.json", same),
+            SameFile(
+                "a baseline taken from the task's output",
+                "generateOpenApi",
+                ownOutput,
+                "build/openapi/openapi.json",
+                "Circular dependency",
+            ),
+        ).map { (name, task, script, approved, reason) ->
             dynamicTest(name) {
                 TestBuild().use { build ->
                     build.javaProvider("/items")
@@ -99,7 +112,7 @@ class GenerateOpenApiTest {
 
                     val result = build.buildAndFail(task, "--build-cache", "--configuration-cache")
 
-                    assertContains(result.output, "are the same file")
+                    assertContains(result.output, reason)
                     assertEquals("approved", build.text(approved))
                 }
             }
@@ -142,16 +155,24 @@ class GenerateOpenApiTest {
             }
             http4kOpenApi { baselineFile.set(fetch.flatMap { it.directory }.map { it.file("b.json") }) }
             """.trimIndent()
-        return listOf("generateOpenApi", "check").map { task ->
-            dynamicTest(task) {
-                TestBuild().use { build ->
+        val lowest = requireNotNull(System.getProperty("h4oa.gradle.lowest"))
+        // A restored configuration cache holds the baseline as a fixed path, without the task that writes it.
+        return listOf(
+            Triple("generateOpenApi", "--no-configuration-cache", null),
+            Triple("generateOpenApi", "--configuration-cache", null),
+            Triple("check", "--no-configuration-cache", null),
+            Triple("check", "--configuration-cache", null),
+            Triple("generateOpenApi", "--no-configuration-cache", lowest),
+        ).map { (task, configurationCache, gradleVersion) ->
+            dynamicTest("$task $configurationCache on ${gradleVersion ?: "the current"} Gradle") {
+                TestBuild(gradleVersion).use { build ->
                     build.javaProvider("/items")
                     build.build("generateOpenApi")
                     build.write("approved.json", build.text("build/openapi/openapi.json"))
                     build.javaProvider("/items", fetched)
                     build.delete("build/openapi/openapi.json")
 
-                    val result = build.build(task, "--configuration-cache")
+                    val result = build.build(task, configurationCache)
 
                     assertEquals(TaskOutcome.SUCCESS, result.task(":generateOpenApi")?.outcome)
                 }
@@ -164,6 +185,7 @@ class GenerateOpenApiTest {
         val task: String,
         val script: String,
         val approved: String,
+        val reason: String,
     )
 
     @Test
