@@ -64,6 +64,55 @@ class DefaultValuesTest {
     )
 
     @Serializable
+    data class Business(
+        val isCompany: Boolean,
+        val vatId: String? = null,
+        val taxRate: Int = if (isCompany) 0 else 21,
+    ) {
+        init {
+            require(!isCompany || vatId != null)
+        }
+    }
+
+    @Serializable
+    enum class Legal { PERSON, COMPANY }
+
+    @Serializable
+    data class Client(
+        val legal: Legal,
+        val vatId: String? = null,
+        val taxRate: Int = if (legal == Legal.COMPANY) 0 else 21,
+    ) {
+        init {
+            require(legal != Legal.COMPANY || vatId != null)
+        }
+    }
+
+    @Serializable
+    data class Owned(
+        val owner: String?,
+        val hasOwner: Boolean = owner != null,
+    ) {
+        init {
+            require(owner != null)
+        }
+    }
+
+    @Serializable
+    data class Switched(
+        val active: Boolean,
+        val size: Size,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Bulk(
+        val id: Int,
+        val items: List<String>,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
     data class Varying(
         val name: String,
         val size: Size,
@@ -880,6 +929,33 @@ class DefaultValuesTest {
 
         assertEquals(parse("""{"mode":"auto"}"""), defaults(atTheLimit, "Child"))
         assertEquals(parse("{}"), defaults(beyond, "Child"))
+    }
+
+    @Test
+    fun `a default computed from a value whose other values are all rejected is left out`() {
+        assertEquals(parse("{}"), defaults(Business(isCompany = false), "Business"))
+        assertEquals(parse("{}"), defaults(Client(Legal.PERSON), "Client"))
+        assertEquals(parse("{}"), defaults(Owned("ada"), "Owned"))
+    }
+
+    @Test
+    fun `a constant default next to a boolean and an enum that accept another value is found`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Switched(active = false, size = Size.SMALL), "Switched"))
+    }
+
+    @Test
+    fun `a class whose examples are together too large to probe has no defaults whatever their order`() {
+        val small = Bulk(0, emptyList())
+        val large = (1..200).map { id -> Bulk(id, List(1_000) { "x" }) }
+
+        assertEquals(parse("""{"fixed":7}"""), defaults(large.first(), "Bulk"))
+        for (examples in listOf(listOf(small, large), listOf(large, small))) {
+            val renderer = KotlinxApiRenderer()
+            examples.forEach { definitions(renderer, it) }
+            val schemas = definitions(renderer, small)
+
+            assertEquals(parse("""{"type":"integer","format":"int32"}"""), property(schemas, "Bulk", "fixed"))
+        }
     }
 
     @Test

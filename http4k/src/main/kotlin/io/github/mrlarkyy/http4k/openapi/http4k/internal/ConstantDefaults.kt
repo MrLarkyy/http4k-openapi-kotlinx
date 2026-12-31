@@ -78,7 +78,8 @@ internal class ConstantDefaults(
         var combined: JsonElement = base
         for (leaf in leaves.of(descriptor, index, base)) {
             val moving = leaf.variants.filter { moves(leaf, it) }
-            val isSettled = leaf.finite || moving.isNotEmpty() || (shown != null && leaf.differs(first, shown))
+            val hasNoOther = leaf.finite && leaf.variants.isEmpty()
+            val isSettled = hasNoOther || moving.isNotEmpty() || (shown != null && leaf.differs(first, shown))
             // Any other default may be computed from a value that did not move.
             if (!isSettled) kept.keys.retainAll(setOf(name))
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())

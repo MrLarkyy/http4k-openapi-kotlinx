@@ -55,15 +55,16 @@ defined once. `required` lists the properties in declaration order.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
   without the optional properties and with changed values, whatever `encodeDefaults` says, so the constructors and
   serializers of your classes run several times, also with values that are not in your example.
-- There is no `default` when the class does not occur in any example, when decoding fails, when the example is too
-  large to be read that often, when the value is longer than 4096 characters of JSON or is no finite number, or when it
-  is not constant: random, clock, copied from another property, or different in two examples or two classes with one
-  serial name. It is also left out while another value of the object accepts no change, such as a checked plan name,
-  because the default may be computed from it. A class with more than 256 different examples has no defaults.
+- There is no `default` when the class does not occur in any example, when decoding fails, when the value is longer
+  than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
+  property, or different in two examples or two classes with one serial name. It is also left out while another value
+  of the object accepts no change, such as a checked plan name, because the default may be computed from it. A class
+  with more than 256 different examples, or with examples that together are too large to be read that often, has no
+  defaults.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
-  `if (country == "CZ")` without a Czech example, random values with few outcomes, a coarse clock such as the current
-  date, and anything read from the environment. The document then shows the value of that moment, so keep secrets out
-  of default arguments.
+  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
+  values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
+  document then shows the value of that moment, so keep secrets out of default arguments.
 - Sealed and open polymorphic properties are a `oneOf` with a `discriminator` and its `mapping`, one schema
   `<Base>_<Subclass>` per concrete subclass, which adds the discriminator property to the subclass schema. The
   discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses

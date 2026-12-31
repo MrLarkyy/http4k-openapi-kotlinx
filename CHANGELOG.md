@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file. The format foll
     that class is a subtype of a sealed or open hierarchy.
   - Types that refer back to a type renamed by a definition id are called `<id>_<Name>`.
   - `SchemaLimits` (a constructor argument) bounds nesting and the number of schemas.
+  - Schemas of webhook bodies that http4k 6.0.0.0 leaves out of `components/schemas` are added.
   - Other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described fail with
     an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
     `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.

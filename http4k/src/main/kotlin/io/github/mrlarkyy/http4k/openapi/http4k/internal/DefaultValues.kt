@@ -39,8 +39,8 @@ internal class DefaultValues(
     /**
      * The defaults of the definitions of [schema] that occur in the [encoded] example, by schema name and property. A
      * definition that does not occur or cannot be decoded without its optional keys is absent, so another example may
-     * still tell; a property without a usable default is absent from its definition. An example that is too large to be
-     * decoded that often leaves the definitions it did not finish without defaults.
+     * still tell; a property without a usable default is absent from its definition. The decodings are taken from
+     * [budget]; once it is spent, the result is incomplete and the caller has to drop all of it.
      *
      * [clockChecked] holds the definitions that were read after a tick of the clock and gets those of this call, so the
      * items of one list wait for one tick.
@@ -50,12 +50,13 @@ internal class DefaultValues(
         encoded: JsonObject,
         schema: WalkedSchema,
         clockChecked: MutableSet<String>,
+        budget: DecodingBudget,
     ): Map<String, Map<String, JsonElement>> {
         val occurrences = sortedMapOf<String, MutableList<Occurrence>>()
         find(schema, schema.root, encoded, emptyList(), occurrences)
-        val probe = Probe(serializer, encoded)
+        val probe = Probe(serializer, encoded, budget)
         val decoded = occurrences.mapValues { (_, found) -> probe.decodeStripped(found) }
-        if (probe.budget.isSpent) return decoded.mapValues { emptyMap() }
+        if (budget.isSpent) return emptyMap()
         val known = decoded.filterValues { it.isNotEmpty() }
         if (known.isEmpty()) return emptyMap()
         if (clockChecked.addAll(known.keys)) awaitClockTick()
@@ -123,8 +124,8 @@ internal class DefaultValues(
     private inner class Probe<T>(
         private val serializer: KSerializer<T>,
         private val root: JsonObject,
+        private val budget: DecodingBudget,
     ) {
-        val budget = DecodingBudget()
         private val rootSize = sizeOf(root)
 
         /**

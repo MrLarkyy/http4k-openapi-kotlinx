@@ -8,6 +8,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.DocumentNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ProbedExamples
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
@@ -75,16 +76,16 @@ import java.util.concurrent.ConcurrentHashMap
  * Default values come from the example of the body: it is encoded and decoded again without the optional properties
  * and with changed values, whatever `encodeDefaults` says, so the constructors and serializers of your classes run
  * several times, also with values that are not in your example. A property gets no `default` (and stays optional) when
- * its class does not occur in any example, when decoding fails, when the example is too large to be read that often,
- * when the value is longer than 4096 characters of JSON or is no finite number, or when it is not constant: random,
- * clock, copied from another property, or different in two examples or two classes with one serial name. It is also
- * left out while another value of the object accepts no change, such as a checked plan name, because the default may
- * be computed from it. A class with more than 256 different examples has no defaults.
+ * its class does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON
+ * or is no finite number, or when it is not constant: random, clock, copied from another property, or different in two
+ * examples or two classes with one serial name. It is also left out while another value of the object accepts no
+ * change, such as a checked plan name, because the default may be computed from it. A class with more than 256
+ * different examples, or with examples that together are too large to be read that often, has no defaults.
  *
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
- * `if (country == "CZ")` without a Czech example, random values with few outcomes, a coarse clock such as the current
- * date, and anything read from the environment. The document then shows the value of that moment, so keep secrets out
- * of default arguments.
+ * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
+ * values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
+ * document then shows the value of that moment, so keep secrets out of default arguments.
  *
  * Everything else fails with an [IllegalArgumentException] that names
  * the path to the property: maps with other keys, `JsonElement` types, value classes (as
@@ -125,10 +126,8 @@ public class KotlinxApiRenderer
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
-        // What the examples of a class told about defaults, by their JSON, so that each is read once, also when it told
-        // nothing. Every class is asked, because classes with one schema name may have different defaults.
-        private val probed =
-            ConcurrentHashMap<Class<*>, ConcurrentHashMap<JsonObject, Map<String, Map<String, JsonElement>>>>()
+        // Every class is asked, because classes with one schema name may have different defaults.
+        private val probed = ConcurrentHashMap<Class<*>, ProbedExamples>()
 
         init {
             require(json.json.configuration.namingStrategy == null) {
@@ -288,19 +287,13 @@ public class KotlinxApiRenderer
             if (schema.definitions.values.all { it.optionalElements.isEmpty() }) return
             val serializer = objectSerializerOf(obj) ?: return
             val encoded = defaultValues.encode(serializer, obj) ?: return
-            val known = probed.computeIfAbsent(obj.javaClass) { ConcurrentHashMap() }
-            var defaults = emptyMap<String, Map<String, JsonElement>>()
-            if (known.size <= MAX_EXAMPLES_PER_CLASS) {
-                defaults = known[encoded]
-                    ?: defaultValues.probe(serializer, encoded, schema, clockChecked).also { known[encoded] = it }
-            }
-            // A class with more examples has no defaults at all, so that it does not matter which of them came first.
-            if (known.size > MAX_EXAMPLES_PER_CLASS) defaults = schema.definitions.keys.associateWith { emptyMap() }
+            val known = probed.computeIfAbsent(obj.javaClass) { ProbedExamples() }
+            val defaults =
+                known.defaultsOf(encoded) { budget ->
+                    defaultValues.probe(serializer, encoded, schema, clockChecked, budget)
+                }
+                    // A class over its limits has no defaults at all, so it does not matter which example came first.
+                    ?: schema.definitions.keys.associateWith { emptyMap() }
             defaults.forEach { (name, values) -> registry.registerDefaults(documentName(name), values) }
-        }
-
-        private companion object {
-            // Bounds the work and the cache.
-            const val MAX_EXAMPLES_PER_CLASS = 256
         }
     }
