@@ -17,7 +17,8 @@
         "type": "string"
       },
       "count": {
-        "type": "integer"
+        "type": "integer",
+        "format": "int32"
       },
       "inner": {
         "$ref": "#/components/schemas/Inner"
