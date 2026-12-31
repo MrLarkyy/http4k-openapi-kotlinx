@@ -21,14 +21,22 @@ import org.http4k.lens.Validator
 import org.http4k.lens.int
 import org.http4k.lens.string
 import org.http4k.lens.webForm
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
 
 class ProblemDetailsFilterTest {
     private val bare500 = """{"type":"about:blank","title":"Internal Server Error","status":500}"""
     private val request = Request(Method.GET, "/items")
+    private val upstreamForm =
+        Response(Status.OK).header("content-type", "application/x-www-form-urlencoded").body("error=denied")
 
     @Test
     fun `an unhandled exception becomes a bare 500 problem and reaches the hook`() {
@@ -132,13 +140,18 @@ class ProblemDetailsFilterTest {
                 "path" to { _ -> id("many") },
                 "form" to { webForm(it) },
                 "multipart" to { _ -> part(MultipartForm()) },
+                "multipart/mixed" to { _ -> part(MultipartForm()) },
                 "content type" to { text(it) },
             )
         val requests =
             mapOf(
                 "path" to request,
-                "form" to request.header("content-type", "application/x-www-form-urlencoded").body("other=1"),
-                "multipart" to request,
+                "form" to
+                    request
+                        .header("content-type", "application/x-www-form-urlencoded; charset=utf-8")
+                        .body("other=1"),
+                "multipart" to request.header("content-type", "multipart/form-data; boundary=x"),
+                "multipart/mixed" to request.header("content-type", "multipart/mixed; boundary=x"),
                 "content type" to request.body("text"),
             )
 
@@ -148,9 +161,78 @@ class ProblemDetailsFilterTest {
             }
 
         assertContentEquals(
-            listOf(Status.BAD_REQUEST, Status.BAD_REQUEST, Status.BAD_REQUEST, Status.UNSUPPORTED_MEDIA_TYPE),
+            listOf(
+                Status.BAD_REQUEST,
+                Status.BAD_REQUEST,
+                Status.BAD_REQUEST,
+                Status.BAD_REQUEST,
+                Status.UNSUPPORTED_MEDIA_TYPE,
+            ),
             statuses,
         )
+    }
+
+    @Test
+    fun `a failure on a form the request does not have becomes a 500 and reaches the hook`() {
+        val token = Body.webForm(Validator.Strict, FormField.required("access_token")).toLens()
+        val part = MultipartFormField.string().required("name")
+        val reported = mutableListOf<Exception>()
+        val filter = ProblemDetailsFilter(onUnhandled = { _, error -> reported += error })
+        val webFormApp = filter.then { Response(Status.OK).also { token(upstreamForm) } }
+        val multipartApp = filter.then { Response(Status.OK).also { part(MultipartForm()) } }
+
+        val bodies =
+            listOf(
+                webFormApp(request),
+                webFormApp(request.header("content-type", "multipart/form-data; boundary=x")),
+                multipartApp(request),
+                multipartApp(request.header("content-type", "application/x-www-form-urlencoded")),
+            ).map { it.bodyString() }
+
+        assertContentEquals(List(4) { bare500 }, bodies)
+        assertEquals(4, reported.size)
+    }
+
+    // Neither the form, the path segment nor the request says where it came from.
+    @Test
+    fun `an own form, path or request like the client's is still reported as the client's`() {
+        val token = Body.webForm(Validator.Strict, FormField.required("access_token")).toLens()
+        val id = Path.int().of("id")
+        val limit = Query.int().required("limit")
+        val formRequest = request.header("content-type", "application/x-www-form-urlencoded")
+
+        val statuses =
+            listOf(
+                ProblemDetailsFilter().then { Response(Status.OK).also { token(upstreamForm) } }(formRequest),
+                ProblemDetailsFilter().then { Response(Status.OK).also { id("not from the path") } }(request),
+                ProblemDetailsFilter().then { Response(Status.OK).also { limit(Request(Method.GET, "/own")) } }(request),
+            ).map { it.status }
+
+        assertContentEquals(List(3) { Status.BAD_REQUEST }, statuses)
+    }
+
+    @Test
+    fun `a bad form without a content type becomes a 500 when its lens does not check the type`() {
+        val webForm = Body.webForm(Validator.Strict, ContentNegotiation.None, FormField.required("name")).toLens()
+        val app = ProblemDetailsFilter(onUnhandled = { _, _ -> }).then { Response(Status.OK).also { _ -> webForm(it) } }
+
+        val response = app(Request(Method.POST, "/items").body("other=1"))
+
+        assertEquals(bare500, response.bodyString())
+    }
+
+    @Test
+    fun `an unhandled exception is logged once without the query and headers by default`() {
+        val failure = IllegalStateException("broken")
+        val app = ProblemDetailsFilter().then { throw failure }
+
+        val records =
+            recordLogs { app(Request(Method.GET, "/items?token=hunter2").header("authorization", "Bearer hunter3")) }
+
+        val record = records.single()
+        assertEquals(Level.SEVERE, record.level)
+        assertSame(failure, record.thrown)
+        assertFalse(record.message.contains("hunter"), record.message)
     }
 
     @Test
@@ -227,6 +309,29 @@ class ProblemDetailsFilterTest {
             """{"type":"about:blank","title":"Bad Request","status":400,"detail":"\"a\\b\"\nc\u0001 žluť"}""",
             response.bodyString(),
         )
+    }
+
+    // System.Logger writes to java.util.logging when no other backend is installed.
+    private fun recordLogs(block: () -> Unit): List<LogRecord> {
+        val records = mutableListOf<LogRecord>()
+        val handler =
+            object : Handler() {
+                override fun publish(record: LogRecord) {
+                    records += record
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            }
+        val logger = Logger.getLogger(ProblemDetailsFilter::class.java.name)
+        logger.addHandler(handler)
+        try {
+            block()
+        } finally {
+            logger.removeHandler(handler)
+        }
+        return records
     }
 
     private fun limitApp(): HttpHandler {

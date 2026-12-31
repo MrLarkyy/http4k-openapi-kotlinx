@@ -15,10 +15,19 @@ import org.http4k.lens.LensFailure
  * response, the configuration or another source than the request, a 500 without any detail. Errors that are not an
  * [Exception] propagate.
  *
- * A failed content negotiation only tells the content type it got, so it is the client's when that equals the content
- * type of the request as this filter sees it. A response lens that rejects a response of the same content type as the
- * request, or one where both have none, is therefore also answered with 415. A filter between this one and the handler
- * that changes the content type of the request turns the client's 415 into a 500.
+ * Some lens failures do not tell which message was read, so they are judged by the request as this filter sees it:
+ * - A failed content negotiation only tells the content type it got and is the client's when the request has the same
+ *   one. A response lens that rejects a response of the same content type as the request, or one where both have none,
+ *   is therefore also answered with 415.
+ * - A failed form field is the client's when the request has a form of that kind: `application/x-www-form-urlencoded`,
+ *   or any `multipart` type for a multipart form. A field missing in the form of an upstream response is therefore also
+ *   answered with 400 while such a request is served. A form lens that accepts a request without that content type
+ *   (`ContentNegotiation.None` or `NonStrict`) gives a 500 for it; the default form lenses answer 415 before they read
+ *   a field.
+ * - A failed path lens and a failed lens on any [Request], also one the handler built itself, are always the client's.
+ *
+ * A filter between this one and the handler that changes the content type of the request turns the client's 415, or
+ * the 400 for a form, into a 500.
  *
  * ```kotlin
  * val app = ProblemDetailsFilter(listOf(problemFor<NoSuchElementException> { Problem(Status.NOT_FOUND) }))

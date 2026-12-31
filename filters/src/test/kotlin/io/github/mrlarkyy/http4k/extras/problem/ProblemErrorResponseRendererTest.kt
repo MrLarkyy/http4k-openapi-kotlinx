@@ -8,15 +8,19 @@ import org.http4k.contract.WebCallback
 import org.http4k.contract.bindContract
 import org.http4k.contract.contract
 import org.http4k.contract.meta
+import org.http4k.core.Body
 import org.http4k.core.Method
 import org.http4k.core.Request
 import org.http4k.core.Response
 import org.http4k.core.Status
 import org.http4k.core.then
+import org.http4k.lens.FormField
 import org.http4k.lens.Header
 import org.http4k.lens.LensFailure
 import org.http4k.lens.Query
+import org.http4k.lens.Validator
 import org.http4k.lens.int
+import org.http4k.lens.webForm
 import org.http4k.security.Security
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +73,24 @@ class ProblemErrorResponseRendererTest {
             """{"type":"about:blank","title":"Internal Server Error","status":500}""",
             response.bodyString(),
         )
+    }
+
+    // The renderer gets no request to compare the form with.
+    @Test
+    fun `a failure on an upstream form in a contract is still reported as the client's`() {
+        val token = Body.webForm(Validator.Strict, FormField.required("access_token")).toLens()
+        val upstream = Response(Status.OK).header("content-type", "application/x-www-form-urlencoded").body("error=denied")
+        val api =
+            contract {
+                renderer = ProblemContractRenderer()
+                routes +=
+                    "/items" bindContract Method.GET to { _: Request -> Response(Status.OK).also { token(upstream) } }
+            }
+        val app = ProblemDetailsFilter().then(api)
+
+        val response = app(Request(Method.GET, "/items"))
+
+        assertEquals(Status.BAD_REQUEST, response.status)
     }
 
     // Stands in for OpenApi3, whose ApiInfo constructor differs between the supported http4k versions.
