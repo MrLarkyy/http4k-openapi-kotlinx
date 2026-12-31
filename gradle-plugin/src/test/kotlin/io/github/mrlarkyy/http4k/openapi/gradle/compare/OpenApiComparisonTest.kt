@@ -196,6 +196,8 @@ class OpenApiComparisonTest {
 
     private fun servers(url: String): String = """"servers":[{"url":"$url"}]"""
 
+    private val variableServers = """"servers":[{"url":"/x"},{"url":"/{v}","variables":{"v":{"default":"b"}}}]"""
+
     private val serverRows =
         listOf(
             Row("a changed server", servers("/v1"), servers("/v2"), listOf("B /servers", "C /servers")),
@@ -217,6 +219,12 @@ class OpenApiComparisonTest {
                 """"servers":[{"url":"/{v}","variables":{"v":{"default":"a"}}}]""",
                 """"servers":[{"url":"/{v}","variables":{"v":{"default":"b"}}}]""",
                 listOf("N /servers/0/variables"),
+            ),
+            Row(
+                "the servers of an operation replaced by those of the document with another variable",
+                get("""{"servers":[{"url":"/{v}","variables":{"v":{"default":"a"}}}]}""") + "," + variableServers,
+                get("{}") + "," + variableServers,
+                listOf("C $at/servers", "N /servers/1/variables"),
             ),
             Row(
                 "a renamed operation id",
@@ -479,6 +487,155 @@ class OpenApiComparisonTest {
                 val changes = OpenApiComparison(document(row.baseline), document(row.current)).compare()
 
                 assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
+            }
+        }
+
+    private val requested = "$at/requestBody/$media/schema"
+    private val unjudged = "differs, not judged at this place; see the other lines for an effect on a client"
+
+    private fun item(
+        place: String,
+        schema: String,
+    ): String = body(json("""{"${'$'}ref":"#/$place/I"}""")) + "," + schema
+
+    private fun encoding(description: String): String =
+        body(""""content":{"multipart/form-data":{"encoding":{"f":{"headers":{"X":{"description":"$description"}}}}}}""")
+
+    private fun callback(description: String): String = get("""{"callbacks":{"c":{"/x":{"post":{"description":"$description"}}}}}""")
+
+    private fun variable(description: String): String =
+        """"servers":[{"url":"/{v}","variables":{"v":{"default":"a","description":"$description"}}}]"""
+
+    /** Their [Row.expected] is the report without its empty lines. */
+    private val reports =
+        listOf(
+            Row(
+                "a description in a keyword that is not understood",
+                item("components/schemas", """"components":{"schemas":{"I":{"prefixItems":[{"description":"a"}]}}}"""),
+                item("components/schemas", """"components":{"schemas":{"I":{"prefixItems":[{"description":"b"}]}}}"""),
+                listOf(
+                    "Breaking (2)",
+                    "#/components/schemas/I/prefixItems: 'prefixItems' changed and cannot be classified",
+                    "/components/schemas/I/prefixItems/0/description: part of the change at #/components/schemas/I/prefixItems",
+                    "Not compared (0)",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a description in such a keyword of a nullable schema",
+                body(json("""{"anyOf":[{"prefixItems":[{"description":"a"}]},{"type":"null"}]}""")),
+                body(json("""{"anyOf":[{"prefixItems":[{"description":"b"}]},{"type":"null"}]}""")),
+                listOf(
+                    "Breaking (1)",
+                    "$requested/prefixItems: 'prefixItems' changed and cannot be classified",
+                    "Not compared (1)",
+                    "$requested/anyOf/0/prefixItems/0/description: $unjudged",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a description in an encoding",
+                encoding("a"),
+                encoding("b"),
+                listOf(
+                    "Breaking (2)",
+                    "$at/requestBody/content/multipart~1form-data/encoding: 'encoding' changed and cannot be classified",
+                    "$at/requestBody/content/multipart~1form-data/encoding/f/headers/X/description: " +
+                        "part of the change at $at/requestBody/content/multipart~1form-data/encoding",
+                    "Not compared (0)",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a description in a callback",
+                callback("a"),
+                callback("b"),
+                listOf(
+                    "Breaking (0)",
+                    "Not compared (2)",
+                    "$at/callbacks: changed, not compared",
+                    "$at/callbacks/c/~1x/post/description: part of the change at $at/callbacks",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a description of a server variable",
+                variable("a"),
+                variable("b"),
+                listOf(
+                    "Breaking (0)",
+                    "Not compared (2)",
+                    "/servers/0/variables: changed, not compared",
+                    "/servers/0/variables/v/description: part of the change at /servers/0/variables",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a schema in an extension",
+                item("x-schemas", """"x-schemas":{"I":{"const":"a"}}"""),
+                item("x-schemas", """"x-schemas":{"I":{"const":"b"}}"""),
+                listOf(
+                    "Breaking (1)",
+                    """#/x-schemas/I/enum: the enum value "a" was removed""",
+                    "Not compared (1)",
+                    "/x-schemas/I/const: $unjudged",
+                    "Compatible (1)",
+                    """#/x-schemas/I/enum: the enum value "b" was added""",
+                ),
+            ),
+            Row(
+                "a description next to a tightened bound",
+                body(json("""{"minimum":1,"description":"a"}""")),
+                body(json("""{"minimum":2,"description":"b"}""")),
+                listOf(
+                    "Breaking (2)",
+                    "$requested: the lower bound was tightened",
+                    "$requested/minimum: part of the change at $requested",
+                    "Not compared (0)",
+                    "Compatible (1)",
+                    "$requested/description: differs, without a meaning for a client",
+                ),
+            ),
+            Row(
+                "a property that became required inline",
+                body(json("""{"properties":{"y":{}}}""")),
+                body(json("""{"properties":{"y":{}},"required":["y"]}""")),
+                listOf(
+                    "Breaking (1)",
+                    "$requested/properties/y: the property became required",
+                    "Not compared (1)",
+                    "$requested/required: $unjudged",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a property that became required in an allOf branch",
+                body(json("""{"allOf":[{"type":"object"},{"properties":{"y":{}}}]}""")),
+                body(json("""{"allOf":[{"type":"object"},{"properties":{"y":{}},"required":["y"]}]}""")),
+                listOf(
+                    "Breaking (2)",
+                    "$requested/allOf/1: a 'allOf' branch was added",
+                    "$requested/allOf/1/required: part of the change at $requested/allOf/1",
+                    "Not compared (0)",
+                    "Compatible (1)",
+                    "$requested/allOf/1: a 'allOf' branch was removed",
+                ),
+            ),
+        )
+
+    @TestFactory
+    fun `the report lists no difference as compatible that can fail the check`(
+        @TempDir directory: File,
+    ): List<DynamicTest> =
+        reports.map { row ->
+            dynamicTest(row.name) {
+                val baseline = document(row.baseline)
+                val current = document(row.current)
+                val report = directory.resolve("changes.txt")
+
+                ChangeReport.write(report, OpenApiComparison(baseline, current).compare(), baseline, current)
+
+                assertEquals(row.expected, report.readLines().filter(String::isNotEmpty))
             }
         }
 

@@ -1,9 +1,8 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
 /**
- * What a member of a document is, which decides what its own members mean: which of them can hold a reference (OpenAPI
- * gives a reference keyword no meaning in a value, such as an example or an extension) and which are keywords without a
- * meaning for a client.
+ * What a member of a document is, which decides which of its own members can hold a reference: OpenAPI gives a reference
+ * keyword no meaning in a value, such as an example or an extension.
  */
 internal enum class DocumentMember {
     /** A schema or another object whose keys are keywords. */
@@ -30,42 +29,27 @@ internal enum class DocumentMember {
     /** The security requirements, whose elements name schemes. */
     SECURITY,
 
-    /** The variables of a server by their names. */
-    SERVER_VARIABLES,
-
-    /** A server variable, whose `default` is what a client calls without a choice of its own. */
-    SERVER_VARIABLE,
-
     /** Inside a value, where no key is a keyword. */
     VALUE,
     ;
 
     fun holds(key: String): Boolean =
         when (this) {
-            OBJECT, COMPONENTS, SERVER_VARIABLE -> key == "links" || !RefResolver.holdsData(key)
-            NAMES, CALLBACKS, LINKS, SECURITY, SERVER_VARIABLES -> true
+            OBJECT, COMPONENTS -> key == "links" || !RefResolver.holdsData(key)
+            NAMES, CALLBACKS, LINKS, SECURITY -> true
             EXTENSIBLE_NAMES -> !key.startsWith("x-")
             LINK -> key == "\$ref"
             VALUE -> false
         }
 
-    fun meaningless(key: String): Boolean =
-        when (this) {
-            OBJECT, COMPONENTS, LINK -> key in MEANINGLESS || key.startsWith("x-")
-            SERVER_VARIABLE -> key != "default" && (key in MEANINGLESS || key.startsWith("x-"))
-            EXTENSIBLE_NAMES -> key.startsWith("x-")
-            NAMES, CALLBACKS, LINKS, SECURITY, SERVER_VARIABLES, VALUE -> false
-        }
-
     /** What the member [key] is. */
     fun member(key: String): DocumentMember =
         when (this) {
-            OBJECT, COMPONENTS, SERVER_VARIABLE -> keywordMember(key)
+            OBJECT, COMPONENTS -> keywordMember(key)
             LINK -> if (key == "parameters" || key == "requestBody") VALUE else keywordMember(key)
             NAMES, EXTENSIBLE_NAMES, SECURITY -> OBJECT
             CALLBACKS -> EXTENSIBLE_NAMES
             LINKS -> LINK
-            SERVER_VARIABLES -> SERVER_VARIABLE
             VALUE -> VALUE
         }
 
@@ -86,24 +70,7 @@ internal enum class DocumentMember {
             "paths" -> EXTENSIBLE_NAMES
             "responses" -> if (this == COMPONENTS) NAMES else EXTENSIBLE_NAMES
             "security" -> SECURITY
-            "variables" -> SERVER_VARIABLES
-            "mapping", "scopes", "dependentRequired", in RefResolver.NAME_MAPS -> NAMES
+            "variables", "mapping", "scopes", "dependentRequired", in RefResolver.NAME_MAPS -> NAMES
             else -> OBJECT
         }
-
-    private companion object {
-        private val MEANINGLESS =
-            setOf(
-                "info",
-                "tags",
-                "externalDocs",
-                "summary",
-                "description",
-                "title",
-                "deprecated",
-                "example",
-                "examples",
-                "default",
-            )
-    }
 }

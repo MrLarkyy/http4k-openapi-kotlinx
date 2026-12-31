@@ -80,9 +80,7 @@ internal data class SchemaShape(
 
         // `$anchor` only names a schema for a `$ref`, so it restricts nothing.
         // `$dynamicAnchor` is not listed: it also changes what a `$dynamicRef` means.
-        private val ANNOTATIONS =
-            setOf("description", "example", "examples", "title", "default", "deprecated", "externalDocs", "xml") +
-                setOf("\$comment", "\$anchor")
+        private val ANNOTATIONS = ComparedPart.SCHEMA.meaningless + setOf("xml", "\$comment", "\$anchor")
 
         fun of(schema: JsonElement?): SchemaShape =
             when {

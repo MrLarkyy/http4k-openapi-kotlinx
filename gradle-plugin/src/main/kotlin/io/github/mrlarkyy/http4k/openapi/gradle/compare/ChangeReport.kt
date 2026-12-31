@@ -7,8 +7,8 @@ import java.util.TreeMap
 
 /**
  * The report file: every change of the comparison and every other difference of the two documents, grouped by class.
- * A difference that no change is at is only compatible when it has no meaning for a client. Equal documents give equal
- * bytes.
+ * A difference that no change is at is only compatible when the comparison skips it as one without a meaning for a
+ * client. Equal documents give equal bytes.
  */
 internal object ChangeReport {
     /** Left for the headings and the last line below 64 MiB. */
@@ -50,7 +50,7 @@ internal object ChangeReport {
                     }
 
                     else -> {
-                        "differs, not compared at this place; an effect on a client is listed at the operation that uses it"
+                        "differs, not judged at this place; see the other lines for an effect on a client"
                     }
                 }
             return "${place.pointer()}: $message"
@@ -130,13 +130,17 @@ internal object ChangeReport {
     ): List<Difference> {
         val root = places(changes)
         val differences = ArrayList<Difference>()
-        DocumentDifferences.walk(baseline, current) { place, meaningless ->
+        DocumentDifferences.walk(baseline, current) { place, skipped ->
             var node: Node? = root
             var above: Change? = null
             val names = place.names()
-            for (name in names) {
+            var meaningless = skipped != null
+            val skippedDepth = skipped?.names()?.size
+            names.forEachIndexed { index, name ->
                 above = stricter(node?.here, above)
                 node = node?.members?.get(name)
+                // A reference led the comparison into the skipped member, for example into an extension.
+                if (index + 1 == skippedDepth && node != null) meaningless = false
             }
             // A change at the very place has a line of its own.
             if (node?.here == null) {

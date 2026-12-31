@@ -7,22 +7,29 @@ import kotlinx.serialization.json.JsonObject
 internal class ServerComparison(
     private val collector: ChangeCollector,
 ) {
+    /** The [variables] of a server and the [pointer] to them. */
+    private class Server(
+        val variables: JsonElement?,
+        val pointer: String,
+    )
+
     /**
      * The servers of one level of the documents. [old] and [new] hold that level first and then those it inherits from,
-     * the document itself last.
+     * the document itself last; [pointers] are the places of these levels.
      */
     fun compare(
         old: List<JsonObject>,
         new: List<JsonObject>,
-        pointer: String,
+        pointers: List<String>,
     ) {
-        val at = "$pointer/servers"
-        val before = servers(collector.before, old, at)
-        val after = servers(collector.after, new, at)
+        val at = "${pointers.first()}/servers"
+        val before = servers(collector.before, old, pointers)
+        val after = servers(collector.after, new, pointers)
         for (url in before.keys.sorted()) {
+            val was = before.getValue(url)
             val now = after[url]
             if (now != null) {
-                collector.uncompared(before.getValue(url).value, now.value, "$at/${now.index}/variables")
+                collector.uncompared(was.variables, now.variables, (if (now.variables == null) was else now).pointer)
             } else {
                 collector.breaking(at, "the server '$url' was removed")
             }
@@ -30,19 +37,21 @@ internal class ServerComparison(
         for (url in (after.keys - before.keys).sorted()) collector.compatible(at, "the server '$url' was added")
     }
 
-    /** The variables and the index of each server by its URL; without any declared server the URL is `/`. */
+    /** The servers by their URLs, of the first level that declares any; without one the URL is `/`. */
     private fun servers(
         side: DocumentSide,
-        holders: List<JsonObject>,
-        pointer: String,
-    ): Map<String, IndexedValue<JsonElement?>> {
-        val declared =
-            holders.firstNotNullOfOrNull { holder ->
-                holder["servers"]?.let { side.array(it, pointer) }?.takeUnless { it.isEmpty() }
-            } ?: return mapOf("/" to IndexedValue(0, null))
-        return declared.withIndex().associate { (index, element) ->
-            val server = side.obj(element, pointer)
-            side.string(server["url"], "$pointer/url") to IndexedValue(index, server["variables"])
+        levels: List<JsonObject>,
+        pointers: List<String>,
+    ): Map<String, Server> {
+        for ((level, pointer) in levels.zip(pointers)) {
+            val at = "$pointer/servers"
+            val declared = level["servers"]?.let { side.array(it, at) }.orEmpty()
+            if (declared.isEmpty()) continue
+            return declared.withIndex().associate { (index, element) ->
+                val server = side.obj(element, "$at/$index")
+                side.string(server["url"], "$at/$index/url") to Server(server["variables"], "$at/$index/variables")
+            }
         }
+        return mapOf("/" to Server(null, "${pointers.first()}/servers/0/variables"))
     }
 }

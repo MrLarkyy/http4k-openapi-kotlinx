@@ -27,22 +27,22 @@ internal object DocumentDifferences {
         val old: JsonElement?,
         val new: JsonElement?,
         val place: Place?,
-        val member: DocumentMember,
-        val meaningless: Boolean,
+        val part: ComparedPart,
+        val meaningless: Place?,
     )
 
     /**
-     * Calls [found] for each difference, in the order of the sorted names, with whether it is, or lies in, a member
-     * without a meaning for a client.
+     * Calls [found] for each difference, in the order of the sorted names, with the outermost member without a meaning
+     * for a client that it is or lies in, if any.
      */
     fun walk(
         old: JsonObject,
         new: JsonObject,
-        found: (Place, Boolean) -> Unit,
+        found: (Place, Place?) -> Unit,
     ) {
         // Not recursive, and no `equals` on a container, which would take quadratic time in the depth.
         val pending = ArrayDeque<Frame>()
-        pending.add(Frame(old, new, null, DocumentMember.OBJECT, false))
+        pending.add(Frame(old, new, null, ComparedPart.DOCUMENT, null))
         while (pending.isNotEmpty()) {
             val frame = pending.removeLast()
             val before = frame.old
@@ -81,15 +81,9 @@ internal object DocumentDifferences {
         pending: ArrayDeque<Frame>,
     ) {
         for (name in (old.keys + new.keys).sortedDescending()) {
-            pending.add(
-                Frame(
-                    old[name],
-                    new[name],
-                    Place(holder.place, name),
-                    holder.member.member(name),
-                    holder.meaningless || holder.member.meaningless(name),
-                ),
-            )
+            val place = Place(holder.place, name)
+            val meaningless = holder.meaningless ?: place.takeIf { holder.part.isMeaningless(name) }
+            pending.add(Frame(old[name], new[name], place, holder.part.member(name), meaningless))
         }
     }
 
@@ -105,7 +99,7 @@ internal object DocumentDifferences {
                     old.getOrNull(index),
                     new.getOrNull(index),
                     Place(holder.place, index.toString()),
-                    holder.member.element(),
+                    holder.part.element(),
                     holder.meaningless,
                 ),
             )

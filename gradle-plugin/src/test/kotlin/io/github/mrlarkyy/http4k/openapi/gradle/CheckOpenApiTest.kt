@@ -96,7 +96,7 @@ class CheckOpenApiTest {
                 /paths/~1items/get/parameters: part of the change at /paths/~1items/get/parameters/0
 
                 Not compared (1)
-                /components/schemas/Unused/type: differs, not compared at this place; an effect on a client is listed at the operation that uses it
+                /components/schemas/Unused/type: differs, not judged at this place; see the other lines for an effect on a client
 
                 Compatible (2)
                 /paths/~1new: path added
@@ -141,8 +141,8 @@ class CheckOpenApiTest {
 
                 Not compared (4)
                 /servers/0/variables: changed, not compared
-                /components/schemas/Item/properties/k/const: differs, not compared at this place; an effect on a client is listed at the operation that uses it
-                /components/schemas/Item/required: differs, not compared at this place; an effect on a client is listed at the operation that uses it
+                /components/schemas/Item/properties/k/const: differs, not judged at this place; see the other lines for an effect on a client
+                /components/schemas/Item/required: differs, not judged at this place; see the other lines for an effect on a client
                 /servers/0/variables/h/default: part of the change at /servers/0/variables
 
                 Compatible (2)

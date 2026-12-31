@@ -28,7 +28,7 @@ internal class OperationComparison(
         val newItem = after.dereference(new, pointer)
         if (external(oldItem, newItem, pointer)) return
         if ("servers" in oldItem || "servers" in newItem) {
-            servers.compare(listOf(oldItem, before.root), listOf(newItem, after.root), pointer)
+            servers.compare(listOf(oldItem, before.root), listOf(newItem, after.root), listOf(pointer, ""))
         }
         collector.otherMembers(oldItem, newItem, PATH_ITEM_MEMBERS, pointer)
         val oldOperations = before.operations(oldItem, pointer)
@@ -48,7 +48,7 @@ internal class OperationComparison(
                 security.requirements(oldOperation, newOperation, at)
                 if ("servers" in oldOperation || "servers" in newOperation) {
                     val oldLevels = listOf(oldOperation, oldItem, before.root)
-                    servers.compare(oldLevels, listOf(newOperation, newItem, after.root), at)
+                    servers.compare(oldLevels, listOf(newOperation, newItem, after.root), listOf(at, pointer, ""))
                 }
                 collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at)
             }
@@ -294,15 +294,15 @@ internal class OperationComparison(
         // The members of each object that are compared, or that have no meaning for a client. Any other one that
         // differs is reported as not compared.
         private val PATH_ITEM_MEMBERS =
-            DocumentSide.METHODS.toSet() + setOf("additionalOperations", "parameters", "servers", "summary", "description", "\$ref")
+            DocumentSide.METHODS.toSet() + setOf("additionalOperations", "parameters", "servers", "\$ref") +
+                ComparedPart.PATH_ITEM.meaningless
         private val OPERATION_MEMBERS =
-            setOf("parameters", "requestBody", "responses", "security", "servers") +
-                setOf("tags", "summary", "description", "externalDocs", "deprecated")
+            setOf("parameters", "requestBody", "responses", "security", "servers") + ComparedPart.OPERATION.meaningless
         private val PARAMETER_MEMBERS =
             setOf("name", "in", "required", "style", "explode", "allowEmptyValue", "allowReserved", "schema", "content") +
-                setOf("description", "deprecated", "example", "examples")
-        private val REQUEST_BODY_MEMBERS = setOf("content", "required", "description")
-        private val MEDIA_TYPE_MEMBERS = ENCODINGS.toSet() + setOf("schema", "itemSchema", "example", "examples")
-        private val RESPONSE_MEMBERS = setOf("content", "summary", "description")
+                ComparedPart.PARAMETER.meaningless
+        private val REQUEST_BODY_MEMBERS = setOf("content", "required") + ComparedPart.REQUEST_BODY.meaningless
+        private val MEDIA_TYPE_MEMBERS = ENCODINGS.toSet() + setOf("schema", "itemSchema") + ComparedPart.MEDIA_TYPE.meaningless
+        private val RESPONSE_MEMBERS = setOf("content") + ComparedPart.RESPONSE.meaningless
     }
 }
