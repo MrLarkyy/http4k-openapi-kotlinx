@@ -19,6 +19,9 @@ internal class DefinitionRegistry(
 ) {
     private val owners = ConcurrentHashMap<String, SchemaOwner>()
 
+    // By source, the defaults that all owners of that serial name agree on.
+    private val agreed = ConcurrentHashMap<String, Map<String, JsonElement>>()
+
     /**
      * Registers every definition of [schema] and returns their registry names by the names of the walk. The root is
      * called [rootOverride] when given, every other definition [prefix] and its schema name. A definition that refers
@@ -39,6 +42,8 @@ internal class DefinitionRegistry(
         val scoped = if (chosen == null || chosen == safePrefix + rootStem) emptySet() else reachingRoot(schema) - schema.root
 
         fun prefixOf(local: String): String = if (local in scoped) "${chosen}_" else safePrefix
+        val rootDescriptor = schema.definitions.getValue(schema.root).descriptor
+        val root = rootDescriptor.serialName
 
         for ((local, definition) in schema.definitions) {
             if (definition.model is SchemaModel.Variant) continue
@@ -48,7 +53,7 @@ internal class DefinitionRegistry(
             val base = override ?: (ownPrefix + stem)
             val source = definition.descriptor.serialName
             val owner = SchemaOwner(source, base, ownPrefix, stem, definition.descriptor, fixed = override != null)
-            val name = claim(owner, numbered = true)
+            val name = claim(owner, numbered = true, root)
             names[local] = name
             variantParts[local] = stem + name.removePrefix(base)
         }
@@ -62,7 +67,7 @@ internal class DefinitionRegistry(
                 val source = variant.descriptor.serialName
                 val owner = SchemaOwner(source, base, ownPrefix, base, variant.descriptor, names.getValue(parent))
                 owner.model.set(model.renamed(names::getValue))
-                names[local] = claim(owner, numbered = false)
+                names[local] = claim(owner, numbered = false, root)
             }
         }
         for ((local, definition) in schema.definitions) {
@@ -93,7 +98,7 @@ internal class DefinitionRegistry(
 
     /** Registers that http4k rendered the schema called [name]; fails like [register]. */
     fun registerDelegated(name: String) {
-        claim(SchemaOwner(DELEGATED, name), numbered = false)
+        claim(SchemaOwner(DELEGATED, name), numbered = false, name)
     }
 
     /** The owners of those [names] that this renderer built. */
@@ -106,8 +111,16 @@ internal class DefinitionRegistry(
         return result
     }
 
-    /** The default values of the schema called [name], or null while no example has told them. */
-    fun defaultsOf(name: String): Map<String, JsonElement>? = owners[name]?.defaults?.get()
+    /**
+     * The default values of the schema called [name], or null while no example has told them. A value counts only while
+     * every other schema of the same serial name that an example has told about has it too.
+     */
+    fun defaultsOf(name: String): Map<String, JsonElement>? {
+        val owner = owners[name] ?: return null
+        val own = owner.defaults.get() ?: return null
+        val shared = agreed[owner.source].orEmpty()
+        return own.filter { (property, value) -> shared[property] == value }
+    }
 
     /**
      * Remembers the [defaults] of the registered schema called [name]. A property keeps its default only while every
@@ -117,7 +130,9 @@ internal class DefinitionRegistry(
         name: String,
         defaults: Map<String, JsonElement>,
     ) {
-        owners[name]?.defaults?.updateAndGet { known ->
+        val owner = owners[name] ?: return
+        agreed.merge(owner.source, defaults) { known, told -> known.filter { (property, value) -> told[property] == value } }
+        owner.defaults.updateAndGet { known ->
             known?.filter { (property, value) -> defaults[property] == value } ?: defaults
         }
     }
@@ -126,12 +141,13 @@ internal class DefinitionRegistry(
     private fun claim(
         candidate: SchemaOwner,
         numbered: Boolean,
+        root: String,
     ): String {
         val base = candidate.base
         var number = 1
         while (true) {
             val name = if (number == 1) base else "$base-$number"
-            val owner = owners[name] ?: addOrGetOwner(name, candidate) ?: return name
+            val owner = owners[name] ?: addOrGetOwner(name, candidate, root) ?: return name
             val mayMoveOn = numbered && !candidate.fixed
             if (owner.base == base) {
                 if (sameSchema(owner, candidate)) {
@@ -171,20 +187,14 @@ internal class DefinitionRegistry(
         return owner.choice == null && equivalence.isOtherInstantiation(known, descriptor)
     }
 
-    private fun collision(
-        name: String,
-        first: String,
-        second: String,
-    ): String =
-        "Schema name '${SchemaNames.shorten(name)}' is used by two different schemas: " +
-            "'${SchemaNames.shorten(first)}' and '${SchemaNames.shorten(second)}'"
-
     private fun addOrGetOwner(
         name: String,
         candidate: SchemaOwner,
+        root: String,
     ): SchemaOwner? {
-        check(owners.size < maxDefinitions) {
-            "${SchemaNames.shorten(candidate.source)}: more than $maxDefinitions schema definitions are not supported"
+        require(owners.size < maxDefinitions) {
+            "${SchemaNames.shorten(root)}: more than $maxDefinitions schema definitions are not supported, at " +
+                "'${SchemaNames.shorten(candidate.source)}'"
         }
         return owners.putIfAbsent(name, candidate)
     }
@@ -192,5 +202,14 @@ internal class DefinitionRegistry(
     internal companion object {
         /** The source of schemas that http4k rendered instead of this library. */
         const val DELEGATED = "http4k"
+
+        /** The message when the schemas of the sources [first] and [second] both take [name]. */
+        fun collision(
+            name: String,
+            first: String,
+            second: String,
+        ): String =
+            "Schema name '${SchemaNames.shorten(name)}' is used by two different schemas: " +
+                "'${SchemaNames.shorten(first)}' and '${SchemaNames.shorten(second)}'"
     }
 }

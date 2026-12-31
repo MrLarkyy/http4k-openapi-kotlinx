@@ -26,8 +26,12 @@ internal class DocumentNames(
 
     private val stems = HashMap<Pair<String, Int>, String>()
 
-    /** The document name of each of the [owners] by registry name. */
+    /**
+     * The document name of each of the [owners] by registry name. Fails when a name that a caller chose is also the name
+     * of another schema, which would otherwise depend on which of the two came first.
+     */
     fun resolve(): Map<String, String> {
+        checkChosenNames()
         val labelled = instantiations.groupBy { owners.getValue(it).prefix + stemOf(it, 0) }
         val digests = HashMap<String, String>()
         for (group in labelled.values) {
@@ -48,6 +52,16 @@ internal class DocumentNames(
                 else -> {
                     owner.base
                 }
+            }
+        }
+    }
+
+    private fun checkChosenNames() {
+        val byBase = owners.values.filter { it.choice == null }.groupBy { it.base }
+        for ((base, group) in byBase.toSortedMap()) {
+            check(group.size == 1 || group.none { it.fixed }) {
+                val sources = group.map { it.source }.sorted()
+                DefinitionRegistry.collision(base, sources.first(), sources.last())
             }
         }
     }
@@ -176,8 +190,13 @@ internal class DocumentNames(
                 model.values.forEach { out.text(it) }
             }
 
+            // Custom serializers may give one serial name to primitives of different kinds.
+            is SchemaModel.Primitive -> {
+                out.text(descriptor.kind.toString())
+            }
+
             // Nothing below them but the serial name written above.
-            is SchemaModel.Primitive, is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant -> {}
+            is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant -> {}
         }
     }
 

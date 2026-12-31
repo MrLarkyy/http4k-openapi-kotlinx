@@ -5,8 +5,14 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaFixtures
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.node
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonClassDiscriminator
@@ -86,6 +92,68 @@ class KotlinxApiRendererTest {
     data class Card(
         val last4: String,
     ) : Payment
+
+    @Serializable
+    data class Rated(
+        val country: String,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    )
+
+    @Serializable
+    @SerialName("Name")
+    data class NameInt(
+        val value: Int,
+    )
+
+    @Serializable
+    @SerialName("Name")
+    data class NameText(
+        val value: String,
+    )
+
+    @Serializable
+    @SerialName("Name")
+    data class NameLong(
+        val value: Long,
+    )
+
+    @Serializable(with = IntCodeSerializer::class)
+    data class IntCode(
+        val value: Int,
+    )
+
+    @Serializable(with = TextCodeSerializer::class)
+    data class TextCode(
+        val value: String,
+    )
+
+    object IntCodeSerializer : KSerializer<IntCode> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("Code", PrimitiveKind.INT)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: IntCode,
+        ): Unit = encoder.encodeInt(value.value)
+
+        override fun deserialize(decoder: Decoder): IntCode = IntCode(decoder.decodeInt())
+    }
+
+    object TextCodeSerializer : KSerializer<TextCode> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("Code", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: TextCode,
+        ): Unit = encoder.encodeString(value.value)
+
+        override fun deserialize(decoder: Decoder): TextCode = TextCode(decoder.decodeString())
+    }
+
+    @Serializable
+    data class Codes(
+        val numbers: Box<IntCode>,
+        val texts: Box<TextCode>,
+    )
 
     @Serializable
     data class Till(
@@ -696,6 +764,46 @@ class KotlinxApiRendererTest {
 
         assertFailsWith<IllegalStateException> { subject.toSchema(SchemaFixtures.Marker, "Box-2", null) }
         assertFailsWith<IllegalStateException> { other.toSchema(generics, null, null) }
+    }
+
+    @Test
+    fun `a default that differs under another definition id is left out in either route order`() {
+        val chosen = answer("/czech", Rated("CZ"), "Czech")
+        val plain = answer("/other", Rated("US"))
+
+        val schemas = schemas(document(chosen, plain))
+
+        val expected = parse("""{"country":{"type":"string"},"rate":{"type":"integer","format":"int32"}}""")
+        assertEquals(expected, child(schemas, "Rated").getValue("properties"))
+        assertEquals(expected, child(schemas, "Czech").getValue("properties"))
+        assertEquals(schemas, schemas(document(plain, chosen)))
+    }
+
+    @Test
+    fun `an id equal to a serial name that several classes share fails in every route order`() {
+        val id = answer("/id", NameInt(1), "Name")
+        val text = answer("/text", NameText("a"))
+        val long = answer("/long", NameLong(2L))
+        val orders =
+            listOf(
+                listOf(id, text, long),
+                listOf(id, long, text),
+                listOf(text, id, long),
+                listOf(text, long, id),
+                listOf(long, id, text),
+                listOf(long, text, id),
+            )
+
+        val messages = orders.map { order -> assertFailsWith<IllegalStateException> { document(*order.toTypedArray()) }.message }
+
+        assertEquals(List(6) { "Schema name 'Name' is used by two different schemas: 'Name' and 'Name'" }, messages)
+    }
+
+    @Test
+    fun `instantiations over primitives that share a serial name but not a kind are told apart`() {
+        val document = document(answer("/codes", Codes(Box(IntCode(1)), Box(TextCode("a")))))
+
+        assertEquals(2, schemas(document).keys.count { it.startsWith("Box") })
     }
 
     // The item reference of the only property, an array, of the schema called name.

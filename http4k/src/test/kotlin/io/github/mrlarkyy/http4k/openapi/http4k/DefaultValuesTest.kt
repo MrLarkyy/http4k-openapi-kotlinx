@@ -840,6 +840,22 @@ class DefaultValuesTest {
         }
     }
 
+    @Test
+    fun `an item that contradicts a default removes it also after sixteen others`() {
+        val items = (1..16).map { Taxed("c$it") } + Taxed("CZ")
+
+        assertEquals(parse("{}"), defaults(items, "Taxed"))
+    }
+
+    @Test
+    fun `a class keeps its defaults up to 256 different examples and has none beyond`() {
+        val atTheLimit = (1..256).map { Child("$it", "manual") }
+        val beyond = (1..257).map { Child("$it", "manual") }
+
+        assertEquals(parse("""{"mode":"auto"}"""), defaults(atTheLimit, "Child"))
+        assertEquals(parse("{}"), defaults(beyond, "Child"))
+    }
+
     /** The defaults in the schema called [type] of a document with [example], by property. */
     private fun defaults(
         example: Any,

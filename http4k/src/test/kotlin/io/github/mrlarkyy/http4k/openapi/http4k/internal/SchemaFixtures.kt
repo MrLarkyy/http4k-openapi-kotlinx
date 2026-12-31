@@ -1,13 +1,16 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** `@Serializable` types for the schema tests; the schema name of each is its simple name. */
+@OptIn(ExperimentalSerializationApi::class)
 internal object SchemaFixtures {
     @Serializable
     data class Inner(
@@ -227,5 +230,113 @@ internal object SchemaFixtures {
 
     data class NotSerializable(
         val value: String,
+    )
+
+    @Serializable
+    @SerialName("Mode")
+    enum class ModeA {
+        A,
+    }
+
+    @Serializable
+    @SerialName("Mode")
+    enum class ModeB {
+        B,
+    }
+
+    @Serializable
+    @SerialName("Twin")
+    data class TwinA(
+        val mode: ModeA,
+    )
+
+    @Serializable
+    @SerialName("Twin")
+    data class TwinB(
+        val mode: ModeB,
+    )
+
+    @Serializable
+    data class Box<T>(
+        val value: T,
+    )
+
+    @Serializable
+    data class Both<T, U>(
+        val first: Box<T>,
+        val second: Box<U>,
+    )
+
+    @Serializable
+    data class TwinHolder(
+        val a: Both<TwinA, TwinA>,
+        val b: Both<TwinA, TwinB>,
+    )
+
+    @Serializable
+    data class Nest<T, U>(
+        val value: T,
+        val next: List<Nest<U, T>>,
+    )
+
+    @Serializable
+    data class NestHolder(
+        val a: Nest<TwinA, TwinA>,
+        val b: Nest<TwinA, TwinB>,
+    )
+
+    @Serializable
+    data class D<T>(
+        val value: T,
+    )
+
+    @Serializable
+    data class C<T>(
+        val next: D<T>,
+    )
+
+    @Serializable
+    data class B<T>(
+        val next: C<T>,
+    )
+
+    @Serializable
+    data class A<T>(
+        val next: B<T>,
+    )
+
+    // The shallow ones come first, so the walk itself stays within the depth limit.
+    @Serializable
+    data class DeepRoot(
+        val d: D<Int>,
+        val c: C<Int>,
+        val b: B<Int>,
+        val a: A<Int>,
+        val dText: D<String>,
+        val cText: C<String>,
+        val bText: B<String>,
+        val aText: A<String>,
+    )
+
+    @Serializable
+    @SerialName("Shape")
+    @JsonClassDiscriminator("round")
+    sealed interface RoundShape
+
+    @Serializable
+    @SerialName("Shape")
+    @JsonClassDiscriminator("flat")
+    sealed interface FlatShape
+
+    @Serializable
+    data class Leaf(
+        val size: Int,
+    ) : RoundShape,
+        FlatShape
+
+    @Serializable
+    data class TwoShapes(
+        val round: RoundShape,
+        val flat: FlatShape,
     )
 }

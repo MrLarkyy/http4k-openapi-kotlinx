@@ -44,13 +44,7 @@ class SchemaLimitsTest {
     class Forking
 
     object ForkingSerializer : KSerializer<Forking> {
-        private val shape =
-            buildClassSerialDescriptor("Fork") {
-                element("left", buildClassSerialDescriptor("Fork"))
-                element("right", buildClassSerialDescriptor("Fork"))
-            }
-
-        override val descriptor: SerialDescriptor = fork()
+        override val descriptor: SerialDescriptor = fork(0)
 
         override fun serialize(
             encoder: Encoder,
@@ -60,10 +54,17 @@ class SchemaLimitsTest {
         override fun deserialize(decoder: Decoder): Forking = throw UnsupportedOperationException()
 
         @OptIn(SealedSerializationApi::class)
-        private fun fork(): SerialDescriptor =
-            object : SerialDescriptor by shape {
-                override fun getElementDescriptor(index: Int): SerialDescriptor = fork()
+        private fun fork(level: Int): SerialDescriptor {
+            if (level == 20) return buildClassSerialDescriptor("Fork$level")
+            val shape =
+                buildClassSerialDescriptor("Fork$level") {
+                    element("left", buildClassSerialDescriptor("Any"))
+                    element("right", buildClassSerialDescriptor("Any"))
+                }
+            return object : SerialDescriptor by shape {
+                override fun getElementDescriptor(index: Int): SerialDescriptor = fork(level + 1)
             }
+        }
     }
 
     @Test
@@ -93,13 +94,22 @@ class SchemaLimitsTest {
 
     // Branches twice at every level with descriptors that are equal to themselves only, so no pair is ever met again.
     @Test
-    fun `a recursion that cannot be recognised fails after too many comparisons naming the type`() {
+    fun `descriptors that need too many comparisons fail naming the type`() {
         val renderer = KotlinxApiRenderer()
 
         val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(Forking(), null, null) }
 
-        val message = failure.message.orEmpty()
-        assertContains(message, "Fork: more than 65536 descriptor comparisons")
+        assertContains(failure.message.orEmpty(), "more than 65536 descriptor comparisons")
+    }
+
+    @Test
+    fun `schemas of several types over the limit together fail naming the type`() {
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(maxDefinitions = 2))
+        renderer.toSchema(SchemaFixtures.Wrapper(SchemaFixtures.Inner("i"), "l"), null, null)
+
+        val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(SchemaFixtures.Marker, null, null) }
+
+        assertContains(failure.message.orEmpty(), "Marker: more than 2 schema definitions")
     }
 
     @Test

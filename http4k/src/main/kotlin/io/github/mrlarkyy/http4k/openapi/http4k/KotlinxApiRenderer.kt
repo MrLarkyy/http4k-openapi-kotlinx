@@ -53,7 +53,9 @@ import java.util.concurrent.ConcurrentHashMap
  * names and optionality. A name given by `overrideDefinitionId` is never changed. When it renames a type that others
  * refer back to, those types refer to that name and are called `<id>_<Name>`, such as `First_Pong` for a `Pong` that
  * refers to a `Ping` with the id `First`; elsewhere they keep their names. An id that equals a number this renderer
- * had to add, such as `Box-2`, fails.
+ * had to add, such as `Box-2`, fails. So does an id that equals the name of another schema, such as the shared serial
+ * name of two classes. A hand-written descriptor of a generic class is only told apart at any depth when it passes its
+ * type parameters to `buildClassSerialDescriptor`, as kotlinx.serialization documents.
  *
  * A non-empty list, set or object array of one `@Serializable` class as a body example is an `array` of that class.
  * Its items have no discriminator, also when the class is a subtype of a sealed or open hierarchy.
@@ -73,8 +75,8 @@ import java.util.concurrent.ConcurrentHashMap
  * the constructors and serializers of your classes. A property gets no `default` (and stays optional) when its class
  * does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON, or when it
  * differs between two decodings, such as a random number, the clock or a copy of another property, or differs between
- * two examples or two classes that share one schema. It gets none either when it is equal to, or part of, a required
- * value that the constructor does not let change. At most 16 different examples of one class are read.
+ * two examples or two schemas of one serial name. It gets none either when it is equal to, or part of, a required
+ * value that the constructor does not let change. A class with more than 256 different examples has no defaults.
  *
  * What the examples cannot show passes as constant: a condition on a value that no example has, random values with few
  * outcomes, a coarse clock such as the current date, or the environment. Such a default ends up in the document as it
@@ -233,7 +235,8 @@ public class KotlinxApiRenderer
             val cached = walked[type]
             val schema = cached ?: objectSerializerOf(examples.first())?.let { walker.walk(it.descriptor) } ?: return null
             val names = registry.register(schema, overrideDefinitionId, refModelNamePrefix.orEmpty())
-            examples.forEach { resolveDefaults(it, schema, names::getValue) }
+            val clockChecked = HashSet<String>()
+            examples.forEach { resolveDefaults(it, schema, clockChecked, names::getValue) }
             val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
             for ((local, definition) in schema.definitions) {
                 val name = names.getValue(local)
@@ -248,22 +251,25 @@ public class KotlinxApiRenderer
         private fun resolveDefaults(
             obj: Any,
             schema: WalkedSchema,
+            clockChecked: MutableSet<String>,
             documentName: (String) -> String,
         ) {
             if (schema.definitions.values.all { it.optionalElements.isEmpty() }) return
             val serializer = objectSerializerOf(obj) ?: return
             val encoded = defaultValues.encode(serializer, obj) ?: return
             val known = probed.computeIfAbsent(obj.javaClass) { ConcurrentHashMap() }
-            val defaults =
-                known[encoded] ?: run {
-                    if (known.size >= MAX_EXAMPLES_PER_CLASS) return
-                    defaultValues.probe(serializer, encoded, schema).also { known[encoded] = it }
-                }
+            var defaults = emptyMap<String, Map<String, JsonElement>>()
+            if (known.size <= MAX_EXAMPLES_PER_CLASS) {
+                defaults = known[encoded]
+                    ?: defaultValues.probe(serializer, encoded, schema, clockChecked).also { known[encoded] = it }
+            }
+            // A class with more examples has no defaults at all, so that it does not matter which of them came first.
+            if (known.size > MAX_EXAMPLES_PER_CLASS) defaults = schema.definitions.keys.associateWith { emptyMap() }
             defaults.forEach { (name, values) -> registry.registerDefaults(documentName(name), values) }
         }
 
         private companion object {
-            // Bounds the work and the cache. Which further examples would be left unread depends on the route order.
-            const val MAX_EXAMPLES_PER_CLASS = 16
+            // Bounds the work and the cache.
+            const val MAX_EXAMPLES_PER_CLASS = 256
         }
     }

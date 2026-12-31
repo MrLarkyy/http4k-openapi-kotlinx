@@ -268,6 +268,49 @@ class DescriptorWalkerTest {
         assertEquals(listOf("BinTree", "BinTree-2", "Forest"), walked.definitions.keys.toList())
     }
 
+    // The second Both differs only in an enum entry two classes below a pair that was already found equal.
+    @Test
+    fun `classes that differ only deep below equal type arguments are numbered apart`() {
+        val walked = walker.walk(SchemaFixtures.TwinHolder.serializer().descriptor)
+
+        assertEquals(listOf("Both", "Both-2", "Box", "Box-2", "Twin", "Twin-2", "TwinHolder"), walked.definitions.keys.toList())
+    }
+
+    @Test
+    fun `a recursive generic type is told apart by what lies deeper than a repeated pair`() {
+        val walked = walker.walk(SchemaFixtures.NestHolder.serializer().descriptor)
+
+        assertEquals(listOf("Nest", "Nest-2", "Nest-3", "NestHolder", "Twin", "Twin-2"), walked.definitions.keys.toList())
+    }
+
+    @Test
+    fun `hand written generic descriptors that differ below a repeated pair are numbered apart`() {
+        fun box(item: SerialDescriptor) = buildClassSerialDescriptor("test.Box") { element("items", listSerialDescriptor(item)) }
+        val holder =
+            buildClassSerialDescriptor("Holder") {
+                element("numbers", box(box(Int.serializer().descriptor)))
+                element("texts", box(box(String.serializer().descriptor)))
+            }
+
+        val walked = walker.walk(holder)
+
+        assertEquals(listOf("Box", "Box-2", "Box-3", "Box-4", "Holder"), walked.definitions.keys.toList())
+    }
+
+    @Test
+    fun `instantiations that differ deeper than the depth limit stay apart`() {
+        val walked = DescriptorWalker(maxDepth = 2).walk(SchemaFixtures.DeepRoot.serializer().descriptor)
+
+        assertTrue(walked.definitions.keys.containsAll(listOf("A", "A-2")), walked.definitions.keys.toString())
+    }
+
+    @Test
+    fun `sealed types that differ only in their discriminator do not share a schema`() {
+        val failure = assertFailsWith<IllegalStateException> { walker.walk(SchemaFixtures.TwoShapes.serializer().descriptor) }
+
+        assertTrue(failure.message.orEmpty().contains("Shape"), failure.message)
+    }
+
     @Test
     fun `two classes with one schema name fail naming both serial names`() {
         val holder =

@@ -41,11 +41,15 @@ internal class DefaultValues(
      * definition that does not occur or cannot be decoded without its optional keys is absent, so another example may
      * still tell; a property without a usable default is absent from its definition. An example that is too large to be
      * decoded that often leaves the definitions it did not finish without defaults.
+     *
+     * [clockChecked] holds the definitions that were read after a tick of the clock and gets those of this call, so the
+     * items of one list wait for one tick.
      */
     fun <T> probe(
         serializer: KSerializer<T>,
         encoded: JsonObject,
         schema: WalkedSchema,
+        clockChecked: MutableSet<String>,
     ): Map<String, Map<String, JsonElement>> {
         val occurrences = sortedMapOf<String, MutableList<Occurrence>>()
         find(schema, schema.root, encoded, emptyList(), occurrences)
@@ -54,7 +58,7 @@ internal class DefaultValues(
         if (probe.budget.isSpent) return decoded.mapValues { emptyMap() }
         val known = decoded.filterValues { it.isNotEmpty() }
         if (known.isEmpty()) return emptyMap()
-        awaitClockTick()
+        if (clockChecked.addAll(known.keys)) awaitClockTick()
         return known.mapValues { (_, objects) -> probe.constants(objects).filterValues(::isWritable) }
     }
 
