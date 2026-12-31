@@ -2,6 +2,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k
 
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
+import kotlinx.serialization.Contextual
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -15,7 +16,9 @@ import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.modules.SerializersModule
 import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
 import java.security.MessageDigest
@@ -638,6 +641,61 @@ class DefaultValuesTest {
         val items: List<Counted>,
     )
 
+    @Serializable
+    @SerialName("Rollout")
+    data class Rollout(
+        @Contextual val on: Deployment = Deployment(),
+        val label: String = on.region,
+    )
+
+    @Serializable
+    @SerialName("Schedule")
+    data class Schedule(
+        val days: Map<
+            @Contextual LocalDate,
+            Int,
+        > = mapOf(LocalDate.of(2020, 1, 1) to 1, LocalDate.of(2020, 1, 2) to 2),
+        val year: Int = days.keys.first().year,
+    )
+
+    @Serializable
+    sealed interface Reply<out T>
+
+    @Serializable
+    @SerialName("Found")
+    data class Found<T>(
+        val value: T,
+    ) : Reply<T>
+
+    @Serializable
+    data class Reading<T>(
+        val reply: Reply<T>,
+    )
+
+    @Serializable
+    @SerialName("Report")
+    data class Report(
+        val reading: Reading<Deployment> = Reading(Found(Deployment())),
+        val label: String = (reading.reply as Found).value.region,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    @SerialName("Stash")
+    data class Stash(
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val on: Deployment = Deployment(),
+        val label: String = on.region,
+    )
+
+    object ContextualFormat : ConfigurableKotlinxSerialization({
+        serializersModule =
+            SerializersModule {
+                contextual(Deployment::class, Deployment.serializer())
+                contextual(LocalDate::class, DateSerializer)
+            }
+    })
+
     @Test
     fun `a default of a sealed subclass is found and one read from that subclass is left out`() {
         val schemas = definitions(KotlinxApiRenderer(), Canvas(Circle(1, "mm")))
@@ -1047,6 +1105,53 @@ class DefaultValuesTest {
 
         assertEquals(parse("""{"none":[],"fixed":7}"""), defaults(Stack(), "Stack", renderer))
     }
+
+    @Test
+    fun `a default copied from an overridden value that the example changes in part is left out`() {
+        val overrides = SchemaOverrides.Builder().type(Deployment::class.java, schema("object")).build()
+        val renderer = KotlinxApiRenderer(ContextualFormat, SchemaLimits(), overrides)
+
+        assertEquals(
+            parse("""{"on":{"region":"eu-internal","zone":1}}"""),
+            defaults(Rollout(Deployment(zone = 2)), "Rollout", renderer),
+        )
+    }
+
+    @Test
+    fun `withoutDefault leaves out a copy of the omitted default taken from an overridden value`() {
+        val overrides =
+            SchemaOverrides
+                .Builder()
+                .type(Deployment::class.java, schema("object"))
+                .withoutDefault("Deployment", "region")
+                .build()
+        val renderer = KotlinxApiRenderer(ContextualFormat, SchemaLimits(), overrides)
+
+        assertEquals(parse("{}"), defaults(Rollout(Deployment(zone = 2)), "Rollout", renderer))
+    }
+
+    @Test
+    fun `a default copied from an overridden map key that the example changes in part is left out`() {
+        val overrides = SchemaOverrides.Builder().type(LocalDate::class.java, schema("string")).build()
+        val renderer = KotlinxApiRenderer(ContextualFormat, SchemaLimits(), overrides)
+        val example = Schedule(mapOf(LocalDate.of(2020, 2, 1) to 1, LocalDate.of(2020, 2, 2) to 2))
+
+        assertEquals(parse("""{"days":{"2020-01-01":1,"2020-01-02":2}}"""), defaults(example, "Schedule", renderer))
+    }
+
+    @Test
+    fun `a default copied from a type argument that the compiler drops is left out`() {
+        val example = Report(Reading(Found(Deployment(zone = 2))))
+
+        assertEquals(setOf("reading"), defaults(example, "Report").keys)
+    }
+
+    @Test
+    fun `a default copied from an object that is never encoded with its default is left out`() {
+        assertEquals(parse("{}"), defaults(Stash(Deployment(zone = 2)), "Stash"))
+    }
+
+    private fun schema(type: String): JsonObject = JsonObject(mapOf("type" to JsonPrimitive(type)))
 
     /** The defaults in the schema called [type] of a document with [example], by property. */
     private fun defaults(

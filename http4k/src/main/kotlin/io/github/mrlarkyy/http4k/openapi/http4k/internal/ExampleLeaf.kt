@@ -13,12 +13,16 @@ import kotlinx.serialization.json.JsonPrimitive
  * @property variants the changes to try at the place; one that does not fit returns the value as it is.
  * @property finite whether [variants] reach every other value there is.
  * @property combines whether the first change that works may be made together with those of all other leaves.
+ * @property readable whether the place is known to be one thing; one that is not may differ only in a part of it.
+ * @property absent whether a property is left out at the place, so that the JSON does not show the value it has.
  */
 internal class ExampleLeaf(
     private val path: List<Step>,
     val variants: List<(JsonElement) -> JsonElement>,
     val finite: Boolean = false,
     val combines: Boolean = true,
+    private val readable: Boolean = true,
+    val absent: Boolean = false,
     private val observed: (JsonElement) -> Any? = { it },
 ) {
     /** [root] with [variant] applied at the place of this leaf. */
@@ -27,11 +31,11 @@ internal class ExampleLeaf(
         variant: (JsonElement) -> JsonElement,
     ): JsonElement = replaced(root, 0, variant)
 
-    /** Whether [first] and [second] differ in what this leaf stands for. */
+    /** Whether [first] and [second] are known to differ in all that this leaf stands for; never when not [readable]. */
     fun differs(
         first: JsonElement,
         second: JsonElement,
-    ): Boolean = observe(first) != observe(second)
+    ): Boolean = readable && observe(first) != observe(second)
 
     private fun observe(root: JsonElement): List<Any?> {
         val found = ArrayList<Any?>()

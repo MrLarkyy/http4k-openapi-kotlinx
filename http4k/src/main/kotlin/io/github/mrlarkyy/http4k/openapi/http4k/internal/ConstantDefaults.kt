@@ -63,8 +63,36 @@ internal class ConstantDefaults(
         val base = if (default == null) stripped else JsonObject(stripped + (name to default))
         // The value of the example is known to be accepted, which a changed one may not be.
         val given = if (optional) example[name] else null
-        val shown = if (given == null || given == default) null else run(JsonObject(stripped + (name to given)), supplied)
+        val asGiven = if (given == null || given == default) base else JsonObject(stripped + (name to given))
+        val shown = if (asGiven == base) null else run(asGiven, supplied)
 
+        val found = leaves.of(descriptor, index, base)
+        val combined = varyEach(found, base, first, shown, supplied)
+        if (combined != base) combined[name]?.let { changed[name] = it }
+        if (found.none { it.absent }) return
+        // A value put in an absent place may share a part with the default there, so its own leaves have to move too.
+        val filled = if (shown == null) setOf(combined) else setOf(combined, asGiven)
+        for (input in filled - base) {
+            val result = run(input, supplied)
+            if (result == null) {
+                kept.keys.retainAll(supplied)
+            } else {
+                varyEach(leaves.of(descriptor, index, input), input, result, null, supplied)
+            }
+        }
+    }
+
+    /**
+     * Changes each of the [found] leaves of [base], which decodes to [unchanged], and drops the defaults not in
+     * [supplied] when one of them moves neither then nor in [shown]. Returns [base] with all of them changed.
+     */
+    private fun varyEach(
+        found: List<ExampleLeaf>,
+        base: JsonObject,
+        unchanged: JsonObject,
+        shown: JsonObject?,
+        supplied: Set<String>,
+    ): JsonObject {
         fun moves(
             leaf: ExampleLeaf,
             variant: (JsonElement) -> JsonElement,
@@ -72,19 +100,19 @@ internal class ConstantDefaults(
             if (supplied.containsAll(kept.keys)) return false
             val input = leaf.change(base, variant) as JsonObject
             if (input == base) return false
-            return run(input, supplied)?.let { leaf.differs(first, it) } ?: false
+            return run(input, supplied)?.let { leaf.differs(unchanged, it) } ?: false
         }
 
         var combined: JsonElement = base
-        for (leaf in leaves.of(descriptor, index, base)) {
+        for (leaf in found) {
             val moving = leaf.variants.filter { moves(leaf, it) }
             val hasNoOther = leaf.finite && leaf.variants.isEmpty()
-            val isSettled = hasNoOther || moving.isNotEmpty() || (shown != null && leaf.differs(first, shown))
+            val isSettled = hasNoOther || moving.isNotEmpty() || (shown != null && leaf.differs(unchanged, shown))
             // Any other default may be computed from a value that did not move.
-            if (!isSettled) kept.keys.retainAll(setOf(name))
+            if (!isSettled) kept.keys.retainAll(supplied)
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())
         }
-        if (combined != base) (combined as JsonObject)[name]?.let { changed[name] = it }
+        return combined as JsonObject
     }
 
     /** Changes everything at once, for a default that depends on two values such as `a && b`. */

@@ -7,6 +7,7 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -50,7 +51,7 @@ internal class ExampleLeaves(
             samples.of(element).map { sample ->
                 { value: JsonElement -> if (value !is JsonObject || name in value) value else JsonObject(value + (name to sample)) }
             }
-        return leaves + ExampleLeaf(path, added) { (it as? JsonObject)?.get(name) }
+        return leaves + ExampleLeaf(path, added, absent = true) { (it as? JsonObject)?.get(name) }
     }
 
     /** The leaves of [values], which are all at [path] and described by [descriptor]. */
@@ -86,16 +87,23 @@ internal class ExampleLeaves(
         return leaves
     }
 
-    private fun unreadable(path: List<ExampleLeaf.Step>): List<ExampleLeaf> = listOf(ExampleLeaf(path, emptyList()))
+    private fun unreadable(path: List<ExampleLeaf.Step>): List<ExampleLeaf> = listOf(ExampleLeaf(path, emptyList(), readable = false))
 
     private fun ofObjects(
         type: SerialDescriptor,
         values: List<JsonElement>,
         path: List<ExampleLeaf.Step>,
         depth: Int,
+        discriminator: String? = null,
     ): List<ExampleLeaf> {
         val objects = values.filterIsInstance<JsonObject>()
         if (depth > maxDepth || objects.size != values.size) return unreadable(path)
+        // Such as the value of a type argument that the compiler describes as `kotlin.Unit`, which has no properties.
+        val hasUndeclared =
+            objects.any { value ->
+                value.keys.any { it != discriminator && type.getElementIndex(it) == CompositeDecoder.UNKNOWN_NAME }
+            }
+        if (hasUndeclared) return unreadable(path)
         return (0 until type.elementsCount).flatMap { ofElement(type, it, objects, path, depth) }
     }
 
@@ -120,7 +128,8 @@ internal class ExampleLeaves(
         return listOf(ExampleLeaf(path, others, finite = subclasses.size == 1, observed = ::serialNameOf)) +
             groups.flatMap { (serialName, group) ->
                 val subclass = subclasses.getValue(serialName.orEmpty())
-                ofObjects(subclass, group, path + ExampleLeaf.Step.Subclass(discriminator, subclass.serialName), depth)
+                val step = ExampleLeaf.Step.Subclass(discriminator, subclass.serialName)
+                ofObjects(subclass, group, path + step, depth, discriminator)
             }
     }
 
@@ -162,8 +171,9 @@ internal class ExampleLeaves(
         if (depth > maxDepth || maps.size != values.size) return unreadable(path)
         val entries = maps.flatMap { it.values }
         if (entries.isEmpty()) return listOf(emptyCollection(type, path))
-        val key = resolver.resolve(type.getElementDescriptor(0)).descriptor
-        val keys = scalars(key, maps.flatMap { map -> map.keys.map(::JsonPrimitive) })
+        val resolvedKey = resolver.resolve(type.getElementDescriptor(0))
+        val key = resolvedKey.descriptor
+        val keys = if (resolvedKey.override != null) emptyList() else scalars(key, maps.flatMap { map -> map.keys.map(::JsonPrimitive) })
 
         fun grown(map: JsonObject): JsonObject {
             val last = map.keys.lastOrNull() ?: return map
@@ -181,10 +191,15 @@ internal class ExampleLeaves(
             keys.map { change ->
                 { map: JsonElement -> if (map is JsonObject) JsonObject(map.mapKeys { renamed(it.key, change) }) else map }
             }
-        return listOf(
-            ExampleLeaf(path, sizes, combines = false, observed = ::sizeOf),
-            ExampleLeaf(path, renames, isFinite(key)) { (it as? JsonObject)?.keys?.toList() },
-        ) + ofValues(type.getElementDescriptor(1), entries, path + ExampleLeaf.Step.Each, depth + 1)
+        val names =
+            if (resolvedKey.override != null) {
+                unreadable(path)
+            } else {
+                listOf(ExampleLeaf(path, renames, isFinite(key)) { (it as? JsonObject)?.keys?.toList() })
+            }
+        return listOf(ExampleLeaf(path, sizes, combines = false, observed = ::sizeOf)) +
+            names +
+            ofValues(type.getElementDescriptor(1), entries, path + ExampleLeaf.Step.Each, depth + 1)
     }
 
     private fun renamed(
