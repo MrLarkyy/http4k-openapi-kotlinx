@@ -11,9 +11,11 @@ All notable changes to this project are documented in this file. The format foll
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with primitive (with
   `format`), enum, nested class (as `$ref`) and sealed or open polymorphic (`oneOf` with a `discriminator`) properties, nullable ones in the form of the document's OpenAPI version,
   and leaves optional properties out of `required`, writing their constant default values, read from the body's
-  example, as `default`; other constructs (collections, maps, `JsonElement`
+  example, as `default`; lists and sets are `array`s, maps with primitive or enum keys `object`s with
+  `additionalProperties`, recursive types refer to their own schema, and `SchemaLimits` (a new constructor argument)
+  bounds nesting and the number of schemas; other constructs (`JsonElement`
   types, value classes and so on), polymorphism that cannot be described (no registered subclasses, array polymorphism) fail with an `IllegalArgumentException` naming the
-  serial name and the property, and two different schemas with one name fail with an `IllegalStateException` when at
+  path to the property, and two different schemas with one name fail with an `IllegalStateException` when at
   least one of them comes from this renderer (two that http4k rendered keep http4k's behaviour). Examples
   without a class or object descriptor, such as JSON elements, are rendered by http4k. Use one renderer per contract.
 - Gradle build skeleton with the `core` and `http4k` library modules and a `tests` module, published as

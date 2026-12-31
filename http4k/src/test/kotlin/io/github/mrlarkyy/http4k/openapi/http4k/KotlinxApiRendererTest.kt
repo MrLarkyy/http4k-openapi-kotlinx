@@ -43,6 +43,33 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalSerializationApi::class)
 class KotlinxApiRendererTest {
+    enum class Side { LEFT }
+
+    @Serializable
+    data class Label(
+        val text: String,
+    )
+
+    @Serializable
+    data class Shelf(
+        val numbers: List<Int>,
+        val words: Set<String>,
+        val rows: List<List<Label?>>,
+        val byId: Map<Int, Label>,
+        val bySide: Map<Side, Long>,
+    )
+
+    @Serializable
+    data class Author(
+        val books: List<Book>,
+    )
+
+    @Serializable
+    data class Book(
+        val author: Author?,
+        val sequels: List<Book>,
+    )
+
     @Serializable
     sealed interface Payment
 
@@ -236,11 +263,48 @@ class KotlinxApiRendererTest {
 
     @Test
     fun `an unsupported property fails naming the type and the property`() {
-        val example = SchemaFixtures.WithList(listOf("a"))
+        val example = SchemaFixtures.WithInline(SchemaFixtures.Id("a"))
 
         val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(example, null, null) }
 
-        assertTrue(failure.message.orEmpty().contains("WithList.values: LIST not supported yet"), failure.message)
+        assertTrue(failure.message.orEmpty().contains("WithInline.id: inline CLASS not supported yet"), failure.message)
+    }
+
+    @Test
+    fun `lists and sets are arrays and maps are objects with their item and value schemas`() {
+        val example = Shelf(listOf(1), setOf("a"), listOf(listOf(Label("x"), null)), mapOf(1 to Label("y")), mapOf(Side.LEFT to 2L))
+
+        val schemas = JsonSchemaAccess.definitions(subject.toSchema(example, null, null))
+
+        assertEquals(
+            parse(
+                """
+                {"numbers":{"type":"array","items":{"type":"integer","format":"int32"}},
+                 "words":{"type":"array","items":{"type":"string"}},
+                 "rows":{"type":"array","items":{"type":"array","items":{"anyOf":[{"${'$'}ref":"#/components/schemas/Label"},
+                   {"type":"object","nullable":true,"enum":[null]}]}}},
+                 "byId":{"type":"object","additionalProperties":{"${'$'}ref":"#/components/schemas/Label"}},
+                 "bySide":{"type":"object","additionalProperties":{"type":"integer","format":"int64"}}}
+                """.trimIndent(),
+            ),
+            schemas.getValue("Shelf").jsonObject.getValue("properties"),
+        )
+    }
+
+    @Test
+    fun `types that recur through lists and nullable properties refer to each other`() {
+        val schemas = JsonSchemaAccess.definitions(subject.toSchema(Author(listOf(Book(null, emptyList()))), null, null))
+
+        assertEquals(setOf("Author", "Book"), schemas.keys)
+        assertEquals(
+            parse(
+                """
+                {"author":{"anyOf":[{"${'$'}ref":"#/components/schemas/Author"},{"type":"object","nullable":true,"enum":[null]}]},
+                 "sequels":{"type":"array","items":{"${'$'}ref":"#/components/schemas/Book"}}}
+                """.trimIndent(),
+            ),
+            schemas.getValue("Book").jsonObject.getValue("properties"),
+        )
     }
 
     @Test

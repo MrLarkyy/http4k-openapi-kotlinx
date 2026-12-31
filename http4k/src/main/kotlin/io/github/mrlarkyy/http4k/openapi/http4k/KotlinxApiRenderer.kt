@@ -43,7 +43,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Two different schemas that were both rendered by http4k keep http4k's behaviour: the last one wins.
  *
  * Supported for now: classes and objects whose properties are primitives, enums (listed by serial name), further such
- * classes or sealed and open polymorphic types, each nullable or not. A polymorphic type is a `oneOf` with a
+ * classes, sealed and open polymorphic types, lists, sets and maps of these, each nullable or not. A list or set is an
+ * `array` with `items`, a map an `object` with `additionalProperties`; map keys are primitives or enums. A recursive
+ * type refers to its own schema. [SchemaLimits] bound the nesting and the number of schemas. A polymorphic type is a `oneOf` with a
  * `discriminator` and its `mapping`; each subclass appears as the schema `<Base>_<Subclass>`, which adds the
  * discriminator property to the subclass schema. The discriminator is named by `JsonClassDiscriminator`, else by the
  * `classDiscriminator` of the [json]; open subclasses are the ones registered in its serializers module. A property is `required` unless it has a default, or is nullable while the [json]
@@ -59,8 +61,8 @@ import java.util.concurrent.ConcurrentHashMap
  * the environment or the current date ends up in the document as it was at that moment.
  *
  * Everything else fails with an [IllegalArgumentException] that names
- * the serial name and the property: lists, maps, `JsonElement` types, value classes (as
- * property or as example) and contextual serializers. So do a polymorphic type without registered subclasses, with a
+ * the path to the property: maps with other keys, `JsonElement` types, value classes (as
+ * property, item or example) and contextual serializers. So do a polymorphic type without registered subclasses, with a
  * subclass that is no class or object or has a property named like the discriminator, or with `useArrayPolymorphism`
  * or `classDiscriminatorMode = NONE`. A [json] with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS`
  * is rejected too.
@@ -70,21 +72,26 @@ import java.util.concurrent.ConcurrentHashMap
  * renderer, which also covers the probe that http4k renders first. The example of a subtype of a sealed or open
  * hierarchy is rendered as that concrete class, without a discriminator.
  *
- * Use one instance per contract: an instance owns its name registry and descriptor cache (at most 4096 schemas), which
- * are what detect name collisions, and it is safe for concurrent use.
+ * Use one instance per contract: an instance owns its name registry and descriptor cache (bounded by
+ * [SchemaLimits]), which are what detect name collisions, and it is safe for concurrent use.
  *
  * @param json the http4k kotlinx.serialization format of the contract; its serializers module finds the serializers.
+ * @param limits how large the schemas may get; the constructor without it uses the default [SchemaLimits].
  */
 @OptIn(ExperimentalSerializationApi::class)
 public class KotlinxApiRenderer
-    @JvmOverloads
     public constructor(
-        private val json: ConfigurableKotlinxSerialization = KotlinxSerialization,
+        private val json: ConfigurableKotlinxSerialization,
+        limits: SchemaLimits,
     ) : ApiRenderer<Api<JsonElement>, JsonElement> {
+        /** A renderer for the schemas of [json] with the default [SchemaLimits]. */
+        @JvmOverloads
+        public constructor(json: ConfigurableKotlinxSerialization = KotlinxSerialization) : this(json, SchemaLimits())
+
         private val openApi3 = OpenApi3ApiRenderer(json)
-        private val walker = DescriptorWalker(json.json)
-        private val registry = DefinitionRegistry()
-        private val defaultValues = DefaultValues(json.json)
+        private val walker = DescriptorWalker(json.json, limits.maxDepth, limits.maxDefinitions)
+        private val registry = DefinitionRegistry(limits.maxDefinitions)
+        private val defaultValues = DefaultValues(json.json, limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 

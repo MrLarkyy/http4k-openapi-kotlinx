@@ -10,6 +10,8 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.descriptors.buildSerialDescriptor
+import kotlinx.serialization.descriptors.listSerialDescriptor
+import kotlinx.serialization.descriptors.mapSerialDescriptor
 import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -127,8 +129,6 @@ class DescriptorWalkerTest {
     fun `unsupported kinds fail naming the serial name and the property`() {
         val cases: List<Triple<KSerializer<*>, String, String>> =
             listOf(
-                Triple(SchemaFixtures.WithList.serializer(), "WithList.values", "LIST"),
-                Triple(SchemaFixtures.WithMap.serializer(), "WithMap.values", "MAP"),
                 Triple(
                     SchemaFixtures.WithJsonPrimitive.serializer(),
                     "WithJsonPrimitive.value",
@@ -146,6 +146,33 @@ class DescriptorWalkerTest {
             val failure = assertFailsWith<IllegalArgumentException>(location) { walker.walk(serializer.descriptor) }
             assertTrue(failure.message.orEmpty().contains("$location: $kind not supported yet"), failure.message)
         }
+    }
+
+    @Test
+    fun `a map with class keys fails naming its path`() {
+        val holder =
+            buildClassSerialDescriptor("Order") {
+                element(
+                    "lines",
+                    listSerialDescriptor(mapSerialDescriptor(Item.serializer().descriptor, String.serializer().descriptor)),
+                )
+            }
+
+        val failure = assertFailsWith<IllegalArgumentException> { walker.walk(holder) }
+
+        assertTrue(failure.message.orEmpty().startsWith("Order.lines[]: map key "), failure.message)
+    }
+
+    @Test
+    fun `two classes with one serial name but different list items fail`() {
+        fun same(item: SerialDescriptor) = buildClassSerialDescriptor("Same") { element("values", listSerialDescriptor(item)) }
+        val holder =
+            buildClassSerialDescriptor("Holder") {
+                element("first", same(Int.serializer().descriptor))
+                element("second", same(String.serializer().descriptor))
+            }
+
+        assertFailsWith<IllegalStateException> { walker.walk(holder) }
     }
 
     @Test

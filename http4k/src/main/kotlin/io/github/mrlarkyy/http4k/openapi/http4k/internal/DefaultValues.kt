@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -72,11 +73,34 @@ internal class DefaultValues(
         if (name !in found && definition.optionalElements.isNotEmpty()) {
             found[name] = Occurrence(definition, value, path)
         }
-        if (model !is SchemaModel.Object || path.size >= maxDepth) return
+        if (model !is SchemaModel.Object) return
         for ((property, use) in model.properties) {
-            val ref = use.schema as? SchemaModel.Ref ?: continue
-            val child = value[property] as? JsonObject ?: continue
-            find(schema, ref.name, child, path + property, found)
+            val child = value[property] ?: continue
+            findIn(schema, use.schema, child, path + property, found)
+        }
+    }
+
+    /** Looks for definitions in [value], which [model] describes, including in list items and map values. */
+    private fun findIn(
+        schema: WalkedSchema,
+        model: SchemaModel,
+        value: JsonElement,
+        path: List<String>,
+        found: MutableMap<String, Occurrence>,
+    ) {
+        if (path.size > maxDepth) return
+        when {
+            model is SchemaModel.Ref && value is JsonObject -> {
+                find(schema, model.name, value, path, found)
+            }
+
+            model is SchemaModel.Array && value is JsonArray -> {
+                value.forEachIndexed { index, item -> findIn(schema, model.items.schema, item, path + index.toString(), found) }
+            }
+
+            model is SchemaModel.Dictionary && value is JsonObject -> {
+                value.forEach { (key, entry) -> findIn(schema, model.values.schema, entry, path + key, found) }
+            }
         }
     }
 
@@ -97,12 +121,34 @@ internal class DefaultValues(
             occurrence: Occurrence,
             value: JsonObject,
         ): JsonObject? {
-            val decoded =
-                attempt {
-                    val input = root.replaced(occurrence.path, value)
-                    json.encodeToJsonElement(serializer, json.decodeFromJsonElement(serializer, input))
+            val input = root.replaced(occurrence.path, value)
+            val decoded = attempt { json.encodeToJsonElement(serializer, json.decodeFromJsonElement(serializer, input)) }
+            return decoded?.let { follow(it, input, occurrence.path) }
+        }
+
+        // A set may merge or reorder its items after decoding, so an index only counts while all other items stayed.
+        private fun follow(
+            decoded: JsonElement,
+            input: JsonElement,
+            path: List<String>,
+        ): JsonObject? {
+            var result = decoded
+            var source = input
+            for (key in path) {
+                val from = source
+                val to = result
+                if (from is JsonArray) {
+                    val index = key.toInt()
+                    if (to !is JsonArray || to.size != from.size) return null
+                    if (from.indices.any { it != index && to[it] != from[it] }) return null
+                    source = from[index]
+                    result = to[index]
+                } else {
+                    source = (from as JsonObject).getValue(key)
+                    result = (to as? JsonObject)?.get(key) ?: return null
                 }
-            return occurrence.path.fold(decoded) { element, key -> (element as? JsonObject)?.get(key) } as? JsonObject
+            }
+            return result as? JsonObject
         }
 
         /** The defaults of [first] that a second decoding confirms, or null when there is no second decoding. */
@@ -149,11 +195,24 @@ internal class DefaultValues(
     private fun JsonObject.replaced(
         path: List<String>,
         value: JsonObject,
-    ): JsonObject {
-        if (path.isEmpty()) return value
-        val key = path.first()
-        val child = getValue(key) as JsonObject
-        return JsonObject(this + (key to child.replaced(path.subList(1, path.size), value)))
+    ): JsonObject = replacedAt(this, path, 0, value) as JsonObject
+
+    private fun replacedAt(
+        element: JsonElement,
+        path: List<String>,
+        depth: Int,
+        value: JsonObject,
+    ): JsonElement {
+        if (depth == path.size) return value
+        val key = path[depth]
+        if (element is JsonArray) {
+            val items = element.toMutableList()
+            val index = key.toInt()
+            items[index] = replacedAt(items[index], path, depth + 1, value)
+            return JsonArray(items)
+        }
+        val properties = element as JsonObject
+        return JsonObject(properties + (key to replacedAt(properties.getValue(key), path, depth + 1, value)))
     }
 
     // So that a default read from the clock differs between the two decodings.

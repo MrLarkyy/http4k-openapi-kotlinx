@@ -41,8 +41,12 @@ defined once. `required` lists the properties in declaration order.
 
 ### What is supported
 
-- Classes and objects whose properties are primitives, enums or further such classes (rendered as `$ref`), each
-  nullable or not.
+- Classes and objects whose properties are primitives, enums, further such classes (rendered as `$ref`), lists, sets
+  and maps of these, each nullable or not.
+- Lists and sets are an `array` with `items`, maps an `object` with `additionalProperties`. Map keys are primitives or
+  enums. A recursive type refers to its own schema.
+- `KotlinxApiRenderer(format, SchemaLimits(maxDepth, maxDefinitions))` bounds the nesting of classes, lists and maps
+  (default 32, at most 256) and the number of schemas (default 4096). Going beyond fails with the path to the type.
 - `Byte`, `Short` and `Int` are `integer`/`int32`, `Long` is `integer`/`int64`, `Float` is `number`/`float`, `Double`
   is `number`/`double`, `Char` is a `string` of length 1. Enums list their serial names.
 - Nullable properties use `nullable: true` in OpenAPI 3.0 and a `null` type from 3.1 on.
@@ -62,8 +66,8 @@ defined once. `required` lists the properties in declaration order.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
-Everything else throws an `IllegalArgumentException` that names the serial name and the property: collections, maps,
-`JsonElement` types, value classes (as a property or as the example) and contextual serializers. These are planned. So
+Everything else throws an `IllegalArgumentException` that names the path to the property: maps with other keys,
+`JsonElement` types, value classes (as a property, item or example) and contextual serializers. These are planned. So
 does a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
 named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`. A `Json` with a naming
 strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas that would get one name throw an

@@ -1,15 +1,11 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefaultValues
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaModel
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.http4k.format.ConfigurableKotlinxSerialization
 import kotlin.random.Random
@@ -104,6 +100,26 @@ class DefaultValuesTest {
         val head: String = items.firstOrNull() ?: "none",
         val priced: Int = prices.size,
         val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Catalog(
+        val children: List<Child?>,
+        val nested: Map<String, Nested>,
+    )
+
+    // The hash follows the mode, so another default moves the item within a hash set.
+    @Serializable
+    data class Hashed(
+        val id: String,
+        val mode: String = "auto",
+    ) {
+        override fun hashCode(): Int = mode.length
+    }
+
+    @Serializable
+    data class Bag(
+        val items: HashSet<Hashed>,
     )
 
     @Serializable
@@ -246,17 +262,35 @@ class DefaultValuesTest {
         assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Tagged", "fixed"))
     }
 
-    // Internal because lists are not rendered yet, so no contract can reach a list element.
     @Test
-    fun `a default read from the size or an entry of a list or map is not constant`() {
-        val descriptor = Cart.serializer().descriptor
-        val schema = WalkedSchema("Cart", mapOf("Cart" to WalkedSchema.Definition(descriptor, SchemaModel.Object())))
-
+    fun `a default read from the size or an entry of a list or map is left out`() {
         for (example in listOf(Cart(listOf("a"), mapOf(1 to "b")), Cart(emptyList(), emptyMap()))) {
-            val defaults = DefaultValues(Json).probe(Cart.serializer(), example, schema)
+            val schemas = definitions(KotlinxApiRenderer(), example)
 
-            assertEquals(mapOf("Cart" to mapOf("fixed" to JsonPrimitive(7))), defaults)
+            assertEquals(parse("""{"type":"integer","format":"int32"}"""), property(schemas, "Cart", "count"))
+            assertEquals(parse("""{"type":"string"}"""), property(schemas, "Cart", "head"))
+            assertEquals(parse("""{"type":"integer","format":"int32"}"""), property(schemas, "Cart", "priced"))
+            assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Cart", "fixed"))
         }
+    }
+
+    @Test
+    fun `defaults are found inside list items and map values`() {
+        val example = Catalog(listOf(null, Child("1", "manual")), mapOf("a" to Nested(8)))
+
+        val schemas = definitions(KotlinxApiRenderer(), example)
+
+        assertEquals(parse("""{"type":"string","default":"auto"}"""), property(schemas, "Child", "mode"))
+        assertEquals(parse("""{"type":"integer","format":"int32","default":3}"""), property(schemas, "Nested", "depth"))
+    }
+
+    @Test
+    fun `a set that reorders its items gives no default read from another item`() {
+        val example = Bag(hashSetOf(Hashed("a", "x"), Hashed("b", "yy")))
+
+        val schemas = definitions(KotlinxApiRenderer(), example)
+
+        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Hashed", "mode"))
     }
 
     @Test
