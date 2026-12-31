@@ -6,9 +6,9 @@ import java.security.MessageDigest
 
 /**
  * The names of the schemas in one document, which depend only on the schemas it has, not on the order they were
- * registered in. A generic class with one instantiation in the document keeps its schema name; several are each called
- * after their element types, such as `Box_Int`, with a digest of their structure where those are equal. A name the
- * caller chose stays.
+ * registered in. A generic class or sealed type with one instantiation in the document keeps its schema name; several
+ * are each called after their element types, such as `Box_Int` (a sealed type after those of its subclasses), with a
+ * digest of their structure where those are equal. A name the caller chose stays.
  *
  * [owners] are the schemas of the document that this renderer built, by registry name.
  */
@@ -42,7 +42,8 @@ internal class DocumentNames(
             when {
                 choice != null -> {
                     val subclass = (owner.model.get() as SchemaModel.Variant).ref
-                    owner.prefix + stemOf(choice, 0) + "_" + stemOf(subclass, 0) + digests[subclass].orEmpty()
+                    val base = stemOf(choice, 0) + digests[choice].orEmpty()
+                    owner.prefix + base + "_" + stemOf(subclass, 0) + digests[subclass].orEmpty()
                 }
 
                 name in instantiations -> {
@@ -74,36 +75,56 @@ internal class DocumentNames(
         val owner = owners.getValue(name)
         if (name !in instantiations) return owner.stem
         stems[name to depth]?.let { return it }
-        val descriptor = requireNotNull(owner.descriptor)
-        val model = owner.model.get() as SchemaModel.Object
+        val model = owner.model.get()
         val labels =
-            (0 until descriptor.elementsCount).joinToString("_") { index ->
-                val property = model.properties.getValue(descriptor.getElementName(index))
-                label(descriptor.getElementDescriptor(index), property.schema, name, depth)
+            if (model is SchemaModel.OneOf) {
+                // A sealed type is told apart by those of its subclasses that have several instantiations themselves.
+                model.mapping.values
+                    .map { (owners.getValue(it).model.get() as SchemaModel.Variant).ref }
+                    .filter { it in instantiations }
+                    .flatMap { labelsOf(it, setOf(it, name), depth) }
+                    .distinct()
+            } else {
+                labelsOf(name, setOf(name), depth)
             }
-        val stem = "${owner.stem}_$labels".take(MAX_NAME_LENGTH)
+        val stem = (listOf(owner.stem) + labels).joinToString("_").take(MAX_NAME_LENGTH)
         stems[name to depth] = stem
         return stem
+    }
+
+    // One label per property of the class schema called name; holders are the schemas that are being labelled.
+    private fun labelsOf(
+        name: String,
+        holders: Set<String>,
+        depth: Int,
+    ): List<String> {
+        val owner = owners.getValue(name)
+        val descriptor = requireNotNull(owner.descriptor)
+        val model = owner.model.get() as SchemaModel.Object
+        return (0 until descriptor.elementsCount).map { index ->
+            val property = model.properties.getValue(descriptor.getElementName(index))
+            label(descriptor.getElementDescriptor(index), property.schema, holders, depth)
+        }
     }
 
     private fun label(
         descriptor: SerialDescriptor,
         model: SchemaModel,
-        holder: String,
+        holders: Set<String>,
         depth: Int,
     ): String =
         when (model) {
             is SchemaModel.Array -> {
-                label(descriptor.getElementDescriptor(0), model.items.schema, holder, depth) + "List"
+                label(descriptor.getElementDescriptor(0), model.items.schema, holders, depth) + "List"
             }
 
             is SchemaModel.Dictionary -> {
                 SchemaNames.of(descriptor.getElementDescriptor(0)) +
-                    label(descriptor.getElementDescriptor(1), model.values.schema, holder, depth) + "Map"
+                    label(descriptor.getElementDescriptor(1), model.values.schema, holders, depth) + "Map"
             }
 
             is SchemaModel.Ref -> {
-                if (model.name == holder || depth >= MAX_LABEL_DEPTH) {
+                if (model.name in holders || depth >= MAX_LABEL_DEPTH) {
                     owners.getValue(model.name).stem
                 } else {
                     stemOf(model.name, depth + 1)

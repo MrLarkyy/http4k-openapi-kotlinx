@@ -37,7 +37,7 @@ internal class DefinitionRegistry(
         prefix: String,
     ): Map<String, String> {
         val names = HashMap<String, String>(schema.definitions.size * 2)
-        // What a variant is called after its subclass: the stem, with the number of its instantiation.
+        // What a variant is called after its base and subclass: the stem, with the number of its instantiation.
         val variantParts = HashMap<String, String>(schema.definitions.size * 2)
         val safePrefix = SchemaNames.sanitize(prefix)
         val chosen = rootOverride?.let(SchemaNames::sanitize)
@@ -66,7 +66,8 @@ internal class DefinitionRegistry(
                 val variant = schema.definitions.getValue(local)
                 val model = variant.model as SchemaModel.Variant
                 val ownPrefix = prefixOf(parent)
-                val base = ownPrefix + (definition.stem ?: parent) + "_" + variantParts.getValue(model.ref)
+                // The number of the base too: a subclass that ignores the type argument is one schema under every base.
+                val base = ownPrefix + variantParts.getValue(parent) + "_" + variantParts.getValue(model.ref)
                 val source = variant.descriptor.serialName
                 val owner = SchemaOwner(source, base, ownPrefix, base, variant.descriptor, names.getValue(parent))
                 owner.model.set(model.renamed(names::getValue))

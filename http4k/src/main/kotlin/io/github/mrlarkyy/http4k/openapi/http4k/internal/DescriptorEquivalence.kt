@@ -26,15 +26,33 @@ internal class DescriptorEquivalence(
         second: SerialDescriptor,
     ): Boolean = Comparison(first.serialName).same(first, second, 0)
 
-    /** Whether the two are one class with other type arguments: same serial name, element names and optionality. */
+    /**
+     * Whether the two are one type with other type arguments: same serial name and either a class or object with the
+     * same element names and optionality, or a sealed type with the same discriminator whose subclasses, in order, are
+     * such classes.
+     */
     fun isOtherInstantiation(
         first: SerialDescriptor,
         second: SerialDescriptor,
     ): Boolean =
         first.serialName == second.serialName &&
             first.kind == second.kind &&
-            (first.kind == StructureKind.CLASS || first.kind == StructureKind.OBJECT) &&
-            sameShape(first, second)
+            when (first.kind) {
+                StructureKind.CLASS, StructureKind.OBJECT -> sameShape(first, second)
+                PolymorphicKind.SEALED -> sameSubclasses(first, second)
+                else -> false
+            }
+
+    private fun sameSubclasses(
+        first: SerialDescriptor,
+        second: SerialDescriptor,
+    ): Boolean {
+        val firstSubclasses = polymorphic.subclasses(first)
+        val secondSubclasses = polymorphic.subclasses(second)
+        return polymorphic.discriminator(first) == polymorphic.discriminator(second) &&
+            firstSubclasses.size == secondSubclasses.size &&
+            firstSubclasses.indices.all { isOtherInstantiation(firstSubclasses[it], secondSubclasses[it]) }
+    }
 
     private fun sameShape(
         first: SerialDescriptor,

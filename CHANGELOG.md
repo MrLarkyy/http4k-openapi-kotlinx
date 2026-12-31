@@ -15,7 +15,8 @@ All notable changes to this project are documented in this file. The format foll
     types referring to their own schema.
   - Optional properties are not `required`; their constant default values, read from the body's example, are written as
     `default`.
-  - Instantiations of a generic class get their own schemas, named after their element types when there are several.
+  - Instantiations of a generic class or generic sealed type get their own schemas, named after their element types
+    when there are several. A generic sealed type that holds another instantiation of itself fails.
   - A list, set or array of one class as a body example is an `array` of its schema, without a discriminator also when
     that class is a subtype of a sealed or open hierarchy.
   - Types that refer back to a type renamed by a definition id are called `<id>_<Name>`.

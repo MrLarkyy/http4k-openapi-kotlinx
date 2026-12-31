@@ -74,6 +74,9 @@ defined once. `required` lists the properties in declaration order.
   `Cash` without a discriminator, because http4k hands the renderer the objects and not the declared type.
 - Instantiations of one generic class are separate schemas: `Box` when the document has one, otherwise each named after
   its element types, such as `Box_Int` and `Box_String`, with a digest where those are equal.
+- Instantiations of one generic sealed type, such as `Result<Int>` and `Result<String>`, are separate schemas too,
+  named `Result_Int` and `Result_String` after the element types of their subclasses, each with its own variants such
+  as `Result_Int_Err`. A generic base of open polymorphism carries no type argument and is one schema.
 - A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
   called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
   keep their names. An id that equals the name of another schema, such as a serial name that several classes share,
@@ -87,7 +90,10 @@ Everything else throws an `IllegalArgumentException` that names the path to the 
 - maps with other keys, `JsonElement` types, value classes (as a property, item or example) and contextual serializers,
   all of which are planned;
 - a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
-  named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
+  named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`;
+- a generic sealed type that holds another instantiation of itself, such as a recursive `Tree<T>` or
+  `Result<Result<Int>>`, because the descriptor of kotlinx.serialization can name other type arguments there than the
+  JSON has.
 
 A `Json` with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas
 that would get one name throw an `IllegalStateException` instead of overwriting each other when at least one of them

@@ -46,7 +46,10 @@ internal class DescriptorWalker(
         private val seen = HashMap<String, SerialDescriptor>()
         private val variants = HashSet<String>()
 
-        // The names of each schema name: more than one for the instantiations of a generic class.
+        // The sealed types that are being walked at the moment, by schema name.
+        private val openSealed = HashMap<String, SerialDescriptor>()
+
+        // The names of each schema name: more than one for the instantiations of a generic class or sealed type.
         private val named = HashMap<String, MutableList<String>>()
 
         fun visit(
@@ -56,6 +59,7 @@ internal class DescriptorWalker(
         ): String {
             val isPolymorphic = descriptor.kind is PolymorphicKind
             val stem = located(location) { if (isPolymorphic) polymorphic.nameOf(descriptor) else SchemaNames.of(descriptor) }
+            checkNotNestedInItself(stem, descriptor, location)
             val known = named.getOrPut(stem) { ArrayList() }
             located(location) { known.firstOrNull { equivalence.same(seen.getValue(it), descriptor) } }?.let { return it }
             known.forEach {
@@ -69,9 +73,27 @@ internal class DescriptorWalker(
             while (name in seen || name in variants) name = "$stem-${number++}"
             known += name
             seen[name] = descriptor
+            if (descriptor.kind == PolymorphicKind.SEALED) openSealed[stem] = descriptor
             val model = if (isPolymorphic) oneOf(name, descriptor, depth, location) else objectModel(descriptor, depth, location)
+            openSealed.remove(stem)
             definitions[name] = WalkedSchema.Definition(descriptor, model, stem.takeIf { it != name })
             return name
+        }
+
+        // Inside a generic sealed type, kotlinx.serialization describes a recursive use of it with other type arguments
+        // than the ones it writes (Unit), so such a schema would not match the JSON.
+        private fun checkNotNestedInItself(
+            stem: String,
+            descriptor: SerialDescriptor,
+            location: String,
+        ) {
+            val outer = openSealed[stem] ?: return
+            val supported =
+                located(location) { equivalence.same(outer, descriptor) || !equivalence.isOtherInstantiation(outer, descriptor) }
+            require(supported) {
+                "${SchemaNames.shorten(location)}: ${SchemaNames.shorten(descriptor.serialName)}: a generic sealed type " +
+                    "that holds another instantiation of itself is not supported"
+            }
         }
 
         private fun claim(

@@ -53,7 +53,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Instantiations of one generic class, such as `Box<Int>` and `Box<String>`, are separate schemas. A document with one
  * of them calls it `Box`; a document with several calls each after its element types, such as `Box_Int` and
  * `Box_String`, with a digest where those are equal. The same holds for any classes that share a serial name, element
- * names and optionality. A name given by `overrideDefinitionId` is never changed. When it renames a type that others
+ * names and optionality. Instantiations of a generic sealed type are separate too: they share serial name,
+ * discriminator and subclasses, and are called after the element types of their subclasses, such as `Result_Int`.
+ * A generic base of open polymorphism carries no type argument, so it is one schema. A generic sealed type that holds
+ * another instantiation of itself fails with an [IllegalArgumentException]. A name given by `overrideDefinitionId` is never changed. When it renames a type that others
  * refer back to, those types refer to that name and are called `<id>_<Name>`, such as `First_Pong` for a `Pong` that
  * refers to a `Ping` with the id `First`; elsewhere they keep their names. An id that equals a number this renderer
  * had to add, such as `Box-2`, fails. So does an id that equals the name of another schema, such as the shared serial
