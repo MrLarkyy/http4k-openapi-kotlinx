@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -11,24 +12,28 @@ import kotlinx.serialization.json.JsonPrimitive
  * keys of a collection, or the subclass of a polymorphic value. All items of a list and all entries of a map are one
  * place and change together.
  *
- * @param changes the changes to try that replace what is at the place; one that does not fit returns the value as it is.
+ * @property changes the changes to try that replace what is at the place; one that does not fit returns the value as it
+ * is.
  * @property finite whether [variants] reach every other value there is.
  * @property combines whether the first change that works may be made together with those of all other leaves.
  * @property readable whether the place is known to be one thing; one that is not may differ only in a part of it.
  * @property fills the changes to try that put a value in a place without one, or one of another subclass, which brings
  * leaves that were not there before; in groups that bring the same ones. Null when the place cannot be filled.
  * @property filled where the value of a fill is, when that is not the place itself.
+ * @property type the type of the values that [fills] put there, or of their entries when they are collections, which
+ * tells a value inside one of its own type.
  * @property owns whether the leaf answers for a value that [observed] returns; the others belong to another leaf.
  * @property observed the single values that one JSON value at the place shows; none when it has nothing of the kind.
  */
 internal class ExampleLeaf(
     private val path: List<Step>,
-    changes: List<(JsonElement) -> JsonElement> = emptyList(),
+    val changes: List<(JsonElement) -> JsonElement> = emptyList(),
     val finite: Boolean = false,
     val combines: Boolean = true,
     private val readable: Boolean = true,
     val fills: List<List<(JsonElement) -> JsonElement>>? = null,
     private val filled: List<Step> = path,
+    val type: SerialDescriptor? = null,
     private val owns: (Any?) -> Boolean = { true },
     private val observed: (JsonElement) -> Collection<Any?> = { if (it is JsonNull) emptyList() else listOf(it) },
 ) {
@@ -40,6 +45,9 @@ internal class ExampleLeaf(
 
     /** Whether this leaf is a part of the value that a fill of [other] puts in its place. */
     fun isInside(other: ExampleLeaf): Boolean = filled.size >= other.filled.size && filled.subList(0, other.filled.size) == other.filled
+
+    /** Whether the fills of this leaf put their values where those of [other] do, which are then samples of one type. */
+    fun fillsLike(other: ExampleLeaf): Boolean = filled == other.filled
 
     /** [root] with [variant] applied at the place of this leaf. */
     fun change(

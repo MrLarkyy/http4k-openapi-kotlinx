@@ -12,10 +12,14 @@ import kotlinx.serialization.json.JsonObject
  * no other value.
  *
  * The same holds inside a value that was put in place of a null, an empty collection, a left out property or another
- * subclass, by a sample or by the example, because a default may fall back to what that value happens to have. It holds
- * for one such value at a time, with each subclass that [ExampleSamples] can put in it: a fallback behind two empty
- * places, or behind a second subclass of a type that contains itself, is not seen. Neither is a condition that no value
- * meets, nor a part of a text that every accepted change keeps, nor a source outside the object.
+ * subclass, by a sample or by the example, because a default may fall back to what that value happens to have, and
+ * inside every value that is put in such a value in turn. Whatever is put in is looked into, or no default is kept:
+ * when a place would be filled inside more than [FillSearch.MAX_NESTED] such values, when no sample of some group is
+ * accepted, and when the budget ends.
+ *
+ * Not seen is what no value shows: a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type
+ * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, a part
+ * of a text that every accepted change keeps, and a source outside the object.
  *
  * @param descriptor the class of the object.
  * @param example the object as the example has it.
@@ -75,32 +79,31 @@ internal class ConstantDefaults(
         val asGiven = if (given == null || given == default) base else JsonObject(stripped + (name to given))
         val shown = if (asGiven == base) null else run(asGiven, supplied)
 
-        val combined =
-            varyEach(leaves.of(descriptor, index, base), DecodedObject(base, first), shown, supplied) { leaf, filled, tried ->
-                varyInside(index, leaf, filled, supplied, tried)
-            }
+        val combined = varyEach(leaves.of(descriptor, index, base), DecodedObject(base, first), shown, FillSearch(index, supplied))
         if (combined != base) combined[name]?.let { changed[name] = it }
     }
 
     /**
-     * Changes each of the [found] leaves of the input of [unchanged] and drops the defaults not in [supplied] when a
-     * value of one of them is gone neither then nor in [shown]. Every accepted object in which a leaf was filled is
-     * passed to [onFilled], one for each group of fills, with the places that it already tried in the groups before.
-     * Returns that input with all of the leaves changed.
+     * Changes each of the [found] leaves of the input of [unchanged] and drops the defaults that are not supplied when a
+     * value of one of them is gone neither then nor in [shown], or when a fill was not looked into. Every accepted object
+     * in which a leaf was filled is looked into by [varyInside], one for each group of fills. Returns that input with all
+     * of the leaves changed.
      */
     private fun varyEach(
         found: List<ExampleLeaf>,
         unchanged: DecodedObject,
         shown: DecodedObject?,
-        supplied: Set<String>,
-        onFilled: (ExampleLeaf, DecodedObject, MutableSet<Any>) -> Unit,
+        search: FillSearch,
     ): JsonObject {
+        val supplied = search.supplied
         val base = unchanged.input
         val present = found.mapTo(HashSet()) { it.place }
         var combined: JsonElement = base
         for (leaf in found) {
+            val reach = search.reachOf(leaf)
+            val fills = if (reach == FillSearch.Reach.FILLED) leaf.fills.orEmpty() else emptyList()
             val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObject>()
-            for (variant in leaf.variants) {
+            for (variant in leaf.changes + fills.flatten()) {
                 if (isDecided(supplied)) break
                 val input = leaf.change(base, variant) as JsonObject
                 if (input != base) run(input, supplied)?.let { accepted[variant] = it }
@@ -113,46 +116,60 @@ internal class ConstantDefaults(
             val seen = leaf.seen(unchanged)
             val hasNoOther = leaf.finite && leaf.variants.isEmpty()
             val isSettled = hasNoOther || (seen.isNotEmpty() && gone.containsAll(seen))
-            // Any other default may be computed from a value that never went away.
-            if (!isSettled) kept.keys.retainAll(supplied)
+            // No value of a group, which may be the only one with some subclass, was accepted and looked into.
+            val isSkipped = fills.any { group -> group.isNotEmpty() && group.none(accepted::containsKey) }
+            // Any other default may be computed from a value that never went away, or from one that was never there.
+            val isUncertain =
+                when (reach) {
+                    FillSearch.Reach.FILLED -> !isSettled || isSkipped
+                    FillSearch.Reach.LEFT_AS_IT_IS -> false
+                    FillSearch.Reach.TOO_DEEP -> true
+                }
+            if (isUncertain) kept.keys.retainAll(supplied)
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())
 
-            val fills = leaf.fills ?: continue
-            val tried = HashSet<Any>()
+            if (leaf.fills == null || reach != FillSearch.Reach.FILLED || search.isLookedIntoAbove(leaf)) continue
+            // The groups of one fill in the example share the places that they tried; the fills inside share all of them.
+            val tried = if (search.within.isEmpty()) HashSet() else search.tried
             for (filled in fills.mapNotNull { group -> group.firstNotNullOfOrNull(accepted::get) }) {
-                onFilled(leaf, filled, tried)
-                // What was tried at these may have been another item, not the one that was filled.
-                tried.removeAll(present)
+                varyInside(leaf, filled, present, search.inside(leaf, tried))
             }
-            if (shown != null && goneInShown.isNotEmpty()) onFilled(leaf, shown, HashSet())
+            if (shown != null && goneInShown.isNotEmpty()) varyInside(leaf, shown, present, search.inside(leaf, HashSet()))
         }
         return combined as JsonObject
     }
 
     /**
-     * Changes the leaves of what [leaf] was filled with in [filled], because it may equal the fallback of a default. The
-     * values that the constructors gave it are written out first, so that they change too. A place in it without a value
-     * is filled, but not looked into again. The places in [tried] are left out, and those changed now are added: groups of
-     * fills differ in one subclass, and to change all the rest in each of them would spend the budget on large examples.
+     * Changes the leaves of what [leaf] was filled with in [filled], because it may equal the fallback of a default, and
+     * looks the same way into every value that a fill puts in it in turn, as far as [FillSearch.reachOf] lets fill. The
+     * values that the constructors gave it are written out first, so that they change too.
+     *
+     * A place that an earlier group of fills tried is left out: the groups differ in one subclass, and to change all the
+     * rest in each of them would spend the budget on large examples. One of the [present] places, which had a value
+     * before the fill, is changed again, because what was tried there may have been another item than the one filled.
      */
     private fun varyInside(
-        index: Int,
         leaf: ExampleLeaf,
         filled: DecodedObject,
-        supplied: Set<String>,
-        tried: MutableSet<Any>,
+        present: Set<Any>,
+        search: FillSearch,
     ) {
+        val supplied = search.supplied
         if (isDecided(supplied)) return
-        val name = descriptor.getElementName(index)
+        val name = descriptor.getElementName(search.index)
         val given = filled.input[name] ?: return
         val input = JsonObject(filled.input + (name to (filled.output[name]?.let { completed(given, it) } ?: given)))
         val written = if (input == filled.input) filled else run(input, supplied)
         if (written == null) {
             kept.keys.retainAll(supplied)
         } else {
-            val inside = leaves.of(descriptor, index, input).filter { it.isInside(leaf) && it.place !in tried }
-            inside.mapTo(tried) { it.place }
-            varyEach(inside, written, null, supplied) { _, _, _ -> }
+            // Several leaves share a place, so the places are added only once all of them are chosen.
+            val inside =
+                leaves.of(descriptor, search.index, input).filter {
+                    it.isInside(leaf) && (it.place in present || it.place !in search.tried)
+                }
+            inside.mapTo(search.tried) { it.place }
+            varyEach(inside, written, null, search)
         }
     }
 

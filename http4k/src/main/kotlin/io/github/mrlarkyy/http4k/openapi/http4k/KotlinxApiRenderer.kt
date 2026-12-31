@@ -98,9 +98,15 @@ import java.util.concurrent.ConcurrentHashMap
  * A `default` is kept only when every other value of the object was seen to go away without changing it, so a value
  * that accepts no change, such as a checked plan name, removes the `default` of the other properties. The same holds
  * inside a value that takes the place of a `null`, an empty collection, a left out property or another subclass,
- * whether it is the one of your example or a made-up one. Each subclass that such a value may hold is tried, but only
- * one inside a type that contains itself. With more than 256 choices of them the value counts as one that accepts no
- * change.
+ * whether it is the one of your example or a made-up one, and inside every value that is made up inside a made-up one.
+ * Each subclass that such a value may hold is tried. With more than 256 choices of them the value counts as one that
+ * accepts no change, and so does one with a subclass of which no made-up value is accepted. With more than eight
+ * made-up values inside each other, the properties of the object have no `default`.
+ *
+ * A type that contains itself has no last value to make up, so a value is made up inside one of its own type once, and
+ * the places inside that one stay as they are: with `val parent: Person? = null` and no parent in the example,
+ * `parent?.parent?.name ?: "x"` is seen to change and has no `default`, while `parent?.parent?.parent?.name ?: "x"`
+ * passes as constant.
  *
  * A value of a type with an entry in [SchemaOverrides], or one that does not look like its descriptor, counts as a
  * value that accepts no change, whatever the example holds. A property that is or contains such a value, required or
@@ -108,10 +114,11 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
  * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, a part of a
- * text that a check keeps the same in every accepted value, a fallback behind two empty places, random values with few
- * outcomes, a coarse clock such as the current date, and anything from outside the object, such as the environment. The
- * document then shows the value of that moment, so keep secrets out of default arguments, or leave their `default`
- * out with [SchemaOverrides.Builder.withoutDefault] or [SchemaOverrides.Builder.withoutDefaults].
+ * text that a check keeps the same in every accepted value, a fallback behind a place that stays as it is inside a type
+ * that contains itself, random values with few outcomes, a coarse clock such as the current date, and anything from
+ * outside the object, such as the environment. The document then shows the value of that moment, so keep secrets out of
+ * default arguments, or leave their `default` out with [SchemaOverrides.Builder.withoutDefault] or
+ * [SchemaOverrides.Builder.withoutDefaults].
  *
  * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
  * base, has no effect. It also leaves out every `default` that holds a value of that class, such as that of a

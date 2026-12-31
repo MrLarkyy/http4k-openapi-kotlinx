@@ -21,6 +21,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.modules.SerializersModule
 import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.TestFactory
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
@@ -1026,6 +1029,277 @@ class DefaultValuesTest {
     )
 
     @Serializable
+    data class Payer(
+        val charge: Charge? = Gratis,
+    )
+
+    @Serializable
+    data class NoPayer(
+        val charge: Charge? = null,
+    )
+
+    @Serializable
+    data class PayerList(
+        val charges: List<Charge> = listOf(Gratis),
+    )
+
+    @Serializable
+    data class PayerMap(
+        val charges: Map<String, Charge> = mapOf("a" to Gratis),
+    )
+
+    @Serializable
+    data class PayerRows(
+        val rows: Map<String, List<Charge?>> = mapOf("a" to listOf(Gratis)),
+    ) {
+        fun first(): Charge? = rows.values.firstOrNull()?.firstOrNull()
+    }
+
+    @Serializable
+    data class PayerGrid(
+        val grid: Map<String, Map<String, List<Charge>>> = emptyMap(),
+    ) {
+        fun first(): Charge? = grid.values.firstNotNullOfOrNull { it.values.firstOrNull()?.firstOrNull() }
+    }
+
+    @Serializable
+    data class Payers(
+        val payers: List<Payer?> = listOf(Payer()),
+    )
+
+    @Serializable
+    @SerialName("PaidByOne")
+    data class PaidByOne(
+        val payer: Payer?,
+        val currency: String = (payer?.charge as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("PaidByNone")
+    data class PaidByNone(
+        val payer: NoPayer?,
+        val currency: String = (payer?.charge as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("PaidByList")
+    data class PaidByList(
+        val payer: PayerList?,
+        val currency: String = (payer?.charges?.firstOrNull() as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("PaidByMap")
+    data class PaidByMap(
+        val payer: PayerMap?,
+        val currency: String = (payer?.charges?.values?.firstOrNull() as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("PaidByRows")
+    data class PaidByRows(
+        val payer: PayerRows?,
+        val currency: String = (payer?.first() as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("PaidByGrid")
+    data class PaidByGrid(
+        val payer: PayerGrid?,
+        val currency: String = (payer?.first() as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("PaidByMany")
+    data class PaidByMany(
+        val payers: Payers?,
+        val currency: String = (payers?.payers?.firstOrNull()?.charge as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Tree
+
+    @Serializable
+    @SerialName("Twig")
+    data class Twig(
+        val name: String = "twig",
+    ) : Tree
+
+    @Serializable
+    @SerialName("Fork")
+    data class Fork(
+        val left: Tree? = null,
+        val right: Tree? = null,
+        val label: String = "fork",
+    ) : Tree
+
+    @Serializable
+    @SerialName("Garden")
+    data class Garden(
+        val tree: Tree?,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Lineage")
+    data class Lineage(
+        val parent: Lineage? = null,
+        val name: String = "none",
+        val grandparent: String = parent?.parent?.name ?: "none",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Filter
+
+    @Serializable
+    @SerialName("AllOf")
+    data class AllOf(
+        val filters: List<Filter> = emptyList(),
+    ) : Filter
+
+    @Serializable
+    @SerialName("AnyOf")
+    data class AnyOf(
+        val filters: Map<String, Filter> = emptyMap(),
+    ) : Filter
+
+    @Serializable
+    @SerialName("NoneOf")
+    data class NoneOf(
+        val filters: Set<Filter> = emptySet(),
+    ) : Filter
+
+    @Serializable
+    @SerialName("Unless")
+    data class Unless(
+        val filter: Filter? = null,
+        val otherwise: Filter? = null,
+    ) : Filter
+
+    @Serializable
+    @SerialName("Wrapped")
+    data class Wrapped(
+        val filter: Filter = Named(),
+    ) : Filter
+
+    @Serializable
+    @SerialName("Named")
+    data class Named(
+        val name: String = "any",
+    ) : Filter
+
+    @Serializable
+    @SerialName("Query")
+    data class Query(
+        val filter: Filter?,
+        val limit: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Seat
+
+    @Serializable
+    @SerialName("Standing")
+    data object Standing : Seat
+
+    @Serializable
+    @SerialName("Unseated")
+    data object Unseated : Seat
+
+    @Serializable
+    @SerialName("Numbered")
+    data class Numbered(
+        val row: String,
+    ) : Seat {
+        init {
+            require(row.length == 3)
+        }
+    }
+
+    @Serializable
+    @SerialName("Ticket")
+    data class Ticket(
+        val seat: Seat?,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Shell9")
+    data class Shell9(
+        val name: String = "x",
+    )
+
+    @Serializable
+    @SerialName("Shell8")
+    data class Shell8(
+        val next: Shell9? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell7")
+    data class Shell7(
+        val next: Shell8? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell6")
+    data class Shell6(
+        val next: Shell7? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell5")
+    data class Shell5(
+        val next: Shell6? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell4")
+    data class Shell4(
+        val next: Shell5? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell3")
+    data class Shell3(
+        val next: Shell4? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell2")
+    data class Shell2(
+        val next: Shell3? = null,
+    )
+
+    @Serializable
+    @SerialName("Shell1")
+    data class Shell1(
+        val next: Shell2? = null,
+    )
+
+    @Serializable
+    @SerialName("EightShells")
+    data class EightShells(
+        val first: Shell2?,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("NineShells")
+    data class NineShells(
+        val first: Shell1?,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
     data class FourTiers(
         val a: Tier,
         val b: Tier,
@@ -1744,6 +2018,55 @@ class DefaultValuesTest {
         assertEquals(fixed, defaults(Tariffs(listOf(emptyMap(), mapOf("EUR" to Levy(1, "USD"), "USD" to Gratis))), "Tariffs"))
         assertEquals(fixed, defaults(Invoice(bearer = null), "Invoice"))
         assertEquals(fixed, defaults(FreeInvoice(emptyList()), "FreeInvoice"))
+    }
+
+    @TestFactory
+    fun `a default whose fallback equals that of a subclass put inside a made-up value is left out`(): List<DynamicTest> =
+        listOf(
+            Triple("a nullable value with a default", PaidByOne(payer = null), "PaidByOne"),
+            Triple("a null behind a null", PaidByNone(payer = null), "PaidByNone"),
+            Triple("a list with a default", PaidByList(payer = null), "PaidByList"),
+            Triple("a map with a default", PaidByMap(payer = null), "PaidByMap"),
+            Triple("a map of lists of nullable values", PaidByRows(payer = null), "PaidByRows"),
+            Triple("three empty collections inside each other", PaidByGrid(payer = null), "PaidByGrid"),
+            Triple("a list of nullable objects with a default", PaidByMany(payers = null), "PaidByMany"),
+        ).map { (name, example, type) ->
+            dynamicTest(name) {
+                assertEquals(parse("""{"fixed":7}"""), defaults(example, type))
+            }
+        }
+
+    @Test
+    fun `constant defaults of a sealed type that contains itself are found`() {
+        val schemas = definitions(KotlinxApiRenderer(), Garden(Fork(left = Fork(), right = Twig())))
+
+        assertEquals(parse("""{"type":"string","default":"fork"}"""), property(schemas, "Fork", "label"))
+        assertEquals(parse("""{"type":"string","default":"twig"}"""), property(schemas, "Twig", "name"))
+        assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Garden", "fixed"))
+    }
+
+    @Test
+    fun `a default read from a second made-up value of a type that contains itself is left out`() {
+        assertEquals(parse("""{"parent":null,"name":"none","fixed":7}"""), defaults(Lineage(), "Lineage"))
+    }
+
+    @Test
+    fun `constant defaults next to a sealed type whose subclasses hold each other are found`() {
+        val limit = parse("""{"limit":7}""")
+
+        assertEquals(limit, defaults(Query(filter = null), "Query"))
+        assertEquals(limit, defaults(Query(AllOf(listOf(Unless(), Wrapped()))), "Query"))
+    }
+
+    @Test
+    fun `a default next to an empty place for a subclass that accepts no made-up value is left out`() {
+        assertEquals(parse("{}"), defaults(Ticket(seat = null), "Ticket"))
+    }
+
+    @Test
+    fun `a default is kept below eight made-up values inside each other and left out beyond`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(EightShells(first = null), "EightShells"))
+        assertEquals(parse("{}"), defaults(NineShells(first = null), "NineShells"))
     }
 
     @Test
