@@ -1,0 +1,40 @@
+# What the reference service needs on a developer machine. Every port is bound to loopback and the
+# credentials are throwaway ones for this setup only.
+name: reference-service
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: reference
+      POSTGRES_PASSWORD: reference
+      POSTGRES_DB: reference
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=reference", "--dbname=reference"]
+      interval: 2s
+      retries: 30
+
+  # The image's own configuration: one broker on localhost:9092 that creates topics on first use. Setting any
+  # KAFKA_ variable would replace that configuration as a whole.
+  kafka:
+    image: apache/kafka:4.4.0
+    ports:
+      - "127.0.0.1:9092:9092"
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+
+  # Collector, trace, metric and log stores and Grafana in one container.
+  lgtm:
+    image: grafana/otel-lgtm:0.44.0
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4318:4318"
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 2s
+      retries: 90
