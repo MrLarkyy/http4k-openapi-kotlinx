@@ -223,8 +223,8 @@ versions only.
 
 http4k changed the `ApiInfo` constructor in 6.54.0.0, so code compiled against an earlier version does not link
 against a later one. Construct `ApiInfo` in your own code against the http4k version you use; the library never
-constructs it. A linkage test checks the http4k and kotlinx.serialization references of the `http4k` module
-against the lowest, current and newest versions.
+constructs it. A linkage test checks the kotlinx.serialization references of the `core` module and the http4k and
+kotlinx.serialization references of the `http4k` module against the lowest, current and newest versions.
 
 http4k 6.54.0.0 and newer pull in kotlin-stdlib 2.4.0 and kotlinx-serialization 1.11.0, so projects that stay on
 Kotlin 2.2 need an older http4k.
@@ -315,13 +315,15 @@ Java has to spell out what Kotlin leaves implicit:
 | `filters` | not published yet                                       | http4k server filters, independent of the OpenAPI modules |
 | `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
 
+The `linkage-check` module holds the checks behind the linkage tests and is not published.
+
 The `tests` module holds cross-module tests and is not published. The modules under [`samples`](samples) hold the
 examples of this file; they are compiled and tested, not published.
 The modules under [`reference-service/`](reference-service/README.md) are an example service, not published either.
 
 ## Build
 
-- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only, the Gradle plugin in one test run), API check (Kotlin ABI validation).
+- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only, the Gradle plugin and `linkage-check` in one test run each), API check (Kotlin ABI validation).
 - `./gradlew ktlintFormat`: fix formatting.
 - `./gradlew testCurrent`: one version matrix entry (`testNewest` likewise).
 - `./gradlew apiCheck`: verify the public API against the committed dumps.

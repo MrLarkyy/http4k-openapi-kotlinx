@@ -65,6 +65,7 @@ and Security. Entries are written for users of the library and name every breaki
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the
   library never constructs it); a linkage test checks the http4k and kotlinx.serialization references of the
   `http4k` module against every tested version.
+- The linkage test also covers the `core` module and reports members that are no longer accessible.
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
