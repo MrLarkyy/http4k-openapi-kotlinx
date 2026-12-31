@@ -604,6 +604,15 @@ class KotlinxApiRendererTest {
         assertEquals(parse("""{"type":"array","items":${ref("Item")}}"""), answered(document, "/many"))
     }
 
+    // http4k hands the renderer only the objects, so the declared type of the list is not known here.
+    @Test
+    fun `a root list holding one subclass of a sealed type is an array of that class without a discriminator`() {
+        val document = document(answer<List<Payment>>("/payments", listOf(Cash(5))))
+
+        assertEquals(listOf("cash"), schemas(document).keys.toList())
+        assertEquals(parse("""{"type":"array","items":${ref("cash")}}"""), answered(document, "/payments"))
+    }
+
     @Test
     fun `the references of the paths follow a schema that the document renames`() {
         val document = document(answer("/numbers", NumberCard(1)), answer("/texts", listOf(TextCard("a"))))

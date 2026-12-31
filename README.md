@@ -5,8 +5,8 @@ Generates OpenAPI documents for [http4k](https://www.http4k.org/) contracts from
 
 ## Status
 
-Pre-alpha. `KotlinxApiRenderer` builds the schemas of simple `@Serializable` classes for http4k contracts; more
-property kinds follow in later releases.
+Pre-alpha. `KotlinxApiRenderer` builds the schemas of `@Serializable` classes for http4k contracts; see
+[what is supported](#what-is-supported).
 
 ## Quick start
 
@@ -63,6 +63,8 @@ defined once. `required` lists the properties in declaration order.
   discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses
   are the ones registered in its `serializersModule`.
 - An example of a subtype of a sealed or open hierarchy is rendered as that concrete class, without a discriminator.
+  The same holds for a list, set or array body: a `List<Payment>` example that holds only `Cash` values is an array of
+  `Cash` without a discriminator, because http4k hands the renderer the objects and not the declared type.
 - Instantiations of one generic class are separate schemas: `Box` when the document has one, otherwise each named after
   its element types, such as `Box_Int` and `Box_String`, with a digest where those are equal. A name you give as
   definition id stays.

@@ -1,0 +1,265 @@
+{
+  "components": {
+    "schemas": {
+      "Kinds": {
+        "properties": {
+          "boolean": {
+            "type": "boolean"
+          },
+          "byte": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "char": {
+            "maxLength": 1,
+            "minLength": 1,
+            "type": "string"
+          },
+          "color": {
+            "enum": [
+              "red",
+              "dark-blue"
+            ],
+            "type": "string"
+          },
+          "defaultBoolean": {
+            "default": true,
+            "type": "boolean"
+          },
+          "defaultColor": {
+            "default": "dark-blue",
+            "enum": [
+              "red",
+              "dark-blue"
+            ],
+            "type": "string"
+          },
+          "defaultDouble": {
+            "default": 0.5,
+            "format": "double",
+            "type": "number"
+          },
+          "defaultInt": {
+            "default": 7,
+            "format": "int32",
+            "type": "integer"
+          },
+          "defaultList": {
+            "default": [
+              1,
+              2
+            ],
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "defaultLong": {
+            "default": 8000000000,
+            "format": "int64",
+            "type": "integer"
+          },
+          "defaultMaybe": {
+            "default": null,
+            "nullable": true,
+            "type": "string"
+          },
+          "defaultString": {
+            "default": "x",
+            "type": "string"
+          },
+          "double": {
+            "format": "double",
+            "type": "number"
+          },
+          "float": {
+            "format": "float",
+            "type": "number"
+          },
+          "int": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "long": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "maybeColor": {
+            "enum": [
+              "red",
+              "dark-blue",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "maybeInt": {
+            "format": "int32",
+            "nullable": true,
+            "type": "integer"
+          },
+          "maybeOwner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Owner"
+              },
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true,
+                "type": "object"
+              }
+            ]
+          },
+          "maybeString": {
+            "nullable": true,
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Owner"
+          },
+          "renamed_property": {
+            "type": "string"
+          },
+          "short": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "string": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "byte",
+          "short",
+          "int",
+          "long",
+          "float",
+          "double",
+          "boolean",
+          "char",
+          "string",
+          "color",
+          "renamed_property",
+          "maybeInt",
+          "maybeString",
+          "maybeColor",
+          "maybeOwner",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "Owner": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {}
+  },
+  "info": {
+    "description": "",
+    "title": "golden",
+    "version": "v1"
+  },
+  "openapi": "3.0.0",
+  "paths": {
+    "/kinds": {
+      "post": {
+        "deprecated": false,
+        "description": "Stores every kind.",
+        "operationId": "postKinds",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "boolean": false,
+                "byte": 1,
+                "char": "c",
+                "color": "red",
+                "double": 2.5,
+                "float": 1.5,
+                "int": 3,
+                "long": 4000000000,
+                "maybeColor": null,
+                "maybeInt": null,
+                "maybeOwner": null,
+                "maybeString": null,
+                "owner": {
+                  "name": "Bob"
+                },
+                "renamed_property": "r",
+                "short": 2,
+                "string": "s"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Kinds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "boolean": false,
+                  "byte": 1,
+                  "char": "c",
+                  "color": "red",
+                  "double": 2.5,
+                  "float": 1.5,
+                  "int": 3,
+                  "long": 4000000000,
+                  "maybeColor": "dark-blue",
+                  "maybeInt": 5,
+                  "maybeOwner": {
+                    "name": "Ada"
+                  },
+                  "maybeString": "m",
+                  "owner": {
+                    "name": "Bob"
+                  },
+                  "renamed_property": "r",
+                  "short": 2,
+                  "string": "s"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Kinds"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "Create kinds",
+        "tags": [
+          "kinds"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "",
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Kind operations",
+      "name": "kinds"
+    }
+  ]
+}

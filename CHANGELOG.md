@@ -15,9 +15,10 @@ All notable changes to this project are documented in this file. The format foll
   `additionalProperties`, recursive types refer to their own schema, and `SchemaLimits` (a new constructor argument)
   bounds nesting and the number of schemas; instantiations of a generic class get their own schemas, named after their
   element types when there are several, and a list, set or array of one class as a body example is an `array` of its
-  schema, named after the serial name; other constructs (`JsonElement`
-  types, value classes and so on), polymorphism that cannot be described (no registered subclasses, array polymorphism) fail with an `IllegalArgumentException` naming the
-  path to the property, and two different schemas with one name fail with an `IllegalStateException` when at
+  schema, named after the serial name, without a discriminator also when that class is a subtype of a sealed or open
+  hierarchy; other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described
+  (no registered subclasses, array polymorphism) fail with an `IllegalArgumentException` naming the path to the
+  property, a `Json` with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected, and two different schemas with one name fail with an `IllegalStateException` when at
   least one of them comes from this renderer (two that http4k rendered keep http4k's behaviour). Examples
   without a class or object descriptor, such as JSON elements, are rendered by http4k. Use one renderer per contract.
 - Gradle build skeleton with the `core` and `http4k` library modules and a `tests` module, published as
