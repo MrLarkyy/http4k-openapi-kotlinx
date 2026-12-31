@@ -47,7 +47,10 @@ and Security. Entries are written for users of the library and name every breaki
   - The empty `required` list that http4k 6.0.0.0 writes into its own object schemas, such as those of JSON element
     examples, is left out.
   - `SchemaOverrides`, passed to the renderer, gives the schema of a class or serial name, for instance of a contextual
-    serializer, a custom serializer or a `JsonElement` type.
+    serializer, a custom serializer or a `JsonElement` type. It can also leave out the `default` of a property, or all
+    of them.
+  - An example whose JSON types contradict its schema, as written by a serializer that differs from its descriptor,
+    fails with an `IllegalArgumentException` naming the path instead of giving a wrong schema.
   - Other constructs (`JsonElement` types and contextual serializers without an override, and so on) and polymorphism
     that cannot be described fail with an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
     `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.

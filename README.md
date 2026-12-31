@@ -164,6 +164,12 @@ defined once. `required` lists the properties in declaration order.
   `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
   values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
   document then shows the value of that moment, so keep secrets out of default arguments.
+- `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
+  with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
+  again. The property stays optional. A property that the class does not have fails.
+- The JSON that an example is written as must have the JSON types of its schema. A serializer that writes, say, a string
+  where its descriptor describes an object throws an `IllegalArgumentException` that names the path; describe such a
+  type with `SchemaOverrides`.
 - Sealed and open polymorphic properties are a `oneOf` with a `discriminator` and its `mapping`, one schema
   `<Base>_<Subclass>` per concrete subclass, which adds the discriminator property to the subclass schema. The
   discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses

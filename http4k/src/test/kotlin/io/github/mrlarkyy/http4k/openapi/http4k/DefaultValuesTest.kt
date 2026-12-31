@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class DefaultValuesTest {
@@ -982,6 +983,35 @@ class DefaultValuesTest {
     @Test
     fun `a constant default is left out next to a value that accepts no change`() {
         assertEquals(parse("{}"), defaults(Subscription("basic"), "Subscription"))
+    }
+
+    @Test
+    fun `withoutDefault leaves out one default and keeps the others`() {
+        val overrides = SchemaOverrides.Builder().withoutDefault("Twin", "same").build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        assertEquals(parse("""{"differs":2}"""), defaults(FirstTwin(), "Twin", renderer))
+    }
+
+    @Test
+    fun `withoutDefaults writes no default and runs no constructor again`() {
+        val overrides = SchemaOverrides.Builder().withoutDefaults().build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+        val example = Rejecting("a")
+        val before = constructed.get()
+
+        assertEquals(parse("{}"), defaults(example, "Rejecting", renderer))
+        assertEquals(before, constructed.get())
+    }
+
+    @Test
+    fun `withoutDefault for a property the class does not have fails`() {
+        val overrides = SchemaOverrides.Builder().withoutDefault("Twin", "smae").build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(FirstTwin(), null, null) }
+
+        assertEquals("Twin: Twin has no property 'smae' whose default withoutDefault could leave out", failure.message)
     }
 
     /** The defaults in the schema called [type] of a document with [example], by property. */

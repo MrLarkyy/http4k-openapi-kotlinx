@@ -1,10 +1,20 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
 import kotlinx.serialization.Contextual
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.descriptors.element
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.modules.SerializersModule
+import org.http4k.format.ConfigurableKotlinxSerialization
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -37,6 +47,93 @@ class SerializerWithoutOverrideTest {
     data class RightHolder(
         @Contextual val token: Right.Token,
     )
+
+    @Serializable(with = MoneyAsText::class)
+    data class Money(
+        val amount: String,
+    )
+
+    object MoneyAsText : KSerializer<Money> {
+        override val descriptor: SerialDescriptor =
+            buildClassSerialDescriptor("probe.Money") { element<String>("amount") }
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Money,
+        ) = encoder.encodeString(value.amount)
+
+        override fun deserialize(decoder: Decoder): Money = Money(decoder.decodeString())
+    }
+
+    object InstantAsText : KSerializer<java.time.Instant> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("probe.Instant", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: java.time.Instant,
+        ) = encoder.encodeString(value.toString())
+
+        override fun deserialize(decoder: Decoder): java.time.Instant = java.time.Instant.parse(decoder.decodeString())
+    }
+
+    @Serializable
+    @SerialName("probe.Order")
+    data class Order(
+        val price: Money,
+    )
+
+    @Test
+    fun `a property whose serializer writes another JSON type than its descriptor fails without the value`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                KotlinxApiRenderer().toSchema(Order(Money("secret")), null, null)
+            }
+
+        assertEquals(
+            "probe.Order.price: probe.Money: the schema says JSON object, but the example is written as JSON string; " +
+                "describe it with SchemaOverrides.Builder().serialName(\"probe.Money\", ...)",
+            failure.message,
+        )
+    }
+
+    @Test
+    fun `a body whose serializer writes another JSON type than its descriptor fails`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                KotlinxApiRenderer().toSchema(Money("secret"), null, null)
+            }
+
+        assertEquals(
+            "probe.Money: probe.Money: the schema says JSON object, but the example is written as JSON string; " +
+                "describe it with SchemaOverrides.Builder().serialName(\"probe.Money\", ...)",
+            failure.message,
+        )
+    }
+
+    @Test
+    fun `an override whose type contradicts the example fails`() {
+        val format =
+            ConfigurableKotlinxSerialization(
+                json = { serializersModule = SerializersModule { contextual(java.time.Instant::class, InstantAsText) } },
+            )
+        val overrides =
+            SchemaOverrides
+                .Builder()
+                .type(java.time.Instant::class.java, buildJsonObject { put("type", "integer") })
+                .build()
+        val renderer = KotlinxApiRenderer(format, SchemaLimits(), overrides)
+
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                renderer.toSchema(Timed(java.time.Instant.EPOCH), null, null)
+            }
+
+        assertEquals(
+            "Timed.at: java.time.Instant: the schema says JSON number, but the example is written as JSON string; " +
+                "describe it with SchemaOverrides.Builder().type(...)",
+            failure.message,
+        )
+    }
 
     @Test
     fun `a contextual property without an override fails naming its class and the call that describes it`() {

@@ -32,11 +32,14 @@ internal class DefaultValues(
             explicitNulls = true
         }
 
-    /** The JSON of [example] that [probe] reads, or null when its serializer rejects it or writes no object. */
+    /** The JSON of [example], of which [probe] reads an object, or null when its serializer rejects it. */
     fun <T> encode(
         serializer: KSerializer<T>,
         example: T,
-    ): JsonObject? = attempt { json.encodeToJsonElement(serializer, example) } as? JsonObject
+    ): JsonElement? =
+        attempt { json.encodeToJsonElement(serializer, example) }
+            // A tree cannot be built when a class is written as a single value at the root, but the text can.
+            ?: attempt { json.parseToJsonElement(json.encodeToString(serializer, example)) }
 
     /**
      * The defaults of the definitions of [schema] that occur in the [encoded] example, by schema name and property. A

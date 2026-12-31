@@ -6,6 +6,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorWalker
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DocumentNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.ElementResolver
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ExampleCheck
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
@@ -96,7 +97,12 @@ import java.util.concurrent.ConcurrentHashMap
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
  * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
  * values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
- * document then shows the value of that moment, so keep secrets out of default arguments.
+ * document then shows the value of that moment, so keep secrets out of default arguments, or leave their `default`
+ * out with [SchemaOverrides.Builder.withoutDefault] or [SchemaOverrides.Builder.withoutDefaults].
+ *
+ * The JSON that the example is written as must have the JSON types of its schema, such as a string where the schema
+ * says `string`; otherwise rendering fails with an [IllegalArgumentException] naming the path, as a serializer that
+ * writes something else than its descriptor says would give a wrong schema.
  *
  * A value class is rendered as what it wraps, also as a list item, map value, map key or body example, and `null` is
  * allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
@@ -153,6 +159,7 @@ public class KotlinxApiRenderer
             )
         private val defaultValues = DefaultValues(json.json, limits.maxDepth, overrides)
         private val resolver = ElementResolver(limits.maxDepth, overrides)
+        private val exampleCheck = ExampleCheck(limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
@@ -301,11 +308,21 @@ public class KotlinxApiRenderer
             node: (JsonObject) -> JsonObject,
         ): JsonSchema<JsonElement>? {
             val type = examples.first().javaClass
+            val serializer = objectSerializerOf(examples.first()) ?: return null
             val cached = walked[type]
-            val schema = cached ?: objectSerializerOf(examples.first())?.let { walker.walk(it.descriptor, type) } ?: return null
+            val schema = cached ?: walker.walk(serializer.descriptor, type)
+            // Checked before any name is registered, so a rejected example leaves nothing behind.
+            val encoded =
+                examples.map { example ->
+                    example to defaultValues.encode(serializer, example)?.also { exampleCheck.check(schema, it) }
+                }
             val names = registry.register(schema, overrideDefinitionId, refModelNamePrefix.orEmpty())
             val clockChecked = HashSet<String>()
-            examples.forEach { resolveDefaults(it, schema, clockChecked, names::getValue) }
+            encoded.forEach { (example, written) ->
+                if (written is JsonObject) {
+                    resolveDefaults(example.javaClass, serializer, written, schema, clockChecked, names::getValue)
+                }
+            }
             val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
             for ((local, definition) in schema.definitions) {
                 val name = names.getValue(local)
@@ -316,23 +333,34 @@ public class KotlinxApiRenderer
             return factory.create(node(schemaRef(names.getValue(schema.root))), definitions)
         }
 
-        /** Registers the defaults that [obj] tells about the definitions of [schema] under their [documentName]. */
+        /**
+         * Registers the defaults that the [encoded] example of class [type] tells about the definitions of [schema]
+         * under their [documentName], without those that the overrides leave out.
+         */
         private fun resolveDefaults(
-            obj: Any,
+            type: Class<*>,
+            serializer: KSerializer<Any>,
+            encoded: JsonObject,
             schema: WalkedSchema,
             clockChecked: MutableSet<String>,
             documentName: (String) -> String,
         ) {
-            if (schema.definitions.values.all { it.optionalElements.isEmpty() }) return
-            val serializer = objectSerializerOf(obj) ?: return
-            val encoded = defaultValues.encode(serializer, obj) ?: return
-            val known = probed.computeIfAbsent(obj.javaClass) { ProbedExamples() }
+            // Without any default to write, the constructors need not run again.
+            if (overrides.omitsAllDefaults || schema.definitions.values.all { it.optionalElements.isEmpty() }) return
+            val known = probed.computeIfAbsent(type) { ProbedExamples() }
             val defaults =
                 known.defaultsOf(encoded) { budget ->
                     defaultValues.probe(serializer, encoded, schema, clockChecked, budget)
                 }
                     // A class over its limits has no defaults at all, so it does not matter which example came first.
                     ?: schema.definitions.keys.associateWith { emptyMap() }
-            defaults.forEach { (name, values) -> registry.registerDefaults(documentName(name), values) }
+            defaults.forEach { (name, values) ->
+                val serialName =
+                    schema.definitions
+                        .getValue(name)
+                        .descriptor.serialName
+                val omitted = overrides.omittedDefaults[serialName].orEmpty()
+                registry.registerDefaults(documentName(name), values - omitted)
+            }
         }
     }

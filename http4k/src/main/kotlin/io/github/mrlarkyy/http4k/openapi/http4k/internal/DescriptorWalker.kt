@@ -38,6 +38,7 @@ internal class DescriptorWalker(
     private val polymorphic = PolymorphicDescriptors(json)
     private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
     private val resolver = ElementResolver(maxDepth, overrides)
+    private val omittedDefaults = overrides.omittedDefaults
 
     /**
      * Walks [root], which must be a class, an object, a value class or overridden; [type] is the class of the example
@@ -57,10 +58,10 @@ internal class DescriptorWalker(
             return WalkedSchema(name, run.definitions.toSortedMap())
         }
         require(!isJsonType(root)) {
-            "${SchemaNames.shorten(root.serialName)}: JSON element types are not supported yet${hint(root)}"
+            "${SchemaNames.shorten(root.serialName)}: JSON element types are not supported yet${root.overrideHint()}"
         }
         require(root.isInline || isObjectLike(root.kind)) {
-            "${SchemaNames.shorten(root.serialName)}: ${root.kind} not supported yet${hint(root)}"
+            "${SchemaNames.shorten(root.serialName)}: ${root.kind} not supported yet${root.overrideHint()}"
         }
         val rootName = if (root.isInline) run.valueRoot(root, location) else run.visit(root, 0, location)
         return WalkedSchema(rootName, run.definitions.toSortedMap())
@@ -69,19 +70,6 @@ internal class DescriptorWalker(
     // An empty override says nothing about the JSON, not even that it is no null.
     private fun overridden(override: JsonObject): SchemaModel =
         if (override.isEmpty()) SchemaModel.Unknown else SchemaModel.Override(override.toString())
-
-    // How to describe an element that the descriptor does not.
-    private fun hint(
-        element: SerialDescriptor,
-        location: String = "",
-    ): String {
-        // A message that had to cut its path has no room for the whole call.
-        if (SchemaNames.shorten(location) != location) return "; see SchemaOverrides"
-        val plain = element.nonNullOriginal
-        val call =
-            if (plain.capturedKClass != null) "type(...)" else "serialName(\"${SchemaNames.shorten(plain.serialName)}\", ...)"
-        return "; describe it with SchemaOverrides.Builder().$call"
-    }
 
     private inner class Run {
         val definitions = LinkedHashMap<String, WalkedSchema.Definition>()
@@ -232,6 +220,7 @@ internal class DescriptorWalker(
             depth: Int,
             location: String,
         ): SchemaModel.Object {
+            requireOmittedProperties(descriptor, location)
             val properties = LinkedHashMap<String, SchemaModel.Property>(descriptor.elementsCount * 2)
             val required = ArrayList<String>(descriptor.elementsCount)
             for (index in 0 until descriptor.elementsCount) {
@@ -245,6 +234,21 @@ internal class DescriptorWalker(
             return SchemaModel.Object(properties, required)
         }
 
+        // A misspelt property would leave the default in the document that was meant to be kept out.
+        private fun requireOmittedProperties(
+            descriptor: SerialDescriptor,
+            location: String,
+        ) {
+            val omitted = omittedDefaults[descriptor.serialName] ?: return
+            val names = entryNames(descriptor).toHashSet()
+            omitted.forEach {
+                require(it in names) {
+                    "${SchemaNames.shorten(location)}: ${SchemaNames.shorten(descriptor.serialName)} has no property " +
+                        "'${SchemaNames.shorten(it)}' whose default withoutDefault could leave out"
+                }
+            }
+        }
+
         /** The use of [child], which sits in a class, list or map at [depth], as a property, item or value. */
         private fun property(
             child: SerialDescriptor,
@@ -255,7 +259,7 @@ internal class DescriptorWalker(
             resolved.override?.let { return SchemaModel.Property(overridden(it), resolved.nullable) }
             unsupportedReason(resolved.descriptor)?.let { reason ->
                 throw IllegalArgumentException(
-                    "${SchemaNames.shorten(location)}: $reason not supported yet${hint(resolved.descriptor, location)}",
+                    "${SchemaNames.shorten(location)}: $reason not supported yet${resolved.descriptor.overrideHint(location)}",
                 )
             }
             val model = unsigned(resolved.inline) ?: elementModel(resolved.descriptor, depth + 1, location)
@@ -289,7 +293,7 @@ internal class DescriptorWalker(
                 }
             require(!resolved.nullable && scalar) {
                 "${SchemaNames.shorten(location)}: map key ${SchemaNames.shorten(key.serialName)} not supported yet" +
-                    hint(written)
+                    written.overrideHint()
             }
             return SchemaModel.Dictionary(property(map.getElementDescriptor(1), depth, "$location{}"))
         }
