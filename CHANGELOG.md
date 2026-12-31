@@ -41,8 +41,13 @@ and Security. Entries are written for users of the library and name every breaki
   - The `"description": null` that http4k 6.0.0.0 writes, for instance for a route without a description, is left out.
   - Several examples of one request body or response give the schema of their type when they have the same one, and
     otherwise an `anyOf` of their schemas, where http4k writes a `oneOf` that the examples can fail.
-  - Other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described fail with
-    an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
+  - Value classes are rendered as what they wrap, keeping nullability and defaults; `UByte`, `UShort`, `UInt` and
+    `ULong` are integers with a `minimum` of 0.
+  - Custom serializers that keep one serial name for a nullable and a non-null type give two schemas.
+  - The empty `required` list that http4k 6.0.0.0 writes into its own object schemas, such as those of JSON element
+    examples, is left out.
+  - Other constructs (`JsonElement` types, contextual serializers and so on) and polymorphism that cannot be described
+    fail with an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
     `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.
   - Two different schemas with one name fail with an `IllegalStateException` when at least one of them comes from this
     renderer. Examples without a class or object descriptor, such as JSON elements, are rendered by http4k.

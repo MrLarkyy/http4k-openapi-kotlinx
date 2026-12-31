@@ -14,7 +14,8 @@ import kotlinx.serialization.json.Json
  * Walks a root descriptor into [SchemaModel] definitions.
  *
  * Supports classes and objects whose elements are primitives, enums, further classes and objects, sealed and open
- * polymorphic types, lists, sets and maps with primitive or enum keys, each nullable or not. A polymorphic type is a
+ * polymorphic types, lists, sets and maps with primitive or enum keys, each nullable or not. A value class is what it
+ * wraps, and `null` is allowed when any level allows it. A polymorphic type is a
  * choice of one variant per concrete subclass, which is the subclass with the discriminator of [json]. An element is
  * required unless it is optional, or nullable while [json] has no explicit nulls. Anything else fails with an
  * [IllegalArgumentException]. Every failure starts with the path to the type, such as `Order.lines[].product`. A type
@@ -30,14 +31,20 @@ internal class DescriptorWalker(
     private val explicitNulls = json.configuration.explicitNulls
     private val polymorphic = PolymorphicDescriptors(json)
     private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
+    private val resolver = ElementResolver(maxDepth)
 
-    /** Walks [root], which must be a class or an object but not a value class, whose JSON is its single property. */
+    /**
+     * Walks [root], which must be a class, an object or a value class. The root definition of a value class is the class
+     * it wraps when its JSON is never `null`, otherwise a [SchemaModel.Alias] of what it wraps.
+     */
     fun walk(root: SerialDescriptor): WalkedSchema {
         require(!isJsonType(root)) { "${SchemaNames.shorten(root.serialName)}: JSON element types are not supported yet" }
-        require(!root.isInline) { "${SchemaNames.shorten(root.serialName)}: inline ${root.kind} not supported yet" }
-        require(isObjectLike(root.kind)) { "${SchemaNames.shorten(root.serialName)}: ${root.kind} not supported yet" }
+        require(root.isInline || isObjectLike(root.kind)) {
+            "${SchemaNames.shorten(root.serialName)}: ${root.kind} not supported yet"
+        }
         val run = Run()
-        val rootName = run.visit(root, 0, SchemaNames.shorten(root.serialName))
+        val location = SchemaNames.shorten(root.serialName)
+        val rootName = if (root.isInline) run.valueRoot(root, location) else run.visit(root, 0, location)
         return WalkedSchema(rootName, run.definitions.toSortedMap())
     }
 
@@ -48,6 +55,21 @@ internal class DescriptorWalker(
 
         // The names of each schema name: more than one for the instantiations of a generic class or sealed type.
         private val named = HashMap<String, MutableList<String>>()
+
+        fun valueRoot(
+            root: SerialDescriptor,
+            location: String,
+        ): String {
+            val use = property(root, 0, location)
+            val schema = use.schema
+            if (schema is SchemaModel.Ref && !use.nullable) return schema.name
+            val name = located(location) { SchemaNames.of(root) }
+            check(name !in seen && name !in variants) { collision(location, name, seen[name], root) }
+            claim(root, 0, location)
+            seen[name] = root
+            definitions[name] = WalkedSchema.Definition(root, SchemaModel.Alias(use))
+            return name
+        }
 
         fun visit(
             descriptor: SerialDescriptor,
@@ -125,7 +147,10 @@ internal class DescriptorWalker(
             val mapping = LinkedHashMap<String, String>(subclasses.size * 2)
             for (subclass in subclasses) {
                 val subclassName = SchemaNames.shorten(subclass.serialName)
-                require(isObjectLike(subclass.kind) && !subclass.isInline && !isJsonType(subclass)) {
+                require(!subclass.isInline) {
+                    "$type: subclass $subclassName is a value class, whose JSON has no place for the discriminator"
+                }
+                require(isObjectLike(subclass.kind) && !isJsonType(subclass)) {
                     "$type: subclass $subclassName is not a class or object"
                 }
                 require((0 until subclass.elementsCount).none { subclass.getElementName(it) == discriminator }) {
@@ -178,11 +203,22 @@ internal class DescriptorWalker(
             depth: Int,
             location: String,
         ): SchemaModel.Property {
-            unsupportedReason(child)?.let { reason ->
+            val resolved = located(location) { resolver.resolve(child) }
+            unsupportedReason(resolved.descriptor)?.let { reason ->
                 throw IllegalArgumentException("${SchemaNames.shorten(location)}: $reason not supported yet")
             }
-            return SchemaModel.Property(elementModel(child.nonNullOriginal, depth + 1, location), child.isNullable)
+            val model = unsigned(resolved.inline) ?: elementModel(resolved.descriptor, depth + 1, location)
+            return SchemaModel.Property(model, resolved.nullable)
         }
+
+        // Kotlin's unsigned integers are value classes over signed ones, but are written as their unsigned value.
+        private fun unsigned(inline: SerialDescriptor?): SchemaModel.Primitive? =
+            when (inline?.serialName) {
+                "kotlin.UByte", "kotlin.UShort" -> SchemaModel.Primitive("integer", "int32", minimum = 0)
+                "kotlin.UInt" -> SchemaModel.Primitive("integer", "int64", minimum = 0)
+                "kotlin.ULong" -> SchemaModel.Primitive("integer", minimum = 0)
+                else -> null
+            }
 
         private fun dictionary(
             map: SerialDescriptor,
@@ -190,8 +226,13 @@ internal class DescriptorWalker(
             location: String,
         ): SchemaModel.Dictionary {
             val key = map.getElementDescriptor(0)
+            val resolved = located(location) { resolver.resolve(key) }
+            val written = resolved.descriptor
             // JSON object keys are strings, which only primitives and enums are written as.
-            require(!key.isNullable && unsupportedReason(key) == null && (key.kind is PrimitiveKind || key.kind == SerialKind.ENUM)) {
+            require(
+                !resolved.nullable && unsupportedReason(written) == null &&
+                    (written.kind is PrimitiveKind || written.kind == SerialKind.ENUM),
+            ) {
                 "${SchemaNames.shorten(location)}: map key ${SchemaNames.shorten(key.serialName)} not supported yet"
             }
             return SchemaModel.Dictionary(property(map.getElementDescriptor(1), depth, "$location{}"))
@@ -241,7 +282,6 @@ internal class DescriptorWalker(
     private fun unsupportedReason(child: SerialDescriptor): String? =
         when {
             isJsonType(child) -> SchemaNames.shorten(child.nonNullOriginal.serialName)
-            child.isInline -> "inline ${child.kind}"
             child.kind == SerialKind.ENUM && child.elementsCount == 0 -> "enum without entries"
             child.kind is PrimitiveKind || child.kind is PolymorphicKind -> null
             child.kind == SerialKind.ENUM || isObjectLike(child.kind) -> null

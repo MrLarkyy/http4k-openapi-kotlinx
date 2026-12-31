@@ -381,13 +381,6 @@ class KotlinxApiRendererTest {
     }
 
     @Test
-    fun `a value class example fails because its JSON is a primitive`() {
-        val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(SchemaFixtures.Id("a"), null, null) }
-
-        assertTrue(failure.message.orEmpty().contains("inline CLASS not supported yet"), failure.message)
-    }
-
-    @Test
     fun `a long schema name is shortened in the message`() {
         val long = "x".repeat(300)
         subject.toSchema(item, long, null)
@@ -403,11 +396,14 @@ class KotlinxApiRendererTest {
 
     @Test
     fun `an unsupported property fails naming the type and the property`() {
-        val example = SchemaFixtures.WithInline(SchemaFixtures.Id("a"))
+        val example = SchemaFixtures.WithJsonElement(null)
 
         val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(example, null, null) }
 
-        assertTrue(failure.message.orEmpty().contains("WithInline.id: inline CLASS not supported yet"), failure.message)
+        assertTrue(
+            failure.message.orEmpty().contains("WithJsonElement.value: kotlinx.serialization.json.JsonElement not supported yet"),
+            failure.message,
+        )
     }
 
     @Test
@@ -653,7 +649,10 @@ class KotlinxApiRendererTest {
             return Json.parseToJsonElement(handler(Request(GET, "/openapi.json")).bodyString())
         }
 
-        assertEquals(document(OpenApi3ApiRenderer(KotlinxSerialization)), document(KotlinxApiRenderer()))
+        // http4k 6.0.0.0 writes an empty required list, which OpenAPI 3.0 does not allow.
+        val asHttp4k = document(OpenApi3ApiRenderer(KotlinxSerialization)).toString().replace("\"required\":[],", "")
+
+        assertEquals(Json.parseToJsonElement(asHttp4k), document(KotlinxApiRenderer()))
     }
 
     @Test

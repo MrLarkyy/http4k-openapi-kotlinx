@@ -24,6 +24,7 @@ internal fun SchemaModel.renamed(refName: (String) -> String): SchemaModel =
         is SchemaModel.Dictionary -> SchemaModel.Dictionary(values.renamed(refName))
         is SchemaModel.OneOf -> copy(mapping = mapping.mapValues { (_, name) -> refName(name) })
         is SchemaModel.Variant -> copy(ref = refName(ref))
+        is SchemaModel.Alias -> copy(use = use.renamed(refName))
         is SchemaModel.Object -> copy(properties = properties.mapValues { (_, property) -> property.renamed(refName) })
     }
 
@@ -133,7 +134,12 @@ internal fun SchemaModel.toJson(
                     put("minLength", it)
                     put("maxLength", it)
                 }
+                minimum?.let { put("minimum", it) }
             }
+        }
+
+        is SchemaModel.Alias -> {
+            use.toJson(refName, form)
         }
 
         is SchemaModel.Enum -> {

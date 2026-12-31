@@ -191,13 +191,15 @@ defined once. `required` lists the properties in declaration order.
   keep their names. An id that equals the name of another schema, such as a serial name that several classes share,
   fails in every route order.
 - A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
+- A value class is rendered as what it wraps, as a property, list item, map value, map key or body example, and `null`
+  is allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
+  `minimum` of 0.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
 Everything else throws an `IllegalArgumentException` that names the path to the property:
 
-- maps with other keys, `JsonElement` types, value classes (as a property, item or example) and contextual serializers,
-  all of which are planned;
+- maps with other keys, `JsonElement` types and contextual serializers, all of which are planned;
 - a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
   named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
 
@@ -305,9 +307,9 @@ Java has to spell out what Kotlin leaves implicit:
   differently than a `oneOf`. Use a sealed type when clients have to tell the types apart.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
 - Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
-  with it) have these defects: an empty list in one makes rendering the document fail; on http4k 6.0.0.0 an object
-  schema gets `"required": []`, which is not valid OpenAPI 3.0; a decimal such as `1.5` gives `"example": "1.5"` on a
-  `number` property.
+  with it) have these defects: an empty list in one makes rendering the document fail; a decimal such as `1.5` gives
+  `"example": "1.5"` on a `number` property; and without `KotlinxApiRenderer`, http4k 6.0.0.0 gives an object schema
+  `"required": []`, which is not valid OpenAPI 3.0.
 - Generated documents are checked for OpenAPI 3.0 and 3.1 only.
 
 ## Modules

@@ -6,7 +6,6 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
-import kotlinx.serialization.descriptors.nonNullOriginal
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -17,13 +16,15 @@ import kotlinx.serialization.json.JsonPrimitive
 @OptIn(ExperimentalSerializationApi::class)
 internal class ExampleSamples(
     private val polymorphic: PolymorphicDescriptors,
+    private val resolver: ElementResolver,
 ) {
     /**
-     * Values of [type] that are not null: both of a Boolean, every entry of an enum, some of every subclass, otherwise
+     * Values of [element] that are not null: both of a Boolean, every entry of an enum, some of every subclass, otherwise
      * the same value with each of [TEXTS] as its strings. Empty when its required classes are nested too deeply.
      */
-    fun of(type: SerialDescriptor): List<JsonElement> =
-        when (type.kind) {
+    fun of(element: SerialDescriptor): List<JsonElement> {
+        val type = resolver.resolve(element).descriptor
+        return when (type.kind) {
             PrimitiveKind.BOOLEAN -> {
                 listOf(JsonPrimitive(true), JsonPrimitive(false))
             }
@@ -42,13 +43,15 @@ internal class ExampleSamples(
                 TEXTS.mapNotNull { sample(type, it, 0) }.distinct()
             }
         }
+    }
 
     private fun sample(
-        type: SerialDescriptor,
+        element: SerialDescriptor,
         text: String,
         depth: Int,
-    ): JsonElement? =
-        when (type.kind) {
+    ): JsonElement? {
+        val type = resolver.resolve(element).descriptor
+        return when (type.kind) {
             PrimitiveKind.STRING -> JsonPrimitive(text)
             PrimitiveKind.CHAR -> JsonPrimitive("x")
             PrimitiveKind.BOOLEAN -> JsonPrimitive(true)
@@ -60,6 +63,7 @@ internal class ExampleSamples(
             is PolymorphicKind -> polymorphic.subclasses(type).firstNotNullOfOrNull { subclassSample(type, it, text, depth) }
             else -> null
         }
+    }
 
     // Only a collection that is asked for has an item: those inside a sample are empty, which keeps it small.
     private fun listSample(
@@ -68,7 +72,7 @@ internal class ExampleSamples(
         depth: Int,
     ): JsonArray? {
         if (depth > 0) return JsonArray(emptyList())
-        return sample(list.getElementDescriptor(0).nonNullOriginal, text, 1)?.let { JsonArray(listOf(it)) }
+        return sample(list.getElementDescriptor(0), text, 1)?.let { JsonArray(listOf(it)) }
     }
 
     private fun mapSample(
@@ -77,8 +81,8 @@ internal class ExampleSamples(
         depth: Int,
     ): JsonObject? {
         if (depth > 0) return JsonObject(emptyMap())
-        val key = sample(map.getElementDescriptor(0).nonNullOriginal, text, 1) as? JsonPrimitive ?: return null
-        val value = sample(map.getElementDescriptor(1).nonNullOriginal, text, 1) ?: return null
+        val key = sample(map.getElementDescriptor(0), text, 1) as? JsonPrimitive ?: return null
+        val value = sample(map.getElementDescriptor(1), text, 1) ?: return null
         return JsonObject(mapOf(key.content to value))
     }
 
@@ -103,7 +107,7 @@ internal class ExampleSamples(
             if (type.isElementOptional(index)) continue
             val element = type.getElementDescriptor(index)
             properties[type.getElementName(index)] =
-                if (element.isNullable) JsonNull else sample(element, text, depth + 1) ?: return null
+                if (resolver.resolve(element).nullable) JsonNull else sample(element, text, depth + 1) ?: return null
         }
         return JsonObject(properties)
     }

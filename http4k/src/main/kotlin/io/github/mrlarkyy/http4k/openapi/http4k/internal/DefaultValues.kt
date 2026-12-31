@@ -78,6 +78,10 @@ internal class DefaultValues(
             if (variant != null) find(schema, variant.ref, value, path, found)
             return
         }
+        if (model is SchemaModel.Alias) {
+            findIn(schema, model.use.schema, value, path, found)
+            return
+        }
         if (definition.optionalElements.isNotEmpty()) {
             found.getOrPut(name) { ArrayList() } += Occurrence(definition, value, path)
         }

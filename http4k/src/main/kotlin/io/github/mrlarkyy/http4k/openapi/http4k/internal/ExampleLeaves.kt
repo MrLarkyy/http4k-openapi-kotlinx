@@ -6,7 +6,6 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
-import kotlinx.serialization.descriptors.nonNullOriginal
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -22,7 +21,8 @@ internal class ExampleLeaves(
     private val maxDepth: Int,
     private val polymorphic: PolymorphicDescriptors,
 ) {
-    private val samples = ExampleSamples(polymorphic)
+    private val resolver = ElementResolver(maxDepth)
+    private val samples = ExampleSamples(polymorphic, resolver)
 
     /** The leaves of element [index] of the class [type] in [value], with paths that start at [value]. */
     fun of(
@@ -45,7 +45,7 @@ internal class ExampleLeaves(
         if (given.size == objects.size) return leaves
         // The property is left out of the JSON while it has its default.
         val added =
-            samples.of(element.nonNullOriginal).map { sample ->
+            samples.of(element).map { sample ->
                 { value: JsonElement -> if (value !is JsonObject || name in value) value else JsonObject(value + (name to sample)) }
             }
         return leaves + ExampleLeaf(path, added) { (it as? JsonObject)?.get(name) }
@@ -58,7 +58,8 @@ internal class ExampleLeaves(
         path: List<ExampleLeaf.Step>,
         depth: Int,
     ): List<ExampleLeaf> {
-        val type = descriptor.nonNullOriginal
+        val resolved = resolver.resolve(descriptor)
+        val type = resolved.descriptor
         val present = values.filter { it !is JsonNull }
         val leaves = ArrayList<ExampleLeaf>()
         if (present.size < values.size) {
@@ -66,7 +67,7 @@ internal class ExampleLeaves(
             leaves += ExampleLeaf(path, filled, isFinite(type)) { it is JsonNull }
         }
         if (present.isEmpty()) return leaves
-        if (descriptor.isNullable) {
+        if (resolved.nullable) {
             leaves += ExampleLeaf(path, listOf({ _ -> JsonNull }), combines = false) { it is JsonNull }
         }
         leaves +=
@@ -157,7 +158,7 @@ internal class ExampleLeaves(
         if (depth > maxDepth || maps.size != values.size) return unreadable(path)
         val entries = maps.flatMap { it.values }
         if (entries.isEmpty()) return listOf(emptyCollection(type, path))
-        val key = type.getElementDescriptor(0).nonNullOriginal
+        val key = resolver.resolve(type.getElementDescriptor(0)).descriptor
         val keys = scalars(key, maps.flatMap { map -> map.keys.map(::JsonPrimitive) })
 
         fun grown(map: JsonObject): JsonObject {

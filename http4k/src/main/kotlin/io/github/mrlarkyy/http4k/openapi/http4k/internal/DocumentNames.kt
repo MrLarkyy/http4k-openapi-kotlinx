@@ -100,7 +100,11 @@ internal class DocumentNames(
     ): List<String> {
         val owner = owners.getValue(name)
         val descriptor = requireNotNull(owner.descriptor)
-        val model = owner.model.get() as SchemaModel.Object
+        val model = owner.model.get()
+        if (model is SchemaModel.Alias) {
+            return listOf(label(descriptor.getElementDescriptor(0), model.use.schema, holders, depth))
+        }
+        check(model is SchemaModel.Object) { "Schema '${SchemaNames.shorten(name)}' has no properties to label" }
         return (0 until descriptor.elementsCount).map { index ->
             val property = model.properties.getValue(descriptor.getElementName(index))
             label(descriptor.getElementDescriptor(index), property.schema, holders, depth)
@@ -112,8 +116,10 @@ internal class DocumentNames(
         model: SchemaModel,
         holders: Set<String>,
         depth: Int,
-    ): String =
-        when (model) {
+    ): String {
+        // A value class says more than what it wraps.
+        if (descriptor.isInline) return SchemaNames.of(descriptor).take(MAX_NAME_LENGTH)
+        return when (model) {
             is SchemaModel.Array -> {
                 label(descriptor.getElementDescriptor(0), model.items.schema, holders, depth) + "List"
             }
@@ -139,6 +145,7 @@ internal class DocumentNames(
                 SchemaNames.of(descriptor)
             }
         }.take(MAX_NAME_LENGTH)
+    }
 
     private fun digest(name: String): String {
         val structure = StringBuilder()
@@ -167,8 +174,13 @@ internal class DocumentNames(
                 for (index in 0 until descriptor.elementsCount) {
                     val element = descriptor.getElementName(index)
                     out.text(element)
-                    describe(descriptor.getElementDescriptor(index), model.properties.getValue(element).schema, met, out)
+                    describe(descriptor.getElementDescriptor(index), model.properties.getValue(element), met, out)
                 }
+            }
+
+            is SchemaModel.Alias -> {
+                val descriptor = requireNotNull(owner.descriptor)
+                describe(descriptor.getElementDescriptor(0), model.use, met, out)
             }
 
             is SchemaModel.OneOf -> {
@@ -192,19 +204,26 @@ internal class DocumentNames(
 
     private fun describe(
         descriptor: SerialDescriptor,
-        model: SchemaModel,
+        use: SchemaModel.Property,
         met: MutableMap<String, Int>,
         out: StringBuilder,
     ) {
         out.text(descriptor.serialName)
-        when (model) {
+        // A custom serializer may keep one serial name for a nullable and a non-null descriptor. The mark is outside the
+        // length-prefixed name, and names that end in it already, as those of kotlinx.serialization do, stay as they are.
+        if (use.nullable && !descriptor.serialName.endsWith("?")) out.append('?')
+        if (descriptor.isInline) {
+            describe(descriptor.getElementDescriptor(0), use, met, out)
+            return
+        }
+        when (val model = use.schema) {
             is SchemaModel.Array -> {
-                describe(descriptor.getElementDescriptor(0), model.items.schema, met, out)
+                describe(descriptor.getElementDescriptor(0), model.items, met, out)
             }
 
             is SchemaModel.Dictionary -> {
                 out.text(descriptor.getElementDescriptor(0).serialName)
-                describe(descriptor.getElementDescriptor(1), model.values.schema, met, out)
+                describe(descriptor.getElementDescriptor(1), model.values, met, out)
             }
 
             is SchemaModel.Ref -> {
@@ -221,7 +240,7 @@ internal class DocumentNames(
             }
 
             // Nothing below them but the serial name written above.
-            is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant, SchemaModel.Unknown -> {}
+            is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant, is SchemaModel.Alias, SchemaModel.Unknown -> {}
         }
     }
 

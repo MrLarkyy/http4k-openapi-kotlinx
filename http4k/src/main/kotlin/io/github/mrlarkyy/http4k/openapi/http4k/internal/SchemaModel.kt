@@ -16,11 +16,20 @@ internal sealed interface SchemaModel {
         val required: List<String> = emptyList(),
     ) : SchemaModel
 
-    /** A JSON primitive of the OpenAPI [type] and an optional [format]; a string of [fixedLength] characters. */
+    /**
+     * A JSON primitive of the OpenAPI [type] and an optional [format]; a string of [fixedLength] characters, or a number
+     * of at least [minimum].
+     */
     data class Primitive(
         val type: String,
         val format: String? = null,
         val fixedLength: Int? = null,
+        val minimum: Int? = null,
+    ) : SchemaModel
+
+    /** A definition that is what [use] is: a value class that is an example of its own. */
+    data class Alias(
+        val use: Property,
     ) : SchemaModel
 
     /** A string that is one of [values]. */

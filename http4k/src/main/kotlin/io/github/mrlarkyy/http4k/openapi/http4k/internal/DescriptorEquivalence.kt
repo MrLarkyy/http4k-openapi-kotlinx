@@ -67,7 +67,9 @@ internal class DescriptorEquivalence(
     private fun differ(
         first: SerialDescriptor,
         second: SerialDescriptor,
-    ): Boolean = first.serialName != second.serialName || first.kind != second.kind || first.isNullable != second.isNullable
+    ): Boolean =
+        first.serialName != second.serialName || first.kind != second.kind || first.isNullable != second.isNullable ||
+            first.isInline != second.isInline
 
     // Whether the two look the same down to the given number of levels below them.
     private fun agree(
@@ -168,6 +170,7 @@ internal class DescriptorEquivalence(
                     child.serialName,
                     child.kind,
                     child.isNullable,
+                    child.isInline,
                 )
             }
 
