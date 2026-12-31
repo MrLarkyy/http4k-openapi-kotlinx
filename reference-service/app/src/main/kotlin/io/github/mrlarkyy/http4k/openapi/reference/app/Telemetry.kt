@@ -2,19 +2,56 @@ package io.github.mrlarkyy.http4k.openapi.reference.app
 
 import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk
+import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties
+import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException
+import java.net.URLDecoder
+
+private val HEADER_PROPERTIES =
+    listOf("otel.exporter.otlp.headers", "otel.exporter.otlp.traces.headers", "otel.exporter.otlp.metrics.headers")
+private val HEADER_NAME = Regex("""[A-Za-z0-9!#$%&'*+.^_`|~-]+""")
+private val HEADER_VALUE = Regex("""[ -~]*""")
 
 /**
  * The SDK as the `OTEL_*` variables configure it, exporting over OTLP by default, with exception messages removed
  * from all spans by [RedactingSpanExporter]. It is not set as the global one, and the caller closes it, which flushes
  * it.
+ *
+ * @throws IllegalArgumentException without the value or the cause, if a variable is invalid
  */
 internal fun openTelemetrySdk(): OpenTelemetrySdk =
-    AutoConfiguredOpenTelemetrySdk
-        .builder()
-        // The application closes the SDK after everything that records into it.
-        .disableShutdownHook()
-        // Logs go to stdout only.
-        .addPropertiesSupplier { mapOf("otel.service.name" to "reference-service", "otel.logs.exporter" to "none") }
-        .addSpanExporterCustomizer { exporter, _ -> RedactingSpanExporter(exporter) }
-        .build()
-        .openTelemetrySdk
+    try {
+        AutoConfiguredOpenTelemetrySdk
+            .builder()
+            // The application closes the SDK after everything that records into it.
+            .disableShutdownHook()
+            // Logs go to stdout only.
+            .addPropertiesSupplier { mapOf("otel.service.name" to "reference-service", "otel.logs.exporter" to "none") }
+            .addPropertiesCustomizer { config ->
+                requireSendableHeaders(config)
+                emptyMap()
+            }.addSpanExporterCustomizer { exporter, _ -> RedactingSpanExporter(exporter) }
+            .build()
+            .openTelemetrySdk
+    } catch (_: ConfigurationException) {
+        // The SDK quotes the value, which can be the credentials of the collector.
+        throw IllegalArgumentException(
+            "An OTEL_* environment variable is invalid. Endpoints must be http or https URLs, headers a list of " +
+                "name=value with percent-encoded values of printable ASCII",
+        )
+    }
+
+// The exporter accepts any header, then logs the value of one it cannot send with every export.
+private fun requireSendableHeaders(config: ConfigProperties) {
+    val sendable =
+        HEADER_PROPERTIES.flatMap { config.getMap(it).entries }.all { (name, value) ->
+            HEADER_NAME.matches(name) && HEADER_VALUE.matches(decoded(value))
+        }
+    if (!sendable) throw ConfigurationException("Invalid OTLP headers")
+}
+
+private fun decoded(value: String): String =
+    try {
+        URLDecoder.decode(value, Charsets.UTF_8)
+    } catch (_: IllegalArgumentException) {
+        throw ConfigurationException("Invalid escape in OTLP headers")
+    }

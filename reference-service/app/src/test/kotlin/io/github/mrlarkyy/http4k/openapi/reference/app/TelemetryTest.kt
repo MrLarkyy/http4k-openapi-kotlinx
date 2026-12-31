@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 class TelemetryTest {
@@ -92,5 +93,37 @@ class TelemetryTest {
         val bytes = exported.toString(Charsets.ISO_8859_1)
         assertContains(bytes, "java.lang.IllegalStateException")
         assertFalse("PRIVATE-" in bytes)
+    }
+
+    @Test
+    fun `an invalid telemetry variable appears in no output or exception`() {
+        val invalid =
+            listOf(
+                "otel.exporter.otlp.headers" to "Bearer s3cret-marker",
+                "otel.exporter.otlp.headers" to "x-api-key=s3cret-marker%zz",
+                "otel.exporter.otlp.headers" to "x-api-key=s3cret-marker%0A",
+                "otel.exporter.otlp.headers" to "x-api-key=s3cret-marker%C3%A9",
+                "otel.exporter.otlp.headers" to "Bearer s3cret-marker==",
+                "otel.exporter.otlp.traces.headers" to "x-api-key=s3cret-marker%0A",
+                "otel.exporter.otlp.metrics.headers" to "x-api-key=s3cret-marker%0A",
+                "otel.exporter.otlp.endpoint" to "collector:s3cret-marker",
+            )
+
+        val (failures, output) = capturingOutput { invalid.map { (name, value) -> telemetryFailure(name, value) } }
+
+        assertFalse("s3cret-marker" in output)
+        assertFalse("s3cret-marker" in failures.joinToString("\n") { it.stackTraceToString() })
+    }
+
+    private fun telemetryFailure(
+        property: String,
+        value: String,
+    ): IllegalArgumentException {
+        System.setProperty(property, value)
+        return try {
+            assertFailsWith<IllegalArgumentException> { openTelemetrySdk().close() }
+        } finally {
+            System.clearProperty(property)
+        }
     }
 }
