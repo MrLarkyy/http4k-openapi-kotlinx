@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("h4oa.reference-module")
 }
@@ -34,23 +36,26 @@ val startLocal =
         commandLine("docker", "compose", "--file", composeFile, "up", "--detach", "--wait")
     }
 
+// One file for runLocal and the test of its telemetry, so the two cannot differ.
+val runLocalEnvironmentFile = layout.projectDirectory.file("../local/run-local.properties")
+
+val runLocalEnvironment =
+    providers.fileContents(runLocalEnvironmentFile).asText.map { text ->
+        val properties = Properties().apply { load(text.reader()) }
+        properties.stringPropertyNames().associateWith(properties::getProperty)
+    }
+
+tasks.test {
+    inputs.file(runLocalEnvironmentFile)
+}
+
 tasks.register<JavaExec>("runLocal") {
     description = "Runs the service against the local containers until stopped. Needs Docker."
     group = "application"
     dependsOn(startLocal)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("io.github.mrlarkyy.http4k.openapi.reference.app.MainKt")
-    environment(
-        mapOf(
-            // The throwaway credentials of compose.yaml.
-            "DB_URL" to "jdbc:postgresql://127.0.0.1:15432/reference",
-            "DB_USER" to "reference",
-            "DB_PASSWORD" to "reference",
-            "KAFKA_BOOTSTRAP_SERVERS" to "localhost:9092",
-            "OTEL_EXPORTER_OTLP_ENDPOINT" to "http://127.0.0.1:4318",
-            "OTEL_METRIC_EXPORT_INTERVAL" to "5000",
-        ),
-    )
+    environment(runLocalEnvironment.get())
 }
 
 tasks.register<Exec>("stopLocal") {
