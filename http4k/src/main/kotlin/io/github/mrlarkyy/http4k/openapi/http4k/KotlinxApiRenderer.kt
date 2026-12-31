@@ -95,6 +95,10 @@ import java.util.concurrent.ConcurrentHashMap
  * change, such as a checked plan name, because the default may be computed from it. A class with more than 256
  * different examples, or with examples that together are too large to be read that often, has no defaults.
  *
+ * A value of a type with an entry in [SchemaOverrides], or one that does not look like its descriptor, counts as a
+ * value that accepts no change, whatever the example holds. A property that is or contains such a value, required or
+ * not, therefore removes the `default` of every other property of its class.
+ *
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
  * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
  * values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
@@ -106,8 +110,9 @@ import java.util.concurrent.ConcurrentHashMap
  * property `val item: Item = Item()`, also inside a list, a map, a value class or a subclass of a sealed or open
  * hierarchy. Where the descriptors do not tell what a `default` holds, it is left out as well: one with a value of a
  * contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
- * argument described as `kotlin.Unit`, or with JSON that differs from its descriptor. A serializer that writes such a
- * value into a string of its own is not recognised. The example of a body is published as given, with every value in it.
+ * argument described as `kotlin.Unit`, or with JSON that differs from its descriptor. A serializer with another
+ * serial name that writes the class itself, as a string, a class or a map, is not recognised: name the property that
+ * holds such a value too, or use `withoutDefaults`. The example of a body is published as given, with every value in it.
  *
  * The JSON that the example is written as must have the JSON types of its schema, such as a string where the schema
  * says `string`; otherwise rendering fails with an [IllegalArgumentException] naming the path, as a serializer that

@@ -160,6 +160,9 @@ defined once. `required` lists the properties in declaration order.
   of the object accepts no change, such as a checked plan name, because the default may be computed from it. A class
   with more than 256 different examples, or with examples that together are too large to be read that often, has no
   defaults.
+- A value of a type with a [schema override](#schema-overrides), or one that does not look like its descriptor, counts
+  as a value that accepts no change, whatever the example holds. A property that is or contains such a value, required
+  or not, therefore removes the `default` of every other property of its class.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
   `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
   values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
@@ -173,9 +176,10 @@ defined once. `required` lists the properties in declaration order.
   also inside a list, a map, a value class or a subclass of a sealed or open hierarchy.
 - Once `withoutDefault` is used, a `default` whose contents the descriptors do not tell is left out as well: one with a
   value of a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, or
-  of a type argument that the compiler drops, or with JSON that differs from its descriptor. A serializer that writes
-  the value into a string of its own is not recognised. The example of a body is published as given, with every value
-  in it.
+  of a type argument that the compiler drops, or with JSON that differs from its descriptor. A serializer with
+  another serial name that writes the class itself, as a string, a class or a map, is not recognised: name the
+  property that holds such a value too, or use `withoutDefaults()`. The example of a body is published as given, with
+  every value in it.
 - A contextual serializer always needs a [schema override](#schema-overrides). A custom serializer needs none when its
   descriptor says what it writes, such as `PrimitiveKind.STRING` for a string.
 - The JSON that an example is written as must have the JSON types of its schema. A serializer that writes, say, a string
@@ -286,13 +290,21 @@ object MoneyAsText : KSerializer<Money> {
     }
 }
 
+/** Where a price applies. */
+@Serializable
+@SerialName("shop.Market")
+data class Market(
+    val region: String = "eu-1",
+    val priority: Int = 1,
+)
+
 /** The body of the example route. */
 @Serializable
 @SerialName("shop.Price")
 data class Price(
     @Contextual val total: Money,
     val attributes: JsonObject,
-    val region: String = "eu-1",
+    val market: Market,
 )
 
 /** The format of the contract, which knows the serializer of [Money]. */
@@ -312,9 +324,9 @@ fun pricesApi(): HttpHandler {
                     put("pattern", "^[0-9]+ [A-Z]{3}$")
                 },
             ).serialName("kotlinx.serialization.json.JsonObject", buildJsonObject { put("type", "object") })
-            .withoutDefault("shop.Price", "region")
+            .withoutDefault("shop.Market", "region")
             .build()
-    val price = Price(Money(1250, "EUR"), buildJsonObject { put("color", "red") })
+    val price = Price(Money(1250, "EUR"), buildJsonObject { put("color", "red") }, Market())
     val lens = ShopJson.run { Body.auto<Price>().toLens() }
 
     return contract {
@@ -351,18 +363,34 @@ The `components/schemas` of its document is:
       "attributes": {
         "type": "object"
       },
-      "region": {
-        "type": "string"
+      "market": {
+        "$ref": "#/components/schemas/Market"
       }
     },
     "required": [
       "total",
-      "attributes"
+      "attributes",
+      "market"
     ]
+  },
+  "Market": {
+    "type": "object",
+    "properties": {
+      "region": {
+        "type": "string"
+      },
+      "priority": {
+        "type": "integer",
+        "format": "int32",
+        "default": 1
+      }
+    }
   }
 }
 ```
 
+- `withoutDefault("shop.Market", "region")` leaves out the `default` of `region`, while `priority` keeps its own. The
+  properties of `Price` itself could not have one next to the overridden `total`.
 - `type(Money::class.java, schema)` applies to the contextual elements of a class and to body examples of it; a
   primitive class and its boxed class are one key. `serialName("shop.Money", schema)` applies to every type with that
   serial name. A contextual element is looked up by its class first and then by the serial name of its descriptor.

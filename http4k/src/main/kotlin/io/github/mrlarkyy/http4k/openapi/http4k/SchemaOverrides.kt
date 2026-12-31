@@ -72,7 +72,9 @@ public class SchemaOverrides private constructor(
          * overridden type that is no primitive or enum, is left out too. The example of a body is published as given.
          *
          * [serialName] is that of the concrete class; an unknown one, or that of a sealed or open base, has no effect.
-         * A class of that serial name without the property fails the rendering.
+         * A class of that serial name without the property fails the rendering. A serializer with another serial name
+         * that writes the class itself, as a string, a class or a map, is not recognised: name the property that holds
+         * such a value too, or use [withoutDefaults].
          */
         public fun withoutDefault(
             serialName: String,

@@ -50,13 +50,21 @@ object MoneyAsText : KSerializer<Money> {
     }
 }
 
+/** Where a price applies. */
+@Serializable
+@SerialName("shop.Market")
+data class Market(
+    val region: String = "eu-1",
+    val priority: Int = 1,
+)
+
 /** The body of the example route. */
 @Serializable
 @SerialName("shop.Price")
 data class Price(
     @Contextual val total: Money,
     val attributes: JsonObject,
-    val region: String = "eu-1",
+    val market: Market,
 )
 
 /** The format of the contract, which knows the serializer of [Money]. */
@@ -76,9 +84,9 @@ fun pricesApi(): HttpHandler {
                     put("pattern", "^[0-9]+ [A-Z]{3}$")
                 },
             ).serialName("kotlinx.serialization.json.JsonObject", buildJsonObject { put("type", "object") })
-            .withoutDefault("shop.Price", "region")
+            .withoutDefault("shop.Market", "region")
             .build()
-    val price = Price(Money(1250, "EUR"), buildJsonObject { put("color", "red") })
+    val price = Price(Money(1250, "EUR"), buildJsonObject { put("color", "red") }, Market())
     val lens = ShopJson.run { Body.auto<Price>().toLens() }
 
     return contract {

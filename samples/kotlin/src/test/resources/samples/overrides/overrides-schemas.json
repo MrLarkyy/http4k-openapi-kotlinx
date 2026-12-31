@@ -9,13 +9,27 @@
       "attributes": {
         "type": "object"
       },
-      "region": {
-        "type": "string"
+      "market": {
+        "$ref": "#/components/schemas/Market"
       }
     },
     "required": [
       "total",
-      "attributes"
+      "attributes",
+      "market"
     ]
+  },
+  "Market": {
+    "type": "object",
+    "properties": {
+      "region": {
+        "type": "string"
+      },
+      "priority": {
+        "type": "integer",
+        "format": "int32",
+        "default": 1
+      }
+    }
   }
 }
