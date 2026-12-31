@@ -13,6 +13,7 @@ import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.FindOrder
 import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.FindPayment
 import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.PayOrder
 import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.PlaceOrder
+import io.opentelemetry.api.OpenTelemetry
 import org.http4k.contract.contract
 import org.http4k.contract.openapi.ApiInfo
 import org.http4k.contract.openapi.OpenApiVersion
@@ -20,6 +21,8 @@ import org.http4k.contract.openapi.v3.OpenApi3
 import org.http4k.core.HttpHandler
 import org.http4k.core.Method
 import org.http4k.core.then
+import org.http4k.filter.OpenTelemetry2xMetrics
+import org.http4k.filter.ServerFilters
 import org.http4k.format.KotlinxSerialization
 
 // A maximal order of 100 lines is about 48 KiB.
@@ -36,6 +39,7 @@ private const val ANONYMOUS_CLIENT = "anonymous"
  *
  * @param idempotencyStore keeps the keys; the default is in memory, so keys are lost on restart and not shared between
  * instances
+ * @param openTelemetry receives a server span and the request duration of every request, by route template
  */
 public fun referenceApi(
     placeOrder: PlaceOrder,
@@ -44,6 +48,7 @@ public fun referenceApi(
     payOrder: PayOrder,
     findPayment: FindPayment,
     idempotencyStore: IdempotencyStore = InMemoryIdempotencyStore(),
+    openTelemetry: OpenTelemetry = OpenTelemetry.noop(),
 ): HttpHandler {
     val api =
         contract {
@@ -75,9 +80,13 @@ public fun referenceApi(
                     maxRequestBytes = MAX_REQUEST_BYTES,
                 ),
         )
+    val meter = openTelemetry.getMeter("io.github.mrlarkyy.http4k.openapi.reference.api")
     return RequestIdPropagation()
         .server
-        .then(ProblemDetailsFilter(apiProblems))
+        .then(ServerSpanFilter(openTelemetry))
+        .then(AccessLogFilter)
+        .then(ServerFilters.OpenTelemetry2xMetrics.RequestDuration(meter))
+        .then(ProblemDetailsFilter(apiProblems, UnhandledErrorLog))
         .then(EmptyErrorFilter)
         .then(idempotency)
         .then(api)

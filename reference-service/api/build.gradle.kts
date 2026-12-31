@@ -15,8 +15,10 @@ dependencies {
     implementation(libs.reference.http4k.api.openapi)
     implementation(libs.reference.http4k.format.kotlinx.serialization)
     implementation(libs.reference.http4k.ops.opentelemetry)
+    implementation(libs.slf4j.api)
 
     testImplementation(libs.json.schema.validator)
+    testImplementation(libs.opentelemetry.sdk.testing)
 }
 
 // The official OpenAPI schemas live once, next to the library tests.

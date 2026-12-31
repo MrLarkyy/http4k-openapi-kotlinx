@@ -14,6 +14,7 @@ import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.FindOrder
 import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.FindPayment
 import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.PayOrder
 import io.github.mrlarkyy.http4k.openapi.reference.domain.usecase.PlaceOrder
+import io.opentelemetry.api.OpenTelemetry
 import org.http4k.core.HttpHandler
 import java.time.Clock
 import java.time.Instant
@@ -65,7 +66,7 @@ class InMemoryPorts :
 
     override fun <T> inTransaction(block: (UnitOfWork) -> T): T = block(this)
 
-    fun api(): HttpHandler {
+    fun api(openTelemetry: OpenTelemetry = OpenTelemetry.noop()): HttpHandler {
         val clock = Clock.fixed(Instant.parse("2026-01-15T10:30:00Z"), ZoneOffset.UTC)
         val newId = { UUID(0, ++ids) }
         return referenceApi(
@@ -74,6 +75,7 @@ class InMemoryPorts :
             CancelOrder(this, clock),
             PayOrder(this, clock, newId),
             FindPayment(this),
+            openTelemetry = openTelemetry,
         )
     }
 
