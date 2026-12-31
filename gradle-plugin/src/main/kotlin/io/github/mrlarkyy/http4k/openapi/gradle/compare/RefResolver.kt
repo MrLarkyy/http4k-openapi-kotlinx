@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.gradle.api.GradleException
+import java.net.URLDecoder
 
 /** Follows the `$ref`s within one document. Any other reference is never opened. */
 internal class RefResolver(
@@ -44,7 +45,7 @@ internal class RefResolver(
     fun target(ref: String): JsonElement {
         var element: JsonElement = root
         for (token in ref.substring(2).split('/')) {
-            val name = token.replace("~1", "/").replace("~0", "~")
+            val name = decoded(ref, token).replace("~1", "/").replace("~0", "~")
             element =
                 when (val parent = element) {
                     is JsonObject -> parent[name]
@@ -54,6 +55,17 @@ internal class RefResolver(
         }
         return element
     }
+
+    /** A `$ref` is a URI, so its fragment may be percent-encoded; a `+` in it stands for itself. */
+    private fun decoded(
+        ref: String,
+        token: String,
+    ): String =
+        try {
+            URLDecoder.decode(token.replace("+", "%2B"), Charsets.UTF_8)
+        } catch (invalid: IllegalArgumentException) {
+            fail(ref, "is not a valid URI fragment: ${invalid.message}")
+        }
 
     fun fail(
         ref: String,

@@ -11,7 +11,8 @@ internal class OpenApiComparison(
     fun compare(): List<Change> {
         val collector = ChangeCollector(DocumentSide(baseline, "baseline"), DocumentSide(current, "current"))
         val security = SecurityComparison(collector)
-        val operations = OperationComparison(collector, SchemaComparison(baseline, current), security)
+        val servers = ServerComparison(collector)
+        val operations = OperationComparison(collector, SchemaComparison(baseline, current), security, servers)
 
         val old = collector.before.child(baseline, "paths", "")
         val new = collector.after.child(current, "paths", "")
@@ -28,7 +29,13 @@ internal class OpenApiComparison(
             }
         }
         security.schemes()
-        collector.uncompared(baseline["webhooks"], current["webhooks"], "/webhooks")
+        servers.compare(listOf(baseline), listOf(current), "")
+        collector.otherMembers(baseline, current, HANDLED, "")
         return collector.changes()
+    }
+
+    private companion object {
+        /** Compared here or elsewhere, or without a meaning for a client. */
+        private val HANDLED = setOf("openapi", "info", "tags", "externalDocs", "servers", "paths", "components", "security")
     }
 }

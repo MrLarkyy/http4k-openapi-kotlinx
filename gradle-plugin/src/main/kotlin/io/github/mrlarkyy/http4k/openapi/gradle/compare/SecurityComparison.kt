@@ -64,6 +64,6 @@ internal class SecurityComparison(
     }
 
     private companion object {
-        private val WIRE_FIELDS = listOf("type", "in", "name", "scheme", "openIdConnectUrl")
+        private val WIRE_FIELDS = listOf("type", "in", "name", "scheme", "openIdConnectUrl", "oauth2MetadataUrl")
     }
 }

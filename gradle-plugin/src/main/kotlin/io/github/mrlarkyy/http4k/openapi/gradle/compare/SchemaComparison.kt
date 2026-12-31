@@ -72,6 +72,7 @@ internal class SchemaComparison(
             when {
                 isExternal(oldRef, before) || isExternal(newRef, after) -> {
                     if (oldRef == newRef) {
+                        nullability(old, new)
                         keywords(old, new)
                     } else {
                         breaking(pointer, "the reference changed and cannot be classified")
@@ -121,7 +122,9 @@ internal class SchemaComparison(
                 if (!followed.add(link)) resolver.fail(link, "leads back to itself")
                 shape = shape.over(resolver.resolve(link))
             }
-            Comparison(direction, pointer, depth + 1, open + ref).next(shape)
+            // While the inline side still says something it bounds the expansion itself, and every level counts.
+            val expanded = if (inline == SchemaShape.ANY) open + ref else open
+            Comparison(direction, pointer, depth + 1, expanded).next(shape)
         }
 
         private fun nullability(

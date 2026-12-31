@@ -12,10 +12,15 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
+import java.nio.file.Files
 
 /**
  * Fails when the generated document has a change that can break a client of the approved one, and lists every change.
  * Registered as `checkOpenApi` and run by `check`; see [Http4kOpenApiExtension] for the baseline.
+ *
+ * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, encodings,
+ * security scheme flows, `operationId` and other members the comparison does not know are only listed as not compared
+ * and do not fail the task. Descriptions, examples, defaults, tags, `deprecated` and `x-` extensions are ignored.
  */
 @DisableCachingByDefault(because = "It has no output")
 public abstract class CheckOpenApiTask : DefaultTask() {
@@ -45,13 +50,20 @@ public abstract class CheckOpenApiTask : DefaultTask() {
                 "There is no OpenAPI baseline at $baseline. Copy the generated document $document there and commit it.",
             )
         }
+        if (document.isFile && Files.isSameFile(baseline.toPath(), document.toPath())) {
+            throw GradleException(
+                "The OpenAPI baseline and the generated document are the same file, $baseline, so no change could be " +
+                    "found. Set http4kOpenApi.baselineFile or http4kOpenApi.outputFile to another file.",
+            )
+        }
         val approved = OpenApiDocument.read(baseline)
         val generated = OpenApiDocument.read(document)
         val changes =
             try {
                 OpenApiComparison(approved.root, generated.root).compare()
             } catch (failed: GradleException) {
-                throw GradleException("${failed.message} (baseline $baseline, generated $document)", failed)
+                val reason = printable(failed.message.orEmpty())
+                throw GradleException("$reason (baseline $baseline, generated $document)", failed)
             }
         changes.forEach { logger.lifecycle(line(it)) }
         val breaking = changes.filter { it.severity == ChangeSeverity.BREAKING }
@@ -63,5 +75,12 @@ public abstract class CheckOpenApiTask : DefaultTask() {
         }
     }
 
-    private fun line(change: Change): String = "${change.severity} ${change.pointer}: ${change.message}"
+    private fun line(change: Change): String = printable("${change.severity} ${change.pointer}: ${change.message}")
+
+    /** Keys and values of the documents end up in the log: no control characters, and no endless line. */
+    private fun printable(text: String): String = text.take(MAX_LINE_LENGTH).filterNot { it.isISOControl() }
+
+    private companion object {
+        private const val MAX_LINE_LENGTH = 1000
+    }
 }

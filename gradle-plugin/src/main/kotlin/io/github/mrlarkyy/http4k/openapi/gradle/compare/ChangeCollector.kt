@@ -64,6 +64,19 @@ internal class ChangeCollector(
         }
     }
 
+    /** [uncompared] for every member of two objects that is not in [handled] and is no extension. */
+    fun otherMembers(
+        old: JsonObject,
+        new: JsonObject,
+        handled: Set<String>,
+        pointer: String,
+    ) {
+        for (name in (old.keys + new.keys).sorted()) {
+            if (name in handled || name.startsWith("x-")) continue
+            uncompared(old[name], new[name], "$pointer/${name.replace("~", "~0").replace("/", "~1")}")
+        }
+    }
+
     private fun notCompared(pointer: String) {
         changes.add(Change(ChangeSeverity.NOT_COMPARED, pointer, "changed, not compared"))
     }

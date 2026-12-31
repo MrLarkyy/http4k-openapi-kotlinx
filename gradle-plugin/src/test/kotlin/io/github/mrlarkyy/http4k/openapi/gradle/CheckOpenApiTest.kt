@@ -36,6 +36,32 @@ class CheckOpenApiTest {
         }
     }
 
+    @Test
+    fun `a control character in a document key is not logged`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items")
+            build.write(BASELINE, """{"openapi":"3.1.0","paths":{"/gone\u001b[2J":{}}}""")
+
+            val result = build.buildAndFail("checkOpenApi")
+
+            assertContains(result.output, "BREAKING /paths/~1gone[2J: path removed")
+        }
+    }
+
+    @Test
+    fun `a baseline that is the generated document fails instead of passing`() {
+        TestBuild().use { build ->
+            build.sample(
+                "sample.SampleContractsKt.api",
+                configuration = """outputFile.set(layout.projectDirectory.file("$BASELINE"))""",
+            )
+
+            val result = build.buildAndFail("checkOpenApi")
+
+            assertContains(result.output, "are the same file")
+        }
+    }
+
     @TestFactory
     fun `an unusable baseline fails with the file and the reason`(): List<DynamicTest> {
         val dangling =

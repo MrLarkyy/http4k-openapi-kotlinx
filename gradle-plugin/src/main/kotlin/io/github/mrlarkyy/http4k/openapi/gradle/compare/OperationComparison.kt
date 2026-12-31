@@ -9,6 +9,7 @@ internal class OperationComparison(
     private val collector: ChangeCollector,
     private val schemas: SchemaComparison,
     private val security: SecurityComparison,
+    private val servers: ServerComparison,
 ) {
     private val before = collector.before
     private val after = collector.after
@@ -26,6 +27,10 @@ internal class OperationComparison(
         val oldItem = before.dereference(old, pointer)
         val newItem = after.dereference(new, pointer)
         if (external(oldItem, newItem, pointer)) return
+        if ("servers" in oldItem || "servers" in newItem) {
+            servers.compare(listOf(oldItem, before.root), listOf(newItem, after.root), pointer)
+        }
+        collector.otherMembers(oldItem, newItem, PATH_ITEM_MEMBERS, pointer)
         val oldOperations = operations(before, oldItem, pointer)
         val newOperations = operations(after, newItem, pointer)
         for (method in (oldOperations.keys + newOperations.keys).sorted()) {
@@ -40,8 +45,12 @@ internal class OperationComparison(
                 parameters(parameters(before, oldItem, oldOperation, pointer, at), parameters(after, newItem, newOperation, pointer, at))
                 requestBody(oldOperation["requestBody"], newOperation["requestBody"], "$at/requestBody")
                 responses(oldOperation, newOperation, at)
-                collector.uncompared(oldOperation["callbacks"], newOperation["callbacks"], "$at/callbacks")
                 security.requirements(oldOperation, newOperation, at)
+                if ("servers" in oldOperation || "servers" in newOperation) {
+                    val oldLevels = listOf(oldOperation, oldItem, before.root)
+                    servers.compare(oldLevels, listOf(newOperation, newItem, after.root), at)
+                }
+                collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at)
             }
         }
     }
@@ -132,6 +141,12 @@ internal class OperationComparison(
         ) {
             collector.breaking("$pointer/allowEmptyValue", "an empty value is no longer allowed")
         }
+        if (before.flag(old.node, "allowReserved", old.pointer) == true &&
+            after.flag(new.node, "allowReserved", pointer) != true
+        ) {
+            collector.breaking("$pointer/allowReserved", "unencoded reserved characters are no longer allowed")
+        }
+        collector.otherMembers(old.node, new.node, PARAMETER_MEMBERS, pointer)
         if (("content" in old.node) != ("content" in new.node)) {
             collector.breaking(pointer, "changed between 'schema' and 'content'")
             return
@@ -176,6 +191,7 @@ internal class OperationComparison(
                 "$pointer/required",
             )
             content(oldBody, newBody, Direction.REQUEST, pointer)
+            collector.otherMembers(oldBody, newBody, REQUEST_BODY_MEMBERS, pointer)
         }
     }
 
@@ -220,8 +236,7 @@ internal class OperationComparison(
     ) {
         if (external(old, new, pointer)) return
         content(old, new, Direction.RESPONSE, pointer)
-        collector.uncompared(old["headers"], new["headers"], "$pointer/headers")
-        collector.uncompared(old["links"], new["links"], "$pointer/links")
+        collector.otherMembers(old, new, RESPONSE_MEMBERS, pointer)
     }
 
     private fun content(
@@ -263,6 +278,7 @@ internal class OperationComparison(
                 collector.uncompared(old[keyword], new[keyword], "$pointer/$keyword")
             }
         }
+        collector.otherMembers(old, new, MEDIA_TYPE_MEMBERS, pointer)
     }
 
     private fun schema(
@@ -292,5 +308,19 @@ internal class OperationComparison(
     private companion object {
         private val METHODS = listOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
         private val ENCODINGS = listOf("encoding", "itemEncoding", "prefixEncoding")
+
+        // The members of each object that are compared, or that have no meaning for a client. Any other one that
+        // differs is reported as not compared.
+        private val PATH_ITEM_MEMBERS =
+            METHODS.toSet() + setOf("additionalOperations", "parameters", "servers", "summary", "description", "\$ref")
+        private val OPERATION_MEMBERS =
+            setOf("parameters", "requestBody", "responses", "security", "servers") +
+                setOf("tags", "summary", "description", "externalDocs", "deprecated")
+        private val PARAMETER_MEMBERS =
+            setOf("name", "in", "required", "style", "explode", "allowEmptyValue", "allowReserved", "schema", "content") +
+                setOf("description", "deprecated", "example", "examples")
+        private val REQUEST_BODY_MEMBERS = setOf("content", "required", "description")
+        private val MEDIA_TYPE_MEMBERS = ENCODINGS.toSet() + setOf("schema", "itemSchema", "example", "examples")
+        private val RESPONSE_MEMBERS = setOf("content", "summary", "description")
     }
 }

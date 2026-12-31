@@ -174,6 +174,44 @@ class OpenApiComparisonTest {
             Row("changed webhooks", """"webhooks":{"a":{}}""", """"webhooks":{}""", listOf("N /webhooks")),
         )
 
+    private fun servers(url: String): String = """"servers":[{"url":"$url"}]"""
+
+    private val serverRows =
+        listOf(
+            Row("a changed server", servers("/v1"), servers("/v2"), listOf("B /servers", "C /servers")),
+            Row("the default server written out", get("{}"), get("{}") + "," + servers("/"), emptyList()),
+            Row(
+                "a changed server of a path",
+                path("""{${servers("/v1")}}"""),
+                path("""{${servers("/v2")}}"""),
+                listOf("B /paths/~1a/servers", "C /paths/~1a/servers"),
+            ),
+            Row(
+                "a server declared for one operation",
+                get("{}") + "," + servers("/v1"),
+                get("""{${servers("/v2")}}""") + "," + servers("/v1"),
+                listOf("B $at/servers", "C $at/servers"),
+            ),
+            Row(
+                "changed server variables",
+                """"servers":[{"url":"/{v}","variables":{"v":{"default":"a"}}}]""",
+                """"servers":[{"url":"/{v}","variables":{"v":{"default":"b"}}}]""",
+                listOf("N /servers/variables"),
+            ),
+            Row(
+                "a renamed operation id",
+                get("""{"operationId":"a"}"""),
+                get("""{"operationId":"b"}"""),
+                listOf("N $at/operationId"),
+            ),
+            Row(
+                "reserved characters no longer allowed",
+                parameter("""$query,"allowReserved":true"""),
+                parameter(query),
+                listOf("B $at/parameters/0/allowReserved"),
+            ),
+        )
+
     private val bearer = """"security":[{"bearer":[]}]"""
 
     private val securityRows =
@@ -241,7 +279,7 @@ class OpenApiComparisonTest {
 
     @TestFactory
     fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
-        (structure + parameters + bodies + responses + securityRows + references).map { row ->
+        (structure + parameters + bodies + responses + serverRows + securityRows + references).map { row ->
             dynamicTest(row.name) {
                 val changes = OpenApiComparison(document(row.baseline), document(row.current)).compare()
 

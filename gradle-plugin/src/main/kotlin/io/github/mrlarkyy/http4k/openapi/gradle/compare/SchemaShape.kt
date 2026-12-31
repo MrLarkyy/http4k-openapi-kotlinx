@@ -93,6 +93,7 @@ internal data class SchemaShape(
             var types: Set<String>? = null
             var format: String? = null
             var values: Set<JsonElement>? = null
+            var constant: JsonElement? = null
             var properties = emptyMap<String, SchemaShape>()
             var required = emptySet<String>()
             var items: SchemaShape? = null
@@ -113,6 +114,7 @@ internal data class SchemaShape(
                         "nullable" -> boolean(value)?.also { if (it) nullable = true } != null
                         "format" -> string(value)?.also { format = it } != null
                         "enum" -> (value as? JsonArray)?.also { values = it.toSet() } != null
+                        "const" -> true.also { constant = value }
                         "required" -> strings(value)?.also { required = it } != null
                         "properties" -> shapes(value)?.also { properties = it } != null
                         "items" -> (value !is JsonArray).also { if (it) items = of(value) }
@@ -131,6 +133,8 @@ internal data class SchemaShape(
             counts.entries.removeIf { it.key.startsWith("min") && it.value.signum() == 0 }
             val lower = bound(bounds, "minimum", "exclusiveMinimum", 1, other)
             val upper = bound(bounds, "maximum", "exclusiveMaximum", -1, other)
+            // `const` accepts what an `enum` of that one value does, and next to an `enum` only what both accept.
+            constant?.let { only -> values = values?.intersect(setOf(only)) ?: setOf(only) }
 
             if (types?.contains("null") == true) {
                 nullable = true
@@ -161,6 +165,9 @@ internal data class SchemaShape(
                     discriminator = discriminator,
                     other = other,
                 )
+            // Only null: `type: null` in 3.1, and in 3.0 a nullable type whose `enum` lists nothing but null.
+            val nullOnly = values == setOf<JsonElement>(JsonNull) && (nullable || types == null)
+            if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
             return unwrapped(shape, nullable)
         }
 
