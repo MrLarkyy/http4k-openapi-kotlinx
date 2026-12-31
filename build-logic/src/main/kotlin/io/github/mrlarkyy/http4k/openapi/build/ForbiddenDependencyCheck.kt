@@ -14,7 +14,8 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 
 /**
- * Fails when a resolved dependency belongs to one of [forbiddenGroups].
+ * Fails when a resolved dependency belongs to one of [forbiddenGroups], or, when [allowedGroups] is not empty,
+ * to a group outside it.
  *
  * Inputs are plain strings (resolved component ids per configuration), so the task is configuration-cache safe
  * and up to date while the dependency graph is unchanged.
@@ -27,6 +28,10 @@ abstract class ForbiddenDependencyCheck : DefaultTask() {
     /** Maven groups that must not appear. */
     @get:Input
     abstract val forbiddenGroups: SetProperty<String>
+
+    /** The only Maven groups that may appear, the project's own included. Empty allows every group. */
+    @get:Input
+    abstract val allowedGroups: SetProperty<String>
 
     /** Resolved `group:artifact:version` ids by configuration name. */
     @get:Input
@@ -48,11 +53,14 @@ abstract class ForbiddenDependencyCheck : DefaultTask() {
     @TaskAction
     fun check() {
         val forbidden = forbiddenGroups.get()
+        val allowed = allowedGroups.get()
         val violations =
             resolvedComponents.get().toSortedMap().flatMap { (configuration, ids) ->
                 ids
-                    .filter { id -> id.substringBefore(':') in forbidden }
-                    .map { id -> "${subject.get()} must not depend on ${id.substringBefore(':')}: $id in $configuration" }
+                    .filter { id ->
+                        val group = id.substringBefore(':')
+                        group in forbidden || (allowed.isNotEmpty() && group !in allowed)
+                    }.map { id -> "${subject.get()} must not depend on ${id.substringBefore(':')}: $id in $configuration" }
             }
         if (violations.isNotEmpty()) {
             throw GradleException(violations.joinToString("\n"))

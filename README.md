@@ -263,6 +263,7 @@ Java has to spell out what Kotlin leaves implicit:
 
 The `tests` module holds cross-module tests and is not published. The modules under [`samples`](samples) hold the
 examples of this file; they are compiled and tested, not published.
+The modules under [`reference-service/`](reference-service/README.md) are an example service, not published either.
 
 ## Build
 

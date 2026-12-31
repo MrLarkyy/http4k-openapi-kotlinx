@@ -1,4 +1,6 @@
+import io.github.mrlarkyy.http4k.openapi.build.ForbiddenDependencyCheck
 import io.github.mrlarkyy.http4k.openapi.build.LibraryPublishingExtension
+import io.github.mrlarkyy.http4k.openapi.build.ReferenceService
 import org.jetbrains.kotlin.gradle.dsl.abi.BinariesSource
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
@@ -39,6 +41,19 @@ tasks.register("apiDump") {
 tasks.named("check") {
     dependsOn("apiCheck")
 }
+
+val checkNoReferenceService =
+    tasks.register<ForbiddenDependencyCheck>("checkNoReferenceService") {
+        description = "Fails when a published module depends on a reference module."
+        group = "verification"
+        subject.set(project.name)
+        forbiddenGroups.add(ReferenceService.GROUP)
+        marker.set(layout.buildDirectory.file("h4oa/checkNoReferenceService.ok"))
+        inspect(configurations.getByName("compileClasspath"))
+        inspect(configurations.getByName("runtimeClasspath"))
+    }
+
+tasks.named("check") { dependsOn(checkNoReferenceService) }
 
 java {
     withSourcesJar()

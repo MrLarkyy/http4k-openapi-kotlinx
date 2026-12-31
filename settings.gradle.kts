@@ -19,3 +19,9 @@ rootProject.name = "http4k-openapi-kotlinx"
 include(":core", ":http4k", ":tests")
 include(":gradle-plugin")
 include(":samples:java", ":samples:kotlin")
+
+// Unpublished example service, see reference-service/README.md.
+include(":reference-service:domain")
+include(":reference-service:persistence")
+include(":reference-service:messaging")
+include(":reference-service:container-tests")

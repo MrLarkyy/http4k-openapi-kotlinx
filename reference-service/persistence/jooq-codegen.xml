@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Generates the jOOQ classes from the Flyway migrations, without a database server. Paths are relative to the module. -->
+<configuration xmlns="http://www.jooq.org/xsd/jooq-codegen-3.21.0.xsd">
+    <logging>WARN</logging>
+    <generator>
+        <database>
+            <name>org.jooq.meta.extensions.ddl.DDLDatabase</name>
+            <inputSchema>PUBLIC</inputSchema>
+            <outputSchemaToDefault>true</outputSchemaToDefault>
+            <properties>
+                <property>
+                    <key>scripts</key>
+                    <value>src/main/resources/db/migration/*.sql</value>
+                </property>
+                <property>
+                    <key>sort</key>
+                    <value>flyway</value>
+                </property>
+                <property>
+                    <key>unqualifiedSchema</key>
+                    <value>none</value>
+                </property>
+                <property>
+                    <key>defaultNameCase</key>
+                    <value>lower</value>
+                </property>
+            </properties>
+        </database>
+        <target>
+            <packageName>io.github.mrlarkyy.http4k.openapi.reference.persistence.generated</packageName>
+            <directory>build/generated/jooq</directory>
+        </target>
+    </generator>
+</configuration>
