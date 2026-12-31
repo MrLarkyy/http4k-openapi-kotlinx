@@ -137,6 +137,24 @@ class OpenApiComparisonTest {
                 body(""""content":{"application/jsonl":{"itemSchema":{"type":"integer"}}}"""),
                 listOf("B $at/requestBody/content/application~1jsonl/itemSchema/type"),
             ),
+            Row(
+                "a changed encoding",
+                body(""""content":{"multipart/form-data":{"encoding":{"a":{"contentType":"text/plain"}}}}"""),
+                body(""""content":{"multipart/form-data":{"encoding":{"a":{"contentType":"image/png"}}}}"""),
+                listOf("B $at/requestBody/content/multipart~1form-data/encoding"),
+            ),
+            Row(
+                "a changed item encoding",
+                body(""""content":{"multipart/mixed":{"itemEncoding":{"contentType":"text/plain"}}}"""),
+                body(""""content":{"multipart/mixed":{"itemEncoding":{"contentType":"image/png"}}}"""),
+                listOf("B $at/requestBody/content/multipart~1mixed/itemEncoding"),
+            ),
+            Row(
+                "a changed prefix encoding",
+                body(""""content":{"multipart/mixed":{"prefixEncoding":[{"contentType":"text/plain"}]}}"""),
+                body(""""content":{"multipart/mixed":{"prefixEncoding":[{"contentType":"image/png"}]}}"""),
+                listOf("B $at/requestBody/content/multipart~1mixed/prefixEncoding"),
+            ),
         )
 
     private val responses =
