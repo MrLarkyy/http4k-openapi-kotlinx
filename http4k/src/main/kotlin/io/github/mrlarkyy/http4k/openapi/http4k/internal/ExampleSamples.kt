@@ -1,0 +1,125 @@
+package io.github.mrlarkyy.http4k.openapi.http4k.internal
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.descriptors.PolymorphicKind
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.SerialKind
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.descriptors.nonNullOriginal
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Small JSON values built from a descriptor alone, for a place where the example has none. */
+@OptIn(ExperimentalSerializationApi::class)
+internal class ExampleSamples(
+    private val polymorphic: PolymorphicDescriptors,
+) {
+    /**
+     * Values of [type] that are not null: both of a Boolean, every entry of an enum, some of every subclass, otherwise
+     * the same value with each of [TEXTS] as its strings. Empty when its required classes are nested too deeply.
+     */
+    fun of(type: SerialDescriptor): List<JsonElement> =
+        when (type.kind) {
+            PrimitiveKind.BOOLEAN -> {
+                listOf(JsonPrimitive(true), JsonPrimitive(false))
+            }
+
+            SerialKind.ENUM -> {
+                List(type.elementsCount) { JsonPrimitive(type.getElementName(it)) }
+            }
+
+            is PolymorphicKind -> {
+                polymorphic.subclasses(type).flatMap { subclass ->
+                    TEXTS.mapNotNull { subclassSample(type, subclass, it, 0) }.distinct()
+                }
+            }
+
+            else -> {
+                TEXTS.mapNotNull { sample(type, it, 0) }.distinct()
+            }
+        }
+
+    private fun sample(
+        type: SerialDescriptor,
+        text: String,
+        depth: Int,
+    ): JsonElement? =
+        when (type.kind) {
+            PrimitiveKind.STRING -> JsonPrimitive(text)
+            PrimitiveKind.CHAR -> JsonPrimitive("x")
+            PrimitiveKind.BOOLEAN -> JsonPrimitive(true)
+            is PrimitiveKind -> JsonPrimitive(1)
+            SerialKind.ENUM -> if (type.elementsCount == 0) null else JsonPrimitive(type.getElementName(0))
+            StructureKind.LIST -> listSample(type, text, depth)
+            StructureKind.MAP -> mapSample(type, text, depth)
+            StructureKind.CLASS, StructureKind.OBJECT -> objectSample(type, text, depth)
+            is PolymorphicKind -> polymorphic.subclasses(type).firstNotNullOfOrNull { subclassSample(type, it, text, depth) }
+            else -> null
+        }
+
+    // Only a collection that is asked for has an item: those inside a sample are empty, which keeps it small.
+    private fun listSample(
+        list: SerialDescriptor,
+        text: String,
+        depth: Int,
+    ): JsonArray? {
+        if (depth > 0) return JsonArray(emptyList())
+        return sample(list.getElementDescriptor(0).nonNullOriginal, text, 1)?.let { JsonArray(listOf(it)) }
+    }
+
+    private fun mapSample(
+        map: SerialDescriptor,
+        text: String,
+        depth: Int,
+    ): JsonObject? {
+        if (depth > 0) return JsonObject(emptyMap())
+        val key = sample(map.getElementDescriptor(0).nonNullOriginal, text, 1) as? JsonPrimitive ?: return null
+        val value = sample(map.getElementDescriptor(1).nonNullOriginal, text, 1) ?: return null
+        return JsonObject(mapOf(key.content to value))
+    }
+
+    private fun subclassSample(
+        base: SerialDescriptor,
+        subclass: SerialDescriptor,
+        text: String,
+        depth: Int,
+    ): JsonObject? =
+        objectSample(subclass, text, depth)?.let {
+            JsonObject(it + (polymorphic.discriminator(base) to JsonPrimitive(subclass.serialName)))
+        }
+
+    private fun objectSample(
+        type: SerialDescriptor,
+        text: String,
+        depth: Int,
+    ): JsonObject? {
+        if (depth >= MAX_DEPTH) return null
+        val properties = LinkedHashMap<String, JsonElement>()
+        for (index in 0 until type.elementsCount) {
+            if (type.isElementOptional(index)) continue
+            val element = type.getElementDescriptor(index)
+            properties[type.getElementName(index)] =
+                if (element.isNullable) JsonNull else sample(element, text, depth + 1) ?: return null
+        }
+        return JsonObject(properties)
+    }
+
+    private companion object {
+        /** Keeps a sample small: classes that require each other would otherwise multiply. */
+        const val MAX_DEPTH = 4
+
+        /** A plain text and one of each common type that is written as a checked text. */
+        val TEXTS =
+            listOf(
+                "x",
+                "2000-01-01",
+                "2000-01-01T00:00:00",
+                "2000-01-01T00:00:00Z",
+                "00000000-0000-0000-0000-000000000001",
+            )
+    }
+}

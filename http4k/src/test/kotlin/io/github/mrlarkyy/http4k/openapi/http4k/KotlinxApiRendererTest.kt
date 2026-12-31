@@ -5,12 +5,26 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaFixtures
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.node
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.http4k.contract.ContractRoute
+import org.http4k.contract.bindWebhook
 import org.http4k.contract.contract
 import org.http4k.contract.jsonschema.JsonSchema
 import org.http4k.contract.meta
@@ -19,7 +33,9 @@ import org.http4k.contract.openapi.OpenApiVersion
 import org.http4k.contract.openapi.v3.Api
 import org.http4k.contract.openapi.v3.OpenApi3
 import org.http4k.contract.openapi.v3.OpenApi3ApiRenderer
+import org.http4k.contract.webhook
 import org.http4k.core.Body
+import org.http4k.core.HttpHandler
 import org.http4k.core.Method.GET
 import org.http4k.core.Method.POST
 import org.http4k.core.Request
@@ -37,7 +53,198 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalSerializationApi::class)
 class KotlinxApiRendererTest {
+    enum class Side { LEFT }
+
+    @Serializable
+    data class Label(
+        val text: String,
+    )
+
+    @Serializable
+    data class Shelf(
+        val numbers: List<Int>,
+        val words: Set<String>,
+        val rows: List<List<Label?>>,
+        val byId: Map<Int, Label>,
+        val bySide: Map<Side, Long>,
+    )
+
+    @Serializable
+    data class Author(
+        val books: List<Book>,
+    )
+
+    @Serializable
+    data class Book(
+        val author: Author?,
+        val sequels: List<Book>,
+    )
+
+    @Serializable
+    sealed interface Payment
+
+    @Serializable
+    @SerialName("cash")
+    data class Cash(
+        val amount: Int,
+    ) : Payment
+
+    @Serializable
+    @SerialName("card")
+    data class Card(
+        val last4: String,
+    ) : Payment
+
+    @Serializable
+    data class Rated(
+        val country: String,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    )
+
+    @Serializable
+    @SerialName("Name")
+    data class NameInt(
+        val value: Int,
+    )
+
+    @Serializable
+    @SerialName("Name")
+    data class NameText(
+        val value: String,
+    )
+
+    @Serializable
+    @SerialName("Name")
+    data class NameLong(
+        val value: Long,
+    )
+
+    @Serializable(with = IntCodeSerializer::class)
+    data class IntCode(
+        val value: Int,
+    )
+
+    @Serializable(with = TextCodeSerializer::class)
+    data class TextCode(
+        val value: String,
+    )
+
+    object IntCodeSerializer : KSerializer<IntCode> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("Code", PrimitiveKind.INT)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: IntCode,
+        ): Unit = encoder.encodeInt(value.value)
+
+        override fun deserialize(decoder: Decoder): IntCode = IntCode(decoder.decodeInt())
+    }
+
+    object TextCodeSerializer : KSerializer<TextCode> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("Code", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: TextCode,
+        ): Unit = encoder.encodeString(value.value)
+
+        override fun deserialize(decoder: Decoder): TextCode = TextCode(decoder.decodeString())
+    }
+
+    @Serializable
+    data class Codes(
+        val numbers: Box<IntCode>,
+        val texts: Box<TextCode>,
+    )
+
+    @Serializable
+    data class Till(
+        val payment: Payment,
+    )
+
+    @Serializable
+    @JsonClassDiscriminator("tag")
+    sealed interface Tagged
+
+    @Serializable
+    @SerialName("alias")
+    data class Alias(
+        val name: String,
+    ) : Tagged
+
+    @Serializable
+    data class Named(
+        val value: Tagged,
+    )
+
+    @Serializable
+    data class Box<T>(
+        val value: T,
+    )
+
+    @Serializable
+    data class Crate(
+        val plain: Box<Int>,
+        val nested: Box<Box<Int>>,
+    )
+
+    @Serializable
+    data class Sack(
+        val plain: Box<String>,
+        val nested: Box<Box<String>>,
+    )
+
+    @Serializable
+    data class Present(
+        val box: Box<Int>,
+        val label: String = "present",
+    )
+
+    @Serializable
+    data class Absent(
+        val box: Box<Int?>,
+    )
+
+    @Serializable
+    @SerialName("Card")
+    data class NumberCard(
+        val value: Int,
+    )
+
+    @Serializable
+    @SerialName("Card")
+    data class TextCard(
+        val value: String,
+    )
+
+    @Serializable
+    data class Ping(
+        val pongs: List<Pong>,
+    )
+
+    @Serializable
+    data class Pong(
+        val pings: List<Ping>,
+    )
+
+    @Serializable
+    data class Node(
+        val steps: List<Step>,
+    )
+
+    @Serializable
+    sealed interface Step
+
+    @Serializable
+    data class Hop(
+        val nodes: List<Node>,
+    ) : Step
+
+    @Serializable
+    data object Stop : Step
+
     private val subject = KotlinxApiRenderer(KotlinxSerialization)
     private val http4k = OpenApi3ApiRenderer(KotlinxSerialization)
     private val item = SchemaFixtures.Item("a", 1, 2L, 1.5, true, SchemaFixtures.Inner("x"))
@@ -57,8 +264,9 @@ class KotlinxApiRendererTest {
             parse(
                 """
                 {"type":"object","properties":{
-                  "name":{"type":"string"},"count":{"type":"integer"},"big":{"type":"integer"},
-                  "price":{"type":"number"},"ok":{"type":"boolean"},"inner":{"${'$'}ref":"#/components/schemas/Inner"}},
+                  "name":{"type":"string"},"count":{"type":"integer","format":"int32"},
+                  "big":{"type":"integer","format":"int64"},"price":{"type":"number","format":"double"},
+                  "ok":{"type":"boolean"},"inner":{"${'$'}ref":"#/components/schemas/Inner"}},
                  "required":["name","count","big","price","ok","inner"]}
                 """.trimIndent(),
             ),
@@ -195,12 +403,138 @@ class KotlinxApiRendererTest {
 
     @Test
     fun `an unsupported property fails naming the type and the property`() {
-        val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(SchemaFixtures.Nullable("a"), null, null) }
+        val example = SchemaFixtures.WithInline(SchemaFixtures.Id("a"))
 
-        assertTrue(failure.message.orEmpty().contains("Nullable.value: nullable STRING not supported yet"), failure.message)
+        val failure = assertFailsWith<IllegalArgumentException> { subject.toSchema(example, null, null) }
+
+        assertTrue(failure.message.orEmpty().contains("WithInline.id: inline CLASS not supported yet"), failure.message)
+    }
+
+    @Test
+    fun `lists and sets are arrays and maps are objects with their item and value schemas`() {
+        val example = Shelf(listOf(1), setOf("a"), listOf(listOf(Label("x"), null)), mapOf(1 to Label("y")), mapOf(Side.LEFT to 2L))
+
+        val schemas = JsonSchemaAccess.definitions(subject.toSchema(example, null, null))
+
+        assertEquals(
+            parse(
+                """
+                {"numbers":{"type":"array","items":{"type":"integer","format":"int32"}},
+                 "words":{"type":"array","items":{"type":"string"}},
+                 "rows":{"type":"array","items":{"type":"array","items":{"anyOf":[{"${'$'}ref":"#/components/schemas/Label"},
+                   {"type":"object","nullable":true,"enum":[null]}]}}},
+                 "byId":{"type":"object","additionalProperties":{"${'$'}ref":"#/components/schemas/Label"}},
+                 "bySide":{"type":"object","additionalProperties":{"type":"integer","format":"int64"}}}
+                """.trimIndent(),
+            ),
+            schemas.getValue("Shelf").jsonObject.getValue("properties"),
+        )
+    }
+
+    @Test
+    fun `types that recur through lists and nullable properties refer to each other`() {
+        val schemas = JsonSchemaAccess.definitions(subject.toSchema(Author(listOf(Book(null, emptyList()))), null, null))
+
+        assertEquals(setOf("Author", "Book"), schemas.keys)
+        assertEquals(
+            parse(
+                """
+                {"author":{"anyOf":[{"${'$'}ref":"#/components/schemas/Author"},{"type":"object","nullable":true,"enum":[null]}]},
+                 "sequels":{"type":"array","items":{"${'$'}ref":"#/components/schemas/Book"}}}
+                """.trimIndent(),
+            ),
+            schemas.getValue("Book").jsonObject.getValue("properties"),
+        )
+    }
+
+    @Test
+    fun `an openapi 3_0 document writes null with the nullable keyword`() {
+        assertEquals(
+            parse(
+                """
+                {"type":"object","properties":{
+                  "text":{"type":"string","nullable":true},
+                  "color":{"type":"string","enum":["dark-red","GREEN",null],"nullable":true},
+                  "inner":{"anyOf":[{"${'$'}ref":"#/components/schemas/Inner"},
+                    {"type":"object","nullable":true,"enum":[null]}]}},
+                 "required":["text","color","inner"]}
+                """.trimIndent(),
+            ),
+            formsSchema(OpenApiVersion._3_0_0),
+        )
+    }
+
+    @Test
+    fun `an openapi 3_1 document writes null as a type`() {
+        assertEquals(
+            parse(
+                """
+                {"type":"object","properties":{
+                  "text":{"type":["string","null"]},
+                  "color":{"type":["string","null"],"enum":["dark-red","GREEN",null]},
+                  "inner":{"anyOf":[{"${'$'}ref":"#/components/schemas/Inner"},{"type":"null"}]}},
+                 "required":["text","color","inner"]}
+                """.trimIndent(),
+            ),
+            formsSchema(OpenApiVersion._3_1_0),
+        )
     }
 
     @OptIn(ExperimentalSerializationApi::class)
+    @Test
+    fun `a sealed property is a choice of one variant per subclass under the configured discriminator`() {
+        val renderer = KotlinxApiRenderer(ConfigurableKotlinxSerialization(json = { classDiscriminator = "kind" }))
+
+        val schema = renderer.toSchema(Till(Cash(1)), null, null)
+
+        assertEquals(
+            parse(
+                """
+                {"oneOf":[{"${'$'}ref":"#/components/schemas/Payment_card"},{"${'$'}ref":"#/components/schemas/Payment_cash"}],
+                 "discriminator":{"propertyName":"kind","mapping":{
+                   "card":"#/components/schemas/Payment_card","cash":"#/components/schemas/Payment_cash"}}}
+                """.trimIndent(),
+            ),
+            JsonSchemaAccess.definitions(schema).getValue("Payment"),
+        )
+        assertEquals(
+            parse(
+                """
+                {"allOf":[{"${'$'}ref":"#/components/schemas/cash"},
+                 {"type":"object","properties":{"kind":{"type":"string","enum":["cash"]}},"required":["kind"]}]}
+                """.trimIndent(),
+            ),
+            JsonSchemaAccess.definitions(schema).getValue("Payment_cash"),
+        )
+    }
+
+    @Test
+    fun `the discriminator of the base class wins over the configured one`() {
+        val renderer = KotlinxApiRenderer(ConfigurableKotlinxSerialization(json = { classDiscriminator = "kind" }))
+
+        val schema = renderer.toSchema(Named(Alias("a")), null, null)
+
+        val discriminator =
+            JsonSchemaAccess
+                .definitions(schema)
+                .getValue("Tagged")
+                .jsonObject
+                .getValue("discriminator")
+        assertEquals(parse("""{"propertyName":"tag","mapping":{"alias":"#/components/schemas/Tagged_alias"}}"""), discriminator)
+    }
+
+    @Test
+    fun `a json that puts a discriminator on every class is rejected`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                KotlinxApiRenderer(
+                    ConfigurableKotlinxSerialization(json = { classDiscriminatorMode = ClassDiscriminatorMode.ALL_JSON_OBJECTS }),
+                )
+            }
+
+        assertTrue(failure.message.orEmpty().contains("ALL_JSON_OBJECTS"), failure.message)
+    }
+
     @Test
     fun `a json with a naming strategy is rejected`() {
         val snakeCase = ConfigurableKotlinxSerialization(json = { namingStrategy = JsonNamingStrategy.SnakeCase })
@@ -226,6 +560,28 @@ class KotlinxApiRendererTest {
                             val second = snapshot(shared.toSchema(wrapper, null, null))
                             snapshot(shared.toSchema(item, null, null)) to second
                         }
+                    }
+                }
+
+            futures.forEach { assertEquals(expected, it.get(30, TimeUnit.SECONDS)) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `eight threads rendering generics with defaults at once produce the document of one`() {
+        val answers = arrayOf(answer("/numbers", Crate(Box(1), Box(Box(2)))), answer("/present", Present(Box(1))))
+        val expected = document(*answers)
+        val shared = service(*answers)
+        val barrier = CyclicBarrier(THREADS)
+        val pool = Executors.newFixedThreadPool(THREADS)
+        try {
+            val futures =
+                (1..THREADS).map {
+                    pool.submit<JsonObject> {
+                        barrier.await(30, TimeUnit.SECONDS)
+                        described(shared)
                     }
                 }
 
@@ -296,6 +652,281 @@ class KotlinxApiRendererTest {
         }
 
         assertEquals(document(OpenApi3ApiRenderer(KotlinxSerialization)), document(KotlinxApiRenderer()))
+    }
+
+    @Test
+    fun `generic instantiations get names from their element types whatever the route order`() {
+        val numbers = answer("/numbers", Crate(Box(1), Box(Box(2))))
+        val texts = answer("/texts", Sack(Box("a"), Box(Box("b"))))
+
+        val document = document(numbers, texts)
+        val swapped = document(texts, numbers)
+
+        val schemas = schemas(document)
+        assertEquals(
+            listOf("Box_Box_Int", "Box_Box_String", "Box_Int", "Box_String", "Crate", "Sack"),
+            schemas.keys.toList(),
+        )
+        assertEquals(document.getValue("components"), swapped.getValue("components"))
+        assertEquals(
+            parse("""{"type":"object","properties":{"value":${ref("Box_String")}},"required":["value"]}"""),
+            schemas.getValue("Box_Box_String"),
+        )
+        assertEquals(
+            parse(
+                """{"type":"object","properties":{"plain":${ref("Box_Int")},"nested":${ref("Box_Box_Int")}},""" +
+                    """"required":["plain","nested"]}""",
+            ),
+            schemas.getValue("Crate"),
+        )
+    }
+
+    @Test
+    fun `instantiations with equal element labels are told apart by a digest whatever the route order`() {
+        val present = answer("/present", Present(Box(1)))
+        val absent = answer("/absent", Absent(Box(null)))
+
+        val schemas = schemas(document(present, absent))
+
+        assertEquals(schemas, schemas(document(absent, present)))
+        val boxes = schemas.keys.filter { it.startsWith("Box") }
+        assertEquals(2, boxes.size)
+        assertTrue(boxes.all { it.matches(Regex("Box_Int_[0-9a-f]{8}")) }, boxes.toString())
+    }
+
+    @Test
+    fun `a root list and a single item share one schema and the list is an array of it`() {
+        val document = document(answer("/one", item), answer("/many", listOf(item, item)))
+
+        assertEquals(listOf("Inner", "Item"), schemas(document).keys.toList())
+        assertEquals(parse("""{"type":"array","items":${ref("Item")}}"""), answered(document, "/many"))
+    }
+
+    // http4k hands the renderer only the objects, so the declared type of the list is not known here.
+    @Test
+    fun `a root list holding one subclass of a sealed type is an array of that class without a discriminator`() {
+        val document = document(answer<List<Payment>>("/payments", listOf(Cash(5))))
+
+        assertEquals(listOf("cash"), schemas(document).keys.toList())
+        assertEquals(parse("""{"type":"array","items":${ref("cash")}}"""), answered(document, "/payments"))
+    }
+
+    @Test
+    fun `the references of the paths follow a schema that the document renames`() {
+        val document = document(answer("/numbers", NumberCard(1)), answer("/texts", listOf(TextCard("a"))))
+
+        assertEquals(listOf("Card_Int", "Card_String"), schemas(document).keys.toList())
+        assertEquals(ref("Card_Int"), answered(document, "/numbers"))
+        assertEquals(parse("""{"type":"array","items":${ref("Card_String")}}"""), answered(document, "/texts"))
+    }
+
+    @Test
+    fun `types that refer back to a renamed type are named after it in either route order`() {
+        val renamed = answer("/first", Ping(emptyList()), "First")
+        val plain = answer("/plain", Ping(emptyList()))
+
+        val document = document(renamed, plain)
+        val schemas = schemas(document)
+
+        assertEquals(listOf("First", "First_Pong", "Ping", "Pong"), schemas.keys.toList())
+        assertEquals(listOf(ref("First_Pong"), ref("First"), ref("Pong"), ref("Ping")), schemas.keys.map { items(schemas, it) })
+        assertEquals(document.getValue("components"), document(plain, renamed).getValue("components"))
+    }
+
+    @Test
+    fun `two ids for one recursive type give each its own cycle`() {
+        val first = answer("/first", Ping(emptyList()), "First")
+        val second = answer("/second", Ping(emptyList()), "Second")
+
+        val schemas = schemas(document(first, second))
+
+        assertEquals(listOf("First", "First_Pong", "Second", "Second_Pong"), schemas.keys.toList())
+        assertEquals(
+            listOf(ref("First_Pong"), ref("First"), ref("Second_Pong"), ref("Second")),
+            schemas.keys.map { items(schemas, it) },
+        )
+    }
+
+    @Test
+    fun `a polymorphic type that refers back to a renamed type is named after it with its variants`() {
+        val schemas = schemas(document(answer("/start", Node(emptyList()), "Start"), answer("/node", Node(emptyList()))))
+
+        assertEquals(
+            listOf("Hop", "Node", "Start", "Start_Hop", "Start_Step", "Start_Step_Hop", "Start_Step_Stop") +
+                listOf("Step", "Step_Hop", "Step_Stop", "Stop"),
+            schemas.keys.toList(),
+        )
+        assertEquals(ref("Start"), items(schemas, "Start_Hop"))
+    }
+
+    @Test
+    fun `an id equal to a numbered name fails whichever comes first`() {
+        val generics = Crate(Box(1), Box(Box(2)))
+        subject.toSchema(generics, null, null)
+        val other = KotlinxApiRenderer(KotlinxSerialization)
+        other.toSchema(SchemaFixtures.Marker, "Box-2", null)
+
+        assertFailsWith<IllegalStateException> { subject.toSchema(SchemaFixtures.Marker, "Box-2", null) }
+        assertFailsWith<IllegalStateException> { other.toSchema(generics, null, null) }
+    }
+
+    @Test
+    fun `a default that differs under another definition id is left out in either route order`() {
+        val chosen = answer("/czech", Rated("CZ"), "Czech")
+        val plain = answer("/other", Rated("US"))
+
+        val schemas = schemas(document(chosen, plain))
+
+        val expected = parse("""{"country":{"type":"string"},"rate":{"type":"integer","format":"int32"}}""")
+        assertEquals(expected, child(schemas, "Rated").getValue("properties"))
+        assertEquals(expected, child(schemas, "Czech").getValue("properties"))
+        assertEquals(schemas, schemas(document(plain, chosen)))
+    }
+
+    @Test
+    fun `an id equal to a serial name that several classes share fails in every route order`() {
+        val id = answer("/id", NameInt(1), "Name")
+        val text = answer("/text", NameText("a"))
+        val long = answer("/long", NameLong(2L))
+        val orders =
+            listOf(
+                listOf(id, text, long),
+                listOf(id, long, text),
+                listOf(text, id, long),
+                listOf(text, long, id),
+                listOf(long, id, text),
+                listOf(long, text, id),
+            )
+
+        val messages = orders.map { order -> assertFailsWith<IllegalStateException> { document(*order.toTypedArray()) }.message }
+
+        assertEquals(List(6) { "Schema name 'Name' is used by two different schemas: 'Name' and 'Name'" }, messages)
+    }
+
+    @Test
+    fun `instantiations over primitives that share a serial name but not a kind are told apart`() {
+        val document = document(answer("/codes", Codes(Box(IntCode(1)), Box(TextCode("a")))))
+
+        assertEquals(2, schemas(document).keys.count { it.startsWith("Box") })
+    }
+
+    @Test
+    fun `every reference of a webhook body resolves to a component schema`() {
+        val till = Body.auto<Till>().toLens()
+        val json = Body.auto<JsonElement>().toLens()
+        val handler =
+            contract {
+                renderer =
+                    OpenApi3(
+                        TestApiInfo.create("kotlinx", "v1"),
+                        KotlinxSerialization,
+                        apiRenderer = KotlinxApiRenderer(),
+                        version = OpenApiVersion._3_1_0,
+                    )
+                descriptionPath = "/openapi.json"
+                webhook("paid") { "/paid" meta { receiving(till to Till(Cash(1))) } bindWebhook POST }
+                webhook("raw") { "/raw" meta { receiving(json to parse("""{"inner":{"id":1}}""")) } bindWebhook POST }
+            }
+
+        val document = described(handler)
+
+        val paid = child(child(child(document, "webhooks"), "paid"), "post")
+        val raw = child(child(child(document, "webhooks"), "raw"), "post")
+        assertEquals(ref("Till"), content(paid.getValue("requestBody")))
+        assertTrue(references(raw).isNotEmpty())
+        assertEquals(emptySet(), references(document) - schemas(document).keys)
+    }
+
+    // The component names that any $ref below element points to.
+    private fun references(element: JsonElement): Set<String> =
+        when (element) {
+            is JsonObject -> {
+                element.entries.flatMapTo(mutableSetOf()) { (key, value) ->
+                    if (key == "\$ref") setOf(value.jsonPrimitive.content.substringAfterLast('/')) else references(value)
+                }
+            }
+
+            is JsonArray -> {
+                element.flatMapTo(mutableSetOf(), ::references)
+            }
+
+            else -> {
+                emptySet()
+            }
+        }
+
+    // The item reference of the only property, an array, of the schema called name.
+    private fun items(
+        schemas: JsonObject,
+        name: String,
+    ): JsonElement {
+        val property = child(child(schemas, name), "properties").values.single()
+        return child(property.jsonObject, "items")
+    }
+
+    private fun answered(
+        document: JsonObject,
+        path: String,
+    ): JsonElement {
+        val operation = child(child(document, "paths"), path).getValue("get")
+        return content(child(operation.jsonObject, "responses").getValue("200"))
+    }
+
+    private inline fun <reified T : Any> answer(
+        path: String,
+        example: T,
+        definitionId: String? = null,
+    ): ContractRoute {
+        val lens = Body.auto<T>().toLens()
+        return path meta {
+            returning(OK, lens to example, definitionId = definitionId)
+        } bindContract GET to { _: Request -> Response(OK) }
+    }
+
+    private fun child(
+        node: JsonObject,
+        key: String,
+    ): JsonObject = node.getValue(key).jsonObject
+
+    private fun schemas(document: JsonObject): JsonObject = child(child(document, "components"), "schemas")
+
+    private fun document(vararg answers: ContractRoute): JsonObject = described(service(*answers))
+
+    private fun service(vararg answers: ContractRoute): HttpHandler =
+        contract {
+            renderer = OpenApi3(TestApiInfo.create("kotlinx", "v1"), KotlinxSerialization, apiRenderer = KotlinxApiRenderer())
+            descriptionPath = "/openapi.json"
+            answers.forEach { routes += it }
+        }
+
+    private fun described(service: HttpHandler): JsonObject =
+        Json.parseToJsonElement(service(Request(GET, "/openapi.json")).bodyString()).jsonObject
+
+    private fun formsSchema(version: OpenApiVersion): JsonElement {
+        val lens = Body.auto<SchemaFixtures.Forms>().toLens()
+        val handler =
+            contract {
+                renderer =
+                    OpenApi3(
+                        TestApiInfo.create("kotlinx", "v1"),
+                        KotlinxSerialization,
+                        apiRenderer = KotlinxApiRenderer(),
+                        version = version,
+                    )
+                descriptionPath = "/openapi.json"
+                routes +=
+                    "/forms" meta {
+                        returning(OK, lens to SchemaFixtures.Forms("a", null, null))
+                    } bindContract GET to { _: Request -> Response(OK) }
+            }
+
+        val document = Json.parseToJsonElement(handler(Request(GET, "/openapi.json")).bodyString()).jsonObject
+        return document
+            .getValue("components")
+            .jsonObject
+            .getValue("schemas")
+            .jsonObject
+            .getValue("Forms")
     }
 
     private fun content(message: JsonElement): JsonElement =

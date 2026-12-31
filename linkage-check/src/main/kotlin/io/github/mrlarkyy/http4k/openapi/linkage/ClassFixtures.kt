@@ -1,11 +1,11 @@
-package io.github.mrlarkyy.http4k.openapi.http4k.linkage
+package io.github.mrlarkyy.http4k.openapi.linkage
 
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 
 /** Builds small class files with ASM and loads them, so linkage checks need no real library. */
-internal object ClassFixtures {
+object ClassFixtures {
     /** A class file named [name]; [members] adds methods through [method] and [abstractMethod]. */
     fun define(
         name: String,
@@ -40,9 +40,10 @@ internal object ClassFixtures {
         name: String,
         descriptor: String = "()V",
         exceptions: List<String> = emptyList(),
+        access: Int = Opcodes.ACC_PUBLIC,
         code: MethodVisitor.() -> Unit = {},
     ) {
-        val visitor = visitMethod(Opcodes.ACC_PUBLIC, name, descriptor, null, exceptions.toTypedArray().ifEmpty { null })
+        val visitor = visitMethod(access, name, descriptor, null, exceptions.toTypedArray().ifEmpty { null })
         visitor.visitCode()
         visitor.code()
         visitor.visitInsn(Opcodes.RETURN)

@@ -15,9 +15,11 @@
       "Item": {
         "properties": {
           "big": {
+            "format": "int64",
             "type": "integer"
           },
           "count": {
+            "format": "int32",
             "type": "integer"
           },
           "inner": {
@@ -30,6 +32,7 @@
             "type": "boolean"
           },
           "price": {
+            "format": "double",
             "type": "number"
           }
         },
