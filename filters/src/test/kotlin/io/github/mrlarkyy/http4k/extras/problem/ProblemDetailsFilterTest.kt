@@ -13,12 +13,12 @@ import org.http4k.lens.FormField
 import org.http4k.lens.Header
 import org.http4k.lens.LensFailure
 import org.http4k.lens.Missing
+import org.http4k.lens.MultipartForm
 import org.http4k.lens.MultipartFormField
 import org.http4k.lens.Path
 import org.http4k.lens.Query
 import org.http4k.lens.Validator
 import org.http4k.lens.int
-import org.http4k.lens.multipartForm
 import org.http4k.lens.string
 import org.http4k.lens.webForm
 import kotlin.test.Test
@@ -87,25 +87,58 @@ class ProblemDetailsFilterTest {
     }
 
     @Test
+    fun `a response with another content type than the request becomes a 500 and reaches the hook`() {
+        val lens = Body.string(ContentType.APPLICATION_JSON, contentNegotiation = ContentNegotiation.Strict).toLens()
+        val upstream = Response(Status.OK).header("content-type", "text/html").body("<html/>")
+        val reported = mutableListOf<Exception>()
+        val app =
+            ProblemDetailsFilter(onUnhandled = { _, error -> reported += error })
+                .then { Response(Status.OK).body(lens(upstream)) }
+
+        val response = app(request.header("content-type", "application/json"))
+
+        assertEquals(bare500, response.bodyString())
+        assertEquals(1, reported.size)
+    }
+
+    // The failure does not say which message it read, so these cannot be told from a bad request.
+    @Test
+    fun `a response with the content type of the request is still reported as the client's`() {
+        val lens = Body.string(ContentType.APPLICATION_JSON, contentNegotiation = ContentNegotiation.Strict).toLens()
+        val html = Response(Status.OK).header("content-type", "text/html")
+        val untyped = Response(Status.OK)
+
+        val statuses =
+            listOf(
+                ProblemDetailsFilter().then { Response(Status.OK).body(lens(html)) }(
+                    request.header("content-type", "text/html"),
+                ),
+                ProblemDetailsFilter().then { Response(Status.OK).body(lens(untyped)) }(request),
+            ).map { it.status }
+
+        assertContentEquals(listOf(Status.UNSUPPORTED_MEDIA_TYPE, Status.UNSUPPORTED_MEDIA_TYPE), statuses)
+    }
+
+    @Test
     fun `a failure on a path segment, a form or a missing content type is the client's`() {
         val id = Path.int().of("id")
         val name = FormField.required("name")
         val webForm = Body.webForm(Validator.Strict, name).toLens()
+        // Read from the form itself: no factory of the multipart body lens has one binary signature on every entry.
         val part = MultipartFormField.string().required("name")
-        val multipart = Body.multipartForm(Validator.Strict, part).toLens()
         val text = Body.string(ContentType.TEXT_PLAIN, contentNegotiation = ContentNegotiation.Strict).toLens()
         val reads: Map<String, (Request) -> Unit> =
             mapOf(
                 "path" to { _ -> id("many") },
                 "form" to { webForm(it) },
-                "multipart" to { multipart(it) },
+                "multipart" to { _ -> part(MultipartForm()) },
                 "content type" to { text(it) },
             )
         val requests =
             mapOf(
                 "path" to request,
                 "form" to request.header("content-type", "application/x-www-form-urlencoded").body("other=1"),
-                "multipart" to request.header("content-type", "multipart/form-data; boundary=x").body("--x--\r\n"),
+                "multipart" to request,
                 "content type" to request.body("text"),
             )
 
