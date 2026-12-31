@@ -22,6 +22,10 @@ public class OutboxRelay(
     private val batches = OrderedBatchPublisher(publisher)
     private val closed = CountDownLatch(1)
 
+    init {
+        require(batchSize > 0) { "OutboxRelay.batchSize must be positive, was $batchSize" }
+    }
+
     /**
      * Publishes one batch of pending events and returns how many were marked as published; zero also when
      * another relay is publishing. A failed event is logged and stays pending.

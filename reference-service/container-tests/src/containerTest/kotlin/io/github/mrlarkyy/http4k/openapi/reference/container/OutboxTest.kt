@@ -9,7 +9,9 @@ import io.github.mrlarkyy.http4k.openapi.reference.persistence.DatabaseMigrator
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.JooqTransactor
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.OutboxStore
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.PendingEvent
+import org.jooq.SQLDialect
 import org.jooq.exception.DataAccessException
+import org.jooq.impl.DSL
 import java.time.Clock
 import java.util.Currency
 import java.util.UUID
@@ -45,6 +47,31 @@ class OutboxTest {
         assertFailsWith<DataAccessException> { payOrder(second) }
 
         assertEquals(listOf("order.placed.v1"), pending().filter { it.aggregateId == second.value }.map { it.eventType })
+    }
+
+    // No domain event can grow that large, so the rows are written directly.
+    @Test
+    fun `an event over the payload limit is refused together with its transaction`() {
+        val context = DSL.using(database, SQLDialect.POSTGRES)
+
+        val refusal =
+            assertFailsWith<DataAccessException> {
+                context.transaction { configuration ->
+                    configuration.dsl().execute(
+                        "insert into orders (id, customer_id, status, currency) " +
+                            "values (gen_random_uuid(), gen_random_uuid(), 'PLACED', 'EUR')",
+                    )
+                    configuration.dsl().execute(
+                        "insert into outbox_event " +
+                            "(event_id, aggregate_type, aggregate_id, event_type, payload, occurred_at) " +
+                            "values (gen_random_uuid(), 'order', gen_random_uuid(), 'order.placed.v1', " +
+                            "repeat('x', 65537), now())",
+                    )
+                }
+            }
+
+        assertEquals("23514", refusal.sqlState())
+        assertEquals(0L, context.fetchValue("select count(*) from orders"))
     }
 
     // Reads the pending events and marks none of them.

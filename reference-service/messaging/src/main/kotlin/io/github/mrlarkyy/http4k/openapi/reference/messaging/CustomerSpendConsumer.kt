@@ -2,7 +2,6 @@ package io.github.mrlarkyy.http4k.openapi.reference.messaging
 
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.CustomerSpendStore
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.DeadLetterStore
-import io.github.mrlarkyy.http4k.openapi.reference.persistence.SpendOutOfRangeException
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.event.EventCodec
 import org.apache.kafka.clients.consumer.CommitFailedException
 import org.apache.kafka.clients.consumer.ConsumerConfig
@@ -118,7 +117,12 @@ public class CustomerSpendConsumer(
     private fun commit(offsets: Map<TopicPartition, OffsetAndMetadata>) {
         if (offsets.isEmpty()) return
         try {
-            consumer.commitSync(offsets)
+            try {
+                consumer.commitSync(offsets)
+            } catch (_: WakeupException) {
+                // close() woke the consumer during the batch. A wakeup is raised only once.
+                consumer.commitSync(offsets)
+            }
         } catch (e: CommitFailedException) {
             // The partitions moved to another consumer, which reads the records again and skips the counted ones.
             log.warn("Offsets of {} were not committed", offsets.keys, e)
@@ -140,11 +144,7 @@ public class CustomerSpendConsumer(
                 // The message of the failure quotes the payload, so only its kind is kept.
                 return setAside(record, "payload of $type cannot be read: ${e.javaClass.simpleName}")
             }
-        try {
-            spend.addPaidOrder(consumerName, eventId, paid.customerId, paid.total)
-        } catch (e: SpendOutOfRangeException) {
-            setAside(record, e.message.orEmpty())
-        }
+        spend.addPaidOrder(consumerName, eventId, paid.customerId, paid.total)
     }
 
     private fun setAside(

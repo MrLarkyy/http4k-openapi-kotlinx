@@ -45,7 +45,7 @@ Not guaranteed:
 - One active relay limits the throughput.
 - A database transaction stays open while Kafka answers. The producer timeouts bound it.
 - An event that cannot be published stays pending and holds back the batches behind it, visibly in the log.
-- A record the consumer can never process, such as one it cannot decode or one whose amount no longer fits the total,
-  is kept in `dead_letter` and the consumer moves on. Nothing reprocesses it.
+- A record the consumer can never process, such as one it cannot decode, is kept in `dead_letter` and the consumer
+  moves on. Nothing reprocesses it.
 - `outbox_event` and `consumed_event` grow until a retention job exists. A `consumed_event` row may only be removed
   once its event cannot be delivered again.

@@ -20,6 +20,6 @@ create table customer_spend (
     customer_id uuid    not null,
     currency    char(3) not null,
     paid_orders bigint  not null,
-    total_minor bigint  not null,
+    total_minor numeric(38, 0) not null,
     primary key (customer_id, currency)
 );

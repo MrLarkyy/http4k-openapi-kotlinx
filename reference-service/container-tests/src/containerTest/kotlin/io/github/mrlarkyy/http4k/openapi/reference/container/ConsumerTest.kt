@@ -5,13 +5,18 @@ import io.github.mrlarkyy.http4k.openapi.reference.persistence.CustomerSpendStor
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.DatabaseMigrator
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.DeadLetterStore
 import org.jooq.SQLDialect
+import org.jooq.exception.DataAccessException
 import org.jooq.impl.DSL
+import java.sql.Connection
+import java.sql.SQLException
+import javax.sql.DataSource
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 private const val ORDER = "00000000-0000-0000-0000-0000000000b1"
 private const val CUSTOMER = "00000000-0000-0000-0000-0000000000c1"
-private const val OTHER_CUSTOMER = "00000000-0000-0000-0000-0000000000c2"
 
 class ConsumerTest {
     private val database = PostgresTestDatabase.create().also { DatabaseMigrator(it).migrate() }
@@ -41,15 +46,56 @@ class ConsumerTest {
     }
 
     @Test
-    fun `a total that no longer fits is set aside and later records are counted`() {
+    fun `a total beyond the range of one amount keeps being counted`() {
         send(paid(CUSTOMER, Long.MAX_VALUE))
         send(paid(CUSTOMER, 1))
-        send(paid(OTHER_CUSTOMER, 1600))
 
-        consumer(topic).use { KafkaTestBroker.consume(it, 3) }
+        consumer(topic).use { KafkaTestBroker.consume(it, 2) }
 
-        assertEquals(1L, deadLetters())
-        assertEquals(listOf("$CUSTOMER|1|9223372036854775807", "$OTHER_CUSTOMER|1|1600"), totals())
+        assertEquals(listOf("$CUSTOMER|2|9223372036854775808"), totals())
+    }
+
+    @Test
+    fun `records after a database failure are read again and counted once`() {
+        send(paid(CUSTOMER, 100))
+        send(paid(CUSTOMER, 20))
+        send(paid(CUSTOMER, 3))
+        var connections = 0
+        val failingOnce =
+            object : DataSource by database {
+                override fun getConnection(): Connection {
+                    if (++connections == 2) throw SQLException("The database is away")
+                    return database.connection
+                }
+            }
+
+        consumer(topic, failingOnce).use { consumer ->
+            assertFailsWith<DataAccessException> { KafkaTestBroker.consume(consumer, 3) }
+            KafkaTestBroker.consume(consumer, 2)
+        }
+
+        assertEquals(listOf("$CUSTOMER|3|123"), totals())
+    }
+
+    @Test
+    fun `closing during a batch still finishes and commits it`() {
+        send(paid(CUSTOMER, 1600))
+        lateinit var consumer: CustomerSpendConsumer
+        lateinit var closer: Thread
+        val closingMeanwhile =
+            object : DataSource by database {
+                override fun getConnection(): Connection {
+                    closer = thread { consumer.close() }
+                    // close() waits for the batch only after it has woken the consumer.
+                    while (closer.state != Thread.State.WAITING) Thread.onSpinWait()
+                    return database.connection
+                }
+            }
+        consumer = consumer(topic, closingMeanwhile)
+
+        // The batch counts as processed only once its offsets are committed.
+        consumer.use { KafkaTestBroker.consume(it, 1) }
+        closer.join()
     }
 
     // One key, so the records share a partition and keep their order.
@@ -62,12 +108,15 @@ class ConsumerTest {
         """{"orderId":"$ORDER","customerId":"$customer","totalMinor":$totalMinor,""" +
             """"currency":"EUR","occurredAt":"2026-03-01T10:15:30Z"}"""
 
-    private fun consumer(group: String): CustomerSpendConsumer =
+    private fun consumer(
+        group: String,
+        spendDatabase: DataSource = database,
+    ): CustomerSpendConsumer =
         CustomerSpendConsumer(
             KafkaTestBroker.bootstrapServers,
             topic,
             group,
-            CustomerSpendStore(database),
+            CustomerSpendStore(spendDatabase),
             DeadLetterStore(database),
         )
 
