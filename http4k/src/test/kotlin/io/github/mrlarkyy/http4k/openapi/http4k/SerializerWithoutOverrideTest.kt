@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -198,7 +199,7 @@ class SerializerWithoutOverrideTest {
         val right = renderer.toSchema(RightHolder(Right.Token()), null, null)
 
         assertNotEquals(left.node, right.node)
-        assertContains(left.definitions.toString(), "\"token\":{\"type\":\"string\"}")
-        assertContains(right.definitions.toString(), "\"token\":{\"type\":\"integer\"}")
+        assertContains(JsonSchemaAccess.definitions(left).toString(), "\"token\":{\"type\":\"string\"}")
+        assertContains(JsonSchemaAccess.definitions(right).toString(), "\"token\":{\"type\":\"integer\"}")
     }
 }
