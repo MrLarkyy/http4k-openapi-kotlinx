@@ -99,6 +99,14 @@ internal class TestBuild(
 
     fun delete(path: String) = Files.delete(directory.resolve(path).toPath())
 
+    /** Makes [path] a hard link to [target]. */
+    fun link(
+        path: String,
+        target: String,
+    ) {
+        Files.createLink(directory.resolve(path).toPath(), directory.resolve(target).toPath())
+    }
+
     fun exists(path: String): Boolean = directory.resolve(path).exists()
 
     fun text(path: String): String = directory.resolve(path).readText()

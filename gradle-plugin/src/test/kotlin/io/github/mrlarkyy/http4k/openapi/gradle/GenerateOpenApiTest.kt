@@ -78,33 +78,93 @@ class GenerateOpenApiTest {
     @TestFactory
     fun `an output file that is the baseline fails and leaves the approved document as it was`(): List<DynamicTest> {
         val sameOutput = """http4kOpenApi { outputFile.set(layout.projectDirectory.file("openapi/baseline.json")) }"""
-        // The baseline of the check task alone is moved onto the default output.
+        // The output and the baseline of the check task alone both move to a file the extension's baseline does not name.
         val sameTaskBaseline =
             """tasks.named<io.github.mrlarkyy.http4k.openapi.gradle.CheckOpenApiTask>("checkOpenApi") {
-            |    baselineFile.set(layout.projectDirectory.file("openapi/baseline.json"))
+            |    baselineFile.set(layout.projectDirectory.file("openapi/other.json"))
             |}
-            |$sameOutput
+            |http4kOpenApi { outputFile.set(layout.projectDirectory.file("openapi/other.json")) }
             """.trimMargin()
         return listOf(
-            Triple("generateOpenApi", "generateOpenApi", sameOutput),
-            Triple("check", "check", sameOutput),
-            Triple("a baseline set on the task", "generateOpenApi", sameTaskBaseline),
-        ).map { (name, task, script) ->
+            SameFile("generateOpenApi", "generateOpenApi", sameOutput, "openapi/baseline.json"),
+            SameFile("check", "check", sameOutput, "openapi/baseline.json"),
+            SameFile("a baseline set on the task", "generateOpenApi", sameTaskBaseline, "openapi/other.json"),
+        ).map { (name, task, script, approved) ->
             dynamicTest(name) {
                 TestBuild().use { build ->
                     build.javaProvider("/items")
                     build.build("generateOpenApi", "--build-cache")
-                    build.write("openapi/baseline.json", "approved")
+                    build.write(approved, "approved")
                     build.javaProvider("/items", script)
 
                     val result = build.buildAndFail(task, "--build-cache", "--configuration-cache")
 
                     assertContains(result.output, "are the same file")
-                    assertEquals("approved", build.text("openapi/baseline.json"))
+                    assertEquals("approved", build.text(approved))
                 }
             }
         }
     }
+
+    @Test
+    fun `an output file linked to the baseline fails and leaves the approved document as it was`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items")
+            build.build("generateOpenApi")
+            build.write("openapi/baseline.json", "approved")
+            build.link("openapi/link.json", "openapi/baseline.json")
+            build.javaProvider(
+                "/items",
+                """http4kOpenApi { outputFile.set(layout.projectDirectory.file("openapi/link.json")) }""",
+            )
+
+            val result = build.buildAndFail("generateOpenApi")
+
+            assertContains(result.output, "are the same file")
+            assertEquals("approved", build.text("openapi/baseline.json"))
+        }
+    }
+
+    @TestFactory
+    fun `a baseline written by another task does not break generating or checking`(): List<DynamicTest> {
+        val fetched =
+            """
+            abstract class Fetch : DefaultTask() {
+                @get:InputFile abstract val source: RegularFileProperty
+                @get:OutputDirectory abstract val directory: DirectoryProperty
+                @TaskAction fun fetch() {
+                    source.get().asFile.copyTo(directory.get().file("b.json").asFile, overwrite = true)
+                }
+            }
+            val fetch = tasks.register<Fetch>("fetch") {
+                source.set(layout.projectDirectory.file("approved.json"))
+                directory.set(layout.buildDirectory.dir("fetched"))
+            }
+            http4kOpenApi { baselineFile.set(fetch.flatMap { it.directory }.map { it.file("b.json") }) }
+            """.trimIndent()
+        return listOf("generateOpenApi", "check").map { task ->
+            dynamicTest(task) {
+                TestBuild().use { build ->
+                    build.javaProvider("/items")
+                    build.build("generateOpenApi")
+                    build.write("approved.json", build.text("build/openapi/openapi.json"))
+                    build.javaProvider("/items", fetched)
+                    build.delete("build/openapi/openapi.json")
+
+                    val result = build.build(task, "--configuration-cache")
+
+                    assertEquals(TaskOutcome.SUCCESS, result.task(":generateOpenApi")?.outcome)
+                }
+            }
+        }
+    }
+
+    private data class SameFile(
+        val name: String,
+        val task: String,
+        val script: String,
+        val approved: String,
+    )
 
     @Test
     fun `the provider runs outside the Gradle daemon`() {
