@@ -15,6 +15,26 @@ class SchemaModelExtTest {
         assertEquals(Json.parseToJsonElement(document("#/components/schemas/Box_Int")), renamed)
     }
 
+    @Test
+    fun `a ref key inside the data of a schema is neither renamed nor collected`() {
+        val data = """{"${'$'}ref":"#/components/schemas/Box-2"}"""
+        val property = """{"default":$data,"enum":[$data],"example":$data}"""
+        val source =
+            """{"paths":{"/a":{"schema":{"properties":{"default":{"${'$'}ref":"#/components/schemas/Pong"},""" +
+                """"value":$property}}}}}"""
+        val document = Json.parseToJsonElement(source).jsonObject
+        val names = ArrayList<String>()
+
+        val renamed =
+            document.withRenamedOperationRefs(
+                mapOf("#/components/schemas/Box-2" to "#/components/schemas/Box_Int"),
+            )
+        document.collectOperationSchemaNames(names)
+
+        assertEquals(document, renamed)
+        assertEquals(listOf("Pong"), names)
+    }
+
     // A webhook may have any name, also one that means something else inside an operation.
     private fun document(ref: String): String {
         val operation = """{"post":{"requestBody":{"content":{"application/json":{"schema":{"${'$'}ref":"$ref"}}}}}}"""

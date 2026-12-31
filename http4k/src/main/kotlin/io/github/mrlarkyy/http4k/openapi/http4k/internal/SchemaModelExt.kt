@@ -43,9 +43,18 @@ internal fun JsonObject.withRenamedOperationRefs(refs: Map<String, String>): Jso
     return JsonObject(this + renamed)
 }
 
+// The values of these schema keywords are data, in which a `$ref` key refers to nothing.
+private val SCHEMA_DATA_KEYWORDS = setOf("default", "enum", "const")
+
+// Examples are data wherever they are, the other keywords only in a schema: `default` is also a response.
+private fun isData(
+    key: String,
+    inSchema: Boolean,
+): Boolean = key == "example" || key == "examples" || (inSchema && key in SCHEMA_DATA_KEYWORDS)
+
 /**
- * This document node with every `$ref` under a `schema` key replaced as [refs] says. Examples are data and stay as
- * they are.
+ * This document node with every `$ref` of a schema under a `schema` key replaced as [refs] says. Examples, defaults
+ * and enum values are data and stay as they are.
  */
 internal fun JsonElement.withRenamedRefs(
     refs: Map<String, String>,
@@ -56,7 +65,12 @@ internal fun JsonElement.withRenamedRefs(
             JsonObject(
                 mapValues { (key, value) ->
                     when {
-                        key == "example" || key == "examples" -> value
+                        // A property may be called like a keyword.
+                        inSchema && key == "properties" && value is JsonObject -> {
+                            JsonObject(value.mapValues { (_, property) -> property.withRenamedRefs(refs, true) })
+                        }
+
+                        isData(key, inSchema) -> value
                         inSchema && key == "\$ref" && value is JsonPrimitive -> refs[value.content]?.let(::JsonPrimitive) ?: value
                         else -> value.withRenamedRefs(refs, inSchema || key == "schema")
                     }
@@ -96,7 +110,7 @@ internal fun JsonElement.collectSchemaNames(
                         value.values.forEach { it.collectSchemaNames(names, true) }
                     }
 
-                    key == "example" || key == "examples" -> {}
+                    isData(key, inSchema) -> {}
 
                     inSchema && key == "\$ref" && value is JsonPrimitive -> {
                         if (value.content.startsWith(SCHEMA_REF_PREFIX)) names.add(value.content.removePrefix(SCHEMA_REF_PREFIX))
