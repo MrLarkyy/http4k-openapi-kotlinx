@@ -15,3 +15,15 @@ public final class io/github/mrlarkyy/http4k/openapi/http4k/SchemaLimits {
 	public synthetic fun <init> (IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
+public final class io/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides {
+}
+
+public final class io/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides$Builder {
+	public fun <init> ()V
+	public final fun build ()Lio/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides;
+	public final fun serialName (Ljava/lang/String;Lkotlinx/serialization/json/JsonObject;)Lio/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides$Builder;
+	public final fun type (Ljava/lang/Class;Lkotlinx/serialization/json/JsonObject;)Lio/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides$Builder;
+	public final fun withoutDefault (Ljava/lang/String;Ljava/lang/String;)Lio/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides$Builder;
+	public final fun withoutDefaults ()Lio/github/mrlarkyy/http4k/openapi/http4k/SchemaOverrides$Builder;
+}
+

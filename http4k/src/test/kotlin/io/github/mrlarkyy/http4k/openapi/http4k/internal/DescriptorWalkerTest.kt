@@ -368,7 +368,12 @@ class DescriptorWalkerTest {
     fun `serial names in messages are shortened`() {
         val descriptor =
             buildClassSerialDescriptor("T".repeat(500)) {
-                element("e".repeat(500), SchemaFixtures.WithJsonElement.serializer().descriptor.getElementDescriptor(0))
+                val contextual =
+                    SchemaFixtures.WithJsonElement
+                        .serializer()
+                        .descriptor
+                        .getElementDescriptor(0)
+                element("e".repeat(500), contextual)
             }
 
         val failure = assertFailsWith<IllegalArgumentException> { walker.walk(descriptor) }
