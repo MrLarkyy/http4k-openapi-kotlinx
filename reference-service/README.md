@@ -8,21 +8,26 @@ either changes.
 
 ## Modules
 
-| Module   | Contents                                  |
-|----------|-------------------------------------------|
-| `domain` | order and payment model and domain events |
+| Module            | Contents                                                         |
+|-------------------|------------------------------------------------------------------|
+| `domain`          | order and payment model, domain events, use cases and ports      |
+| `persistence`     | Flyway migrations and the jOOQ adapters of the ports on Postgres |
+| `container-tests` | tests of the adapters against a real Postgres                    |
 
 Further modules follow the boundaries described in ADR 0001.
+
+The jOOQ classes are generated from the migrations during the build, without a database.
 
 ## Build
 
 From the repository root:
 
 ```bash
-./gradlew :reference-service:domain:check   # compile, ktlint, tests, dependency check
+./gradlew :reference-service:domain:check                    # compile, ktlint, tests, dependency check
+./gradlew :reference-service:container-tests:containerTest   # tests against Postgres in a container, needs Docker
 ```
 
-`./gradlew build` includes these modules.
+`./gradlew build` includes these modules and needs no Docker: it compiles the container tests but does not run them.
 
 ## Architecture decisions
 

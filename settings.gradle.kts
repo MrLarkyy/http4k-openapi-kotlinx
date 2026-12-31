@@ -20,3 +20,5 @@ include(":core", ":http4k", ":tests")
 
 // Unpublished example service, see reference-service/README.md.
 include(":reference-service:domain")
+include(":reference-service:persistence")
+include(":reference-service:container-tests")
