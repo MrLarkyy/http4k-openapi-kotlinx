@@ -7,6 +7,8 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -214,7 +216,7 @@ class OpenApiComparisonTest {
                 "changed server variables",
                 """"servers":[{"url":"/{v}","variables":{"v":{"default":"a"}}}]""",
                 """"servers":[{"url":"/{v}","variables":{"v":{"default":"b"}}}]""",
-                listOf("N /servers/variables"),
+                listOf("N /servers/0/variables"),
             ),
             Row(
                 "a renamed operation id",
@@ -517,5 +519,21 @@ class OpenApiComparisonTest {
         val failure = assertFailsWith<DocumentException> { comparison.compare() }
 
         assertContains(failure.message.orEmpty(), "'/paths' in the baseline document is not an object")
+    }
+
+    @Test
+    fun `a report over its size limit says how many differences are missing`(
+        @TempDir directory: File,
+    ) {
+        val report = directory.resolve("changes.txt")
+        val changes = listOf("/a", "/b", "/c").map { Change(ChangeSeverity.BREAKING, it, "x") }
+
+        // One line, `/a: x`, has 6 bytes.
+        ChangeReport.write(report, changes, JsonObject(emptyMap()), JsonObject(emptyMap()), maxBytes = 6)
+
+        assertEquals(
+            "Breaking (3)\n/a: x\n\nNot compared (0)\n\nCompatible (0)\nand 2 more differences not listed here\n",
+            report.readText(),
+        )
     }
 }

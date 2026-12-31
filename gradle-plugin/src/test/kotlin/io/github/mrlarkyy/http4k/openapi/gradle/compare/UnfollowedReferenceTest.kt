@@ -265,7 +265,7 @@ class UnfollowedReferenceTest {
                 unused("a local reference without a target", "{}", null, ""","A":{"items":${ref("#/nowhere")}}"""),
             )
 
-    /** The [section] of the components loses `N`,which the [path] refers to by the document's own URI at [reference]. */
+    /** The [section] of the components loses `N`, which the [path] refers to by the document's own URI at [reference]. */
     private fun removedComponent(
         section: String,
         reference: String,

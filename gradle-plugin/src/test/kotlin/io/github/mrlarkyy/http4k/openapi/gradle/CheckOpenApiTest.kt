@@ -95,12 +95,89 @@ class CheckOpenApiTest {
                 /paths/~1items/post: operation removed
                 /paths/~1items/get/parameters: part of the change at /paths/~1items/get/parameters/0
 
-                Not compared (0)
+                Not compared (1)
+                /components/schemas/Unused/type: differs, not compared at this place; an effect on a client is listed at the operation that uses it
 
-                Compatible (3)
+                Compatible (2)
                 /paths/~1new: path added
-                /components/schemas/Unused/type: differs; an effect on a client is listed at the operation that uses it
                 /paths/~1items/get/description: differs, without a meaning for a client
+
+                """.trimIndent(),
+                build.text("changes.txt"),
+            )
+        }
+    }
+
+    @Test
+    fun `a difference behind a breaking change or a changed server default is not listed as compatible`() {
+        fun document(
+            description: String,
+            server: String,
+            item: String,
+        ) = """{"openapi":"3.1.0","servers":[{"url":"/{h}","variables":{"h":{"default":"$server"}}}],""" +
+            """"paths":{"/items":{"get":{"parameters":[{"name":"q","in":"query","description":"$description",""" +
+            """"schema":{}}]},"post":{"requestBody":{"content":{"application/json":""" +
+            """{"schema":{"${'$'}ref":"#/components/schemas/Item"}}}}}}},""" +
+            """"components":{"schemas":{"Item":{"type":"object",$item}}}}"""
+
+        TestBuild().use { build ->
+            build.compare(
+                document("old", "a", """"properties":{"100%":{"type":"string"},"k":{"const":"a"},"y":{}}"""),
+                document(
+                    "new",
+                    "b",
+                    """"required":["y"],"properties":{"100%":{"type":"integer"},"k":{"const":"b"},"y":{}}""",
+                ),
+            )
+
+            build.buildAndFail("compare")
+
+            assertEquals(
+                """
+                Breaking (3)
+                #/components/schemas/Item/properties/100%/type: the type changed from [string] to [integer]
+                #/components/schemas/Item/properties/k/enum: the enum value "a" was removed
+                #/components/schemas/Item/properties/y: the property became required
+
+                Not compared (4)
+                /servers/0/variables: changed, not compared
+                /components/schemas/Item/properties/k/const: differs, not compared at this place; an effect on a client is listed at the operation that uses it
+                /components/schemas/Item/required: differs, not compared at this place; an effect on a client is listed at the operation that uses it
+                /servers/0/variables/h/default: part of the change at /servers/0/variables
+
+                Compatible (2)
+                #/components/schemas/Item/properties/k/enum: the enum value "b" was added
+                /paths/~1items/get/parameters/0/description: differs, without a meaning for a client
+
+                """.trimIndent(),
+                build.text("changes.txt"),
+            )
+        }
+    }
+
+    @Test
+    fun `with a reference that is not followed an unclassified difference is listed as not compared`() {
+        fun document(
+            version: String,
+            type: String,
+        ) = """{"openapi":"3.1.0","info":{"title":"t","version":"$version"},"paths":{},""" +
+            """"components":{"schemas":{"A":{"${'$'}ref":"x.json"},"B":{"type":"$type"}}}}"""
+
+        TestBuild().use { build ->
+            build.compare(document("1", "string"), document("2", "integer"))
+
+            build.buildAndFail("compare")
+
+            assertEquals(
+                """
+                Breaking (1)
+                /components/schemas/A/${'$'}ref: the documents differ and hold a reference that is not followed, to 'x.json', so the change cannot be classified
+
+                Not compared (1)
+                /components/schemas/B/type: differs, not compared, as the reference to 'x.json' is not followed
+
+                Compatible (1)
+                /info/version: differs, without a meaning for a client
 
                 """.trimIndent(),
                 build.text("changes.txt"),

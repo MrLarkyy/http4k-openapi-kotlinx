@@ -7,7 +7,8 @@ import java.util.TreeMap
 
 /**
  * The report file: every change of the comparison and every other difference of the two documents, grouped by class.
- * Equal documents give equal bytes.
+ * A difference that no change is at is only compatible when it has no meaning for a client. Equal documents give equal
+ * bytes.
  */
 internal object ChangeReport {
     /** Left for the headings and the last line below 64 MiB. */
@@ -23,19 +24,34 @@ internal object ChangeReport {
 
     private val STRICTEST_FIRST = SECTIONS.map { it.first }
 
-    /** A difference that no change is at; [around] is a change above or below it. */
+    /**
+     * A difference that no change is at; [around] is a change above or below it that gives it its class, [unfollowed]
+     * the reference because of which it has none.
+     */
     private class Difference(
         val place: DocumentDifferences.Place,
         val severity: ChangeSeverity,
-        val meaningless: Boolean,
         val around: Change?,
+        val unfollowed: String?,
     ) {
         fun line(): String {
             val message =
                 when {
-                    meaningless -> "differs, without a meaning for a client"
-                    around != null -> "part of the change at ${around.pointer}"
-                    else -> "differs; an effect on a client is listed at the operation that uses it"
+                    around != null -> {
+                        "part of the change at ${around.pointer}"
+                    }
+
+                    unfollowed != null -> {
+                        "differs, not compared, as the reference to '$unfollowed' is not followed"
+                    }
+
+                    severity == ChangeSeverity.COMPATIBLE -> {
+                        "differs, without a meaning for a client"
+                    }
+
+                    else -> {
+                        "differs, not compared at this place; an effect on a client is listed at the operation that uses it"
+                    }
                 }
             return "${place.pointer()}: $message"
         }
@@ -53,18 +69,21 @@ internal object ChangeReport {
         var below: Change? = null
     }
 
+    /** [unfollowed] is the target of a reference that the comparison does not follow. */
     fun write(
         file: File,
         changes: List<Change>,
         baseline: JsonObject,
         current: JsonObject,
+        unfollowed: String? = null,
+        maxBytes: Int = MAX_BYTES,
     ) {
-        val differences = differences(changes, baseline, current)
+        val differences = differences(changes, baseline, current, unfollowed)
         file.bufferedWriter(Charsets.UTF_8).use { writer ->
             if (changes.isEmpty() && differences.isEmpty()) {
                 writer.write("No differences\n")
             } else {
-                sections(writer, changes, differences)
+                sections(writer, changes, differences, maxBytes)
             }
         }
     }
@@ -73,6 +92,7 @@ internal object ChangeReport {
         writer: Writer,
         changes: List<Change>,
         differences: List<Difference>,
+        maxBytes: Int,
     ) {
         var size = 0L
         var missing = 0
@@ -82,7 +102,7 @@ internal object ChangeReport {
             if (missing == 0) {
                 val text = escaped(line()) + "\n"
                 val bytes = text.toByteArray(Charsets.UTF_8).size
-                if (size + bytes <= MAX_BYTES) {
+                if (size + bytes <= maxBytes) {
                     size += bytes
                     writer.write(text)
                     return
@@ -106,21 +126,28 @@ internal object ChangeReport {
         changes: List<Change>,
         baseline: JsonObject,
         current: JsonObject,
+        unfollowed: String?,
     ): List<Difference> {
         val root = places(changes)
         val differences = ArrayList<Difference>()
         DocumentDifferences.walk(baseline, current) { place, meaningless ->
             var node: Node? = root
             var above: Change? = null
-            for (name in place.names()) {
+            val names = place.names()
+            for (name in names) {
                 above = stricter(node?.here, above)
                 node = node?.members?.get(name)
             }
             // A change at the very place has a line of its own.
             if (node?.here == null) {
-                val around = if (meaningless) null else stricter(above, node?.below)
-                val severity = around?.severity ?: ChangeSeverity.COMPATIBLE
-                differences.add(Difference(place, severity, meaningless, around))
+                // A compatible change around says nothing about the rest of what is below it.
+                val around =
+                    stricter(above, node?.below)?.takeIf { !meaningless && it.severity != ChangeSeverity.COMPATIBLE }
+                val unknown = unfollowed?.takeIf { around == null && names.first() != "info" }
+                val severity =
+                    around?.severity
+                        ?: if (meaningless && unknown == null) ChangeSeverity.COMPATIBLE else ChangeSeverity.NOT_COMPARED
+                differences.add(Difference(place, severity, around, unknown))
             }
         }
         return differences
@@ -153,11 +180,7 @@ internal object ChangeReport {
                 }
 
                 pointer.startsWith("#/") -> {
-                    try {
-                        pointer.substring(2).split('/').map(RefResolver::decoded)
-                    } catch (invalid: IllegalArgumentException) {
-                        return null
-                    }
+                    pointer.substring(2).split('/').map(::decoded)
                 }
 
                 else -> {
@@ -166,6 +189,14 @@ internal object ChangeReport {
             }
         return tokens.map { it.replace("~1", "/").replace("~0", "~") }
     }
+
+    // What is appended to a reference is not percent-encoded, so a name such as `100%` is taken as it is.
+    private fun decoded(token: String): String =
+        try {
+            RefResolver.decoded(token)
+        } catch (_: IllegalArgumentException) {
+            token
+        }
 
     /** [first] when both are equally strict. */
     private fun stricter(

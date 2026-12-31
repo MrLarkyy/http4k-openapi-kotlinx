@@ -389,8 +389,8 @@ internal class SchemaComparison(
                 val value = old[keyword]
                 if (value != new[keyword]) {
                     breaking("$pointer/${escaped(keyword)}", "'$keyword' changed and cannot be classified")
-                } else if (value != null && ReferenceHolder.OBJECT.holds(keyword)) {
-                    referenced(value, ReferenceHolder.OBJECT.member(keyword))
+                } else if (value != null && DocumentMember.OBJECT.holds(keyword)) {
+                    referenced(value, DocumentMember.OBJECT.member(keyword))
                 }
             }
         }
@@ -398,9 +398,9 @@ internal class SchemaComparison(
         /** How a schema under an unknown keyword is used is unknown, so a change of it in either direction counts. */
         private fun referenced(
             value: JsonElement,
-            holder: ReferenceHolder,
+            holder: DocumentMember,
         ) {
-            if (value is JsonArray) value.forEach { referenced(it, ReferenceHolder.OBJECT) }
+            if (value is JsonArray) value.forEach { referenced(it, holder.element()) }
             if (value !is JsonObject) return
             for ((name, child) in value) {
                 if (!holder.holds(name)) continue

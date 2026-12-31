@@ -20,8 +20,9 @@ import java.nio.file.Files
  * A task of this type that is registered by hand needs all its file properties, [reportFile] included.
  *
  * The [reportFile] lists every difference between the two documents with its JSON pointer, under `Breaking`,
- * `Not compared` and `Compatible`. It is written whether the task passes or fails, holds up to 64 MiB, and is removed
- * when the documents cannot be compared.
+ * `Not compared` and `Compatible`. A difference that the comparison does not judge at its place is under
+ * `Not compared`. It is written whether the task passes or fails, holds up to 64 MiB, and is removed when the documents
+ * cannot be compared.
  *
  * A removed property is breaking in a request as well as in a response: a strict server rejects a request property it no
  * longer knows and a lenient one drops it. Accept the removal with `updateOpenApiBaseline`

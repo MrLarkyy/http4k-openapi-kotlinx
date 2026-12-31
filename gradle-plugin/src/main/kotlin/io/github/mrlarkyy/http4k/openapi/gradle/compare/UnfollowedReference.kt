@@ -20,7 +20,7 @@ internal data class UnfollowedReference(
         val parent: Place?,
         val key: String,
         val element: JsonElement,
-        val holder: ReferenceHolder,
+        val holder: DocumentMember,
     ) {
         fun pointer(): String {
             val path = generateSequence(this, Place::parent).toList().asReversed()
@@ -45,26 +45,26 @@ internal data class UnfollowedReference(
          */
         fun first(document: DocumentSide): UnfollowedReference? {
             val pending = ArrayDeque<Place>()
-            pending.add(Place(null, "", document.root, ReferenceHolder.OBJECT))
-            val targets = ArrayDeque<Pair<String, ReferenceHolder>>()
-            val met = HashSet<Pair<String, ReferenceHolder>>()
+            pending.add(Place(null, "", document.root, DocumentMember.OBJECT))
+            val targets = ArrayDeque<Pair<String, DocumentMember>>()
+            val met = HashSet<Pair<String, DocumentMember>>()
             // By identity: the hash code of an object covers everything below it.
             val walked: MutableSet<JsonElement> = Collections.newSetFromMap(IdentityHashMap())
             while (true) {
                 val place = pending.removeLastOrNull() ?: nextTarget(targets, document) ?: return null
                 // A link is only looked at in part, so what else leads to it looks again.
-                if (place.holder != ReferenceHolder.LINK && !walked.add(place.element)) continue
+                if (place.holder != DocumentMember.LINK && !walked.add(place.element)) continue
                 when (val element = place.element) {
                     is JsonArray -> {
                         for (index in element.indices.reversed()) {
-                            pending.add(Place(place, "$index", element[index], ReferenceHolder.OBJECT))
+                            pending.add(Place(place, "$index", element[index], place.holder.element()))
                         }
                     }
 
                     is JsonObject -> {
                         val found = of(element, document) ?: scheme(place, element, document)
                         found?.let { (key, target) -> return UnfollowedReference("${place.pointer()}/$key", target) }
-                        val local = document.localRef(element)?.takeIf { place.holder.holds("\$ref") }
+                        val local = document.localRef(element)
                         local?.let { it to place.holder }?.takeIf(met::add)?.let(targets::add)
                         for (key in element.keys.sortedDescending()) {
                             if (place.holder.holds(key)) {
@@ -80,7 +80,7 @@ internal data class UnfollowedReference(
 
         /** The next of the [targets] that exists, with the reference as the start of its pointers. */
         private fun nextTarget(
-            targets: ArrayDeque<Pair<String, ReferenceHolder>>,
+            targets: ArrayDeque<Pair<String, DocumentMember>>,
             document: DocumentSide,
         ): Place? {
             while (targets.isNotEmpty()) {
