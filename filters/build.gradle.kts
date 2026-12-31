@@ -12,6 +12,7 @@ dependencies {
     compileOnly(libs.http4k.api.openapi)
 
     testImplementation(libs.http4k.api.openapi)
+    testImplementation(libs.http4k.multipart)
 }
 
 publishing.publications.withType<MavenPublication>().configureEach {

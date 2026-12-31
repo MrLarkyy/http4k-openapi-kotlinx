@@ -11,8 +11,9 @@ import org.http4k.lens.LensFailure
  * Turns exceptions thrown by the wrapped handler into `application/problem+json` responses (RFC 9457).
  *
  * The first of [mappers] that returns a problem wins. Otherwise a failed request lens becomes a 400 (415 for an
- * unsupported content type) naming the offending parameters, and everything else a 500 without any detail. Errors
- * that are not an [Exception] propagate.
+ * unsupported content type) naming the offending parameters, and everything else, including a lens failure on a
+ * response, the configuration or another source than the request, a 500 without any detail. Errors that are not an
+ * [Exception] propagate.
  *
  * ```kotlin
  * val app = ProblemDetailsFilter(listOf(problemFor<NoSuchElementException> { Problem(Status.NOT_FOUND) }))

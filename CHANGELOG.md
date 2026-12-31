@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 - Module `filters` (artifact `http4k-api-extras`) for http4k server filters, independent of the OpenAPI modules; not
   published yet.
 - In `filters` (not published yet): RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
-  `application/problem+json` without internal messages (lens failures into 400 or 415 naming the parameter), with
+  `application/problem+json` without internal messages (lens failures on the request into 400 or 415 naming the parameter), with
   custom `ProblemMapper`s and an `onUnhandled` hook; `ProblemErrorResponseRenderer` renders the errors and unknown
   paths of an http4k contract the same way.
 - In `filters` (not published yet): `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
