@@ -219,10 +219,8 @@ internal class DefaultValues(
 
         /** The [occurrences] of one definition without their optional properties, in layers by how many of them are around. */
         fun decodeStripped(occurrences: List<Occurrence>): Stripped {
-            val paths = occurrences.mapTo(HashSet()) { it.path }
-            val byDepth = occurrences.groupBy { found -> found.path.indices.count { found.path.subList(0, it) in paths } }
             val layers =
-                byDepth.toSortedMap().values.map { layer ->
+                layersOf(occurrences) { it.path }.map { layer ->
                     val decoded = decode(layer, layer.map { it.stripped }) ?: return Stripped(occurrences, emptyList(), isAcceptedAsGiven)
                     Layer(layer, decoded)
                 }
@@ -284,7 +282,7 @@ internal class DefaultValues(
 
         /**
          * Those of [defaults] that each of the [occurrences] gets while it keeps all other values of the example. One that
-         * is rejected that way does not get them.
+         * is rejected that way, or was encoded without the property, does not get them.
          */
         fun shownByAll(
             occurrences: List<Occurrence>,
@@ -292,12 +290,35 @@ internal class DefaultValues(
         ): Map<String, JsonElement> {
             val shown =
                 defaults.filter { (name, value) ->
-                    val holders = occurrences.filter { name in it.value }
-                    // Objects that are rejected together may be accepted alone. One that is rejected alone may be so because
-                    // it gets another default.
-                    isShown(holders, name, value) ?: holders.distinctBy { it.value }.all { isShown(listOf(it), name, value) ?: false }
+                    occurrences.all { name in it.value } &&
+                        comparedTogether(occurrences, name).all { holders ->
+                            // Objects that are rejected together may be accepted alone. One that is rejected alone may be so
+                            // because it gets another default.
+                            isShown(holders, name, value)
+                                ?: holders.distinctBy { it.value }.all { isShown(listOf(it), name, value) ?: false }
+                        }
                 }
             return if (budget.isSpent) emptyMap() else shown
+        }
+
+        /**
+         * The groups of the [occurrences] to compare without the property [name]. An object inside that property of another
+         * one goes away with it, so no group has both. One inside another property changes what the outer one is given, so
+         * these are compared together and also layer by layer.
+         */
+        private fun comparedTogether(
+            occurrences: List<Occurrence>,
+            name: String,
+        ): List<List<Occurrence>> = (layersOf(occurrences) { it.path + name } + layersOf(occurrences) { it.path }).distinct()
+
+        /** The [occurrences] by how many of the places that [placeOf] gives for them they are in, the outer ones first. */
+        private fun layersOf(
+            occurrences: List<Occurrence>,
+            placeOf: (Occurrence) -> List<String>,
+        ): List<List<Occurrence>> {
+            val places = occurrences.mapTo(HashSet(), placeOf)
+            val byDepth = occurrences.groupBy { found -> (0..found.path.size).count { found.path.subList(0, it) in places } }
+            return byDepth.toSortedMap().values.toList()
         }
 
         /** Whether the [holders] without the property [name] become what they are with [value] in it, or null when rejected. */

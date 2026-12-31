@@ -164,7 +164,8 @@ defined once. `required` lists the properties in declaration order.
 - A `default` is kept only when every other value of the object was seen to go away without changing it, so a value that
   accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional property is
   changed from its default and from the value in your example. When a class occurs several times in an example, its
-  objects change together.
+  objects change together. When a made-up value makes a set merge some of them but not all, the other properties have no
+  `default`.
 - The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
   subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
   made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other properties have no `default`.

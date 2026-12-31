@@ -20,7 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * subclass, by a sample or by the example, because a default may fall back to what that value happens to have, and
  * inside every value that is put in such a value in turn. Whatever is put in is looked into, or no default is kept:
  * when a place would be filled inside more than [FillSearch.MAX_NESTED] such values, when no sample of some group is
- * accepted, and when the budget ends.
+ * accepted, when a set merges only some of the filled objects, and when the budget ends.
  *
  * Not seen is what no value shows: a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type
  * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, such as
@@ -40,7 +40,7 @@ internal class ConstantDefaults(
     private val descriptor: SerialDescriptor,
     private val examples: List<JsonObject>,
     private val stripped: List<JsonObject>,
-    private val first: List<JsonObject>,
+    first: List<JsonObject>,
     candidates: Map<String, JsonElement>,
     private val leaves: ExampleLeaves,
     private val equivalence: DescriptorEquivalence,
@@ -48,6 +48,7 @@ internal class ConstantDefaults(
     private val decode: (List<JsonObject>) -> List<JsonObject>?,
 ) {
     private val kept = LinkedHashMap(candidates)
+    private val first = DecodedObjects(JsonArray(stripped), JsonArray(first)).let { objectsIn(it.aligned ?: it.output) }
 
     // What each object has in an element with all its leaves changed at once.
     private val changed = LinkedHashMap<String, List<JsonElement?>>()
@@ -250,14 +251,11 @@ internal class ConstantDefaults(
         val supplied = search.supplied
         if (isDecided(supplied)) return
         val name = descriptor.getElementName(search.index)
-        // When a set merged some objects, it is not known which one is which.
         val written =
-            if (filled.input.size == filled.output.size) {
-                val shown = objectsIn(filled.output)
+            filled.aligned?.let { output ->
+                val shown = objectsIn(output)
                 val input = JsonArray(objectsIn(filled.input).mapIndexed { at, given -> writtenOut(name, given, shown[at]) })
                 if (input == filled.input) filled else run(input, supplied)
-            } else {
-                null
             }
         if (written == null) {
             kept.keys.retainAll(supplied)

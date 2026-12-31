@@ -2139,6 +2139,32 @@ class DefaultValuesTest {
         val fixed: Int = 7,
     )
 
+    @Serializable
+    data class Office(
+        val country: String = "US",
+        val business: Boolean = false,
+        val branch: Office? = if (country == "CZ" && business) Office("DE") else null,
+    )
+
+    @Serializable
+    data class Hub(
+        val country: String = "US",
+        val free: Int = 10,
+        val inner: Hub? = null,
+        val rate: Int = if (country == "CZ" && inner?.rate == free) 0 else 21,
+    )
+
+    @Serializable
+    data class Couple(
+        val n: Int = 5,
+        val m: Int = 0,
+        val next: Couple? = null,
+    ) {
+        init {
+            require(m == 0 || next == null || next.m == 0 || n != next.n)
+        }
+    }
+
     private class Case(
         val name: String,
         val expected: String,
@@ -2928,6 +2954,24 @@ class DefaultValuesTest {
                 Notes(listOf(Note("US", note = "too long"), Note("CZ"))),
                 "Note",
             ),
+            Case(
+                "from inside the property of another one",
+                """{"country":"US","business":false}""",
+                Office(branch = Office("CZ", business = true, branch = Office())),
+                "Office",
+            ),
+            Case(
+                "only while the one inside it keeps its value",
+                """{"country":"US","free":10,"inner":null}""",
+                Hub("CZ", inner = Hub(rate = 10)),
+                "Hub",
+            ),
+            Case(
+                "only when the one inside it changes too",
+                """{"country":"US","free":10,"inner":null}""",
+                Hub("CZ", free = 21, inner = Hub(rate = 10)),
+                "Hub",
+            ),
         )
     }
 
@@ -2991,6 +3035,7 @@ class DefaultValuesTest {
             // `max` is constant too, but the given days are accepted only with the given `max`.
             Case("a limited list that needs its limit", """{"days":[1],"step":5,"fixed":7}""", Window(listOf(1, 2), 3, 6), "Window"),
             Case("a map of at most two keys", """{"name":"x","fixed":7}""", TwoQuotas(mapOf(Period.MONTH to Quota())), "TwoQuotas"),
+            Case("two objects that may not have it both", """{"n":5,"m":0,"next":null}""", Couple(1, 1, Couple(2, 1)), "Couple"),
         )
 
     @TestFactory
