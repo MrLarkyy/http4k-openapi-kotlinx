@@ -9,6 +9,12 @@ dependencies {
     "containerTestImplementation"(project(":reference-service:domain"))
     "containerTestImplementation"(project(":reference-service:persistence"))
     "containerTestImplementation"(project(":reference-service:messaging"))
+    "containerTestImplementation"(project(":reference-service:api"))
+    "containerTestImplementation"(project(":reference-service:app"))
+    "containerTestImplementation"(libs.reference.http4k.core)
+    "containerTestImplementation"(platform(libs.opentelemetry.bom))
+    "containerTestImplementation"(libs.opentelemetry.sdk)
+    "containerTestImplementation"(libs.opentelemetry.sdk.testing)
     "containerTestImplementation"(libs.kafka.clients)
     "containerTestImplementation"(libs.testcontainers.kafka)
     // Gradle picks kotlin-test's JUnit 5 variant by itself only for the `test` source set.

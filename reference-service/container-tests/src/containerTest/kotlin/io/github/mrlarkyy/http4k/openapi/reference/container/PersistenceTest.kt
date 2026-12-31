@@ -75,6 +75,20 @@ class PersistenceTest {
         assertEquals("55P03", failure.sqlState())
     }
 
+    @Test
+    fun `an order held by another transaction is read without waiting`() {
+        val id = placeOrder(CUSTOMER, LINES).id
+        val impatient = JooqTransactor(PostgresTestDatabase.impatient(database))
+
+        val read =
+            transactor.inTransaction { holder ->
+                holder.orders.load(id)
+                impatient.inTransaction { it.orders.find(id) }
+            }
+
+        assertEquals(Order(id, CUSTOMER, LINES, OrderStatus.PLACED), read)
+    }
+
     private fun stored(id: OrderId): Order? = transactor.inTransaction { it.orders.load(id) }
 
     private fun storedPayment(id: OrderId): Payment? = transactor.inTransaction { it.payments.findByOrder(id) }

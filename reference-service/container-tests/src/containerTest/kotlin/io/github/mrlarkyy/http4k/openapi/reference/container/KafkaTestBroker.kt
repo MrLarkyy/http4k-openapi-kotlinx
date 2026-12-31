@@ -42,10 +42,12 @@ internal object KafkaTestBroker {
         key: String,
         eventType: String,
         payload: String,
+        traceParent: String? = null,
     ) {
         val record = ProducerRecord(topic, key, payload)
         record.headers().add("event-id", UUID.randomUUID().toString().encodeToByteArray())
         record.headers().add("event-type", eventType.encodeToByteArray())
+        if (traceParent != null) record.headers().add("traceparent", traceParent.encodeToByteArray())
         val config = mapOf<String, Any>(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG to bootstrapServers)
         KafkaProducer(config, StringSerializer(), StringSerializer()).use { it.send(record).get() }
     }
