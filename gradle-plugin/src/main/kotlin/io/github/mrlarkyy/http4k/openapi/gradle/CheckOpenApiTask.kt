@@ -37,8 +37,9 @@ import java.nio.file.Files
  * Schemas are read by the OpenAPI version of their document. These fail the task as well: a schema that no longer
  * accepts null; `nullable` or a boolean exclusive bound left in a document that moves from 3.0 to 3.1; keywords beside a
  * `$ref` that 3.0 ignores or that conflict with its target; a changed `xml` object; a property added where
- * `additionalProperties`, `patternProperties`, `unevaluatedProperties` or a `not` around the schema gives it another
- * meaning; a required response property without a schema becoming optional; a `oneOf` branch added to a request or
+ * `additionalProperties` gives it another meaning; any change in or below a schema with a keyword that the comparison
+ * does not model, such as `patternProperties`, `unevaluatedProperties` or `not`, or whose own keywords, `$ref`, `allOf`
+ * members and unions name one property twice or restrict each other's by `additionalProperties`; a required response property without a schema becoming optional; a `oneOf` branch added to a request or
  * removed from a response that may share values with another; a status, media type or path that contradicts the range,
  * default or path template which covered it; a `3XX` or default response removed where the baseline declares no `2XX`;
  * a changed `encoding`; and a changed list that holds a parameter or a server URL twice.

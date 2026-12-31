@@ -427,8 +427,8 @@ class SchemaComparisonTest {
                 "a change behind an unknown keyword",
                 """{"not":{"${'$'}ref":"#/components/schemas/A"}}""",
                 """{"not":{"${'$'}ref":"#/components/schemas/A"}}""",
-                listOf("B components/schemas/A/type", "C components/schemas/A/type"),
-                listOf("B components/schemas/A/type", "C components/schemas/A/type"),
+                listOf("B components/schemas/A/type"),
+                listOf("B components/schemas/A/type"),
                 """{"A":{"type":"number"}}""",
                 """{"A":{"type":"integer"}}""",
             ),
@@ -436,8 +436,8 @@ class SchemaComparisonTest {
                 "a property added behind an unknown keyword",
                 """{"not":{"${'$'}ref":"#/components/schemas/A"}}""",
                 """{"not":{"${'$'}ref":"#/components/schemas/A"}}""",
-                List(2) { "B components/schemas/A/properties/b" },
-                List(2) { "B components/schemas/A/properties/b" },
+                listOf("B components/schemas/A/properties/b"),
+                listOf("B components/schemas/A/properties/b"),
                 """{"A":{"properties":{"a":{}}}}""",
                 """{"A":{"properties":{"a":{},"b":{}}}}""",
             ),
@@ -553,9 +553,165 @@ class SchemaComparisonTest {
             ),
         )
 
+    private fun ref(name: String): String = """"${'$'}ref":"#/components/schemas/$name""""
+
+    private fun orNull(schema: String): String = """{"anyOf":[$schema,{"type":"null"}]}"""
+
+    private fun strings(vararg names: String): String = names.joinToString(",", """"properties":{""", "}") { """"$it":{"type":"string"}""" }
+
+    /** `N` and `M` accept null, `A` and `B` do not. */
+    private val nullable =
+        """{"N":{"type":["object","null"]},"M":{"type":["object","null"]},"S":{"type":["string","null"]},
+            "A":{"type":"object"},"B":{"type":"object","minProperties":1}}"""
+
+    private val nulls =
+        listOf(
+            row(
+                "null dropped from a type beside references that keep it",
+                """{"type":["object","null"],"anyOf":[{${ref("N")}},{${ref("M")}}]}""",
+                """{"type":"object","anyOf":[{${ref("N")}},{${ref("M")}}]}""",
+                narrowed,
+            ),
+            row(
+                "null added to an allOf",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                orNull("""{"allOf":[{${ref("A")}},{${ref("B")}}]}"""),
+                widened,
+            ),
+            row("null added to a lone enum", """{"enum":["a"]}""", orNull("""{"enum":["a"]}"""), widened),
+            row("null added to a lone const", """{"const":"a"}""", orNull("""{"const":"a"}"""), widened),
+            row("null added to a not", """{"not":{"type":"integer"}}""", orNull("""{"not":{"type":"integer"}}"""), broken),
+            row(
+                "null added to an enum whose reference accepts it",
+                """{${ref("S")},"enum":["a"]}""",
+                """{"type":["string","null"],"enum":["a",null]}""",
+                widened,
+            ),
+            Row(
+                "null dropped from an enum together with its type",
+                """{"type":["string","null"],"enum":["a",null]}""",
+                """{"enum":["a"]}""",
+                listOf("B s", "C s/type"),
+                listOf("C s", "B s/type"),
+            ),
+            row(
+                "a null branch added to a oneOf whose other branch accepts null",
+                """{${ref("N")}}""",
+                """{"oneOf":[{${ref("N")}},{"type":"null"}]}""",
+                narrowed,
+            ),
+            Row(
+                "a schema beside the null branch of a oneOf that became nullable",
+                """{"oneOf":[{${ref("A")}},{"type":"null"}]}""",
+                """{"oneOf":[{${ref("A")}},{"type":"null"}]}""",
+                listOf("B s", "C components/schemas/A"),
+                listOf("C s", "B components/schemas/A"),
+                """{"A":{"type":"string"}}""",
+                """{"A":{"type":["string","null"]}}""",
+            ),
+            Row(
+                "a schema of two branches that became nullable, reported where it is",
+                """{"anyOf":[{${ref("A")}},{${ref("B")}}]}""",
+                """{"anyOf":[{${ref("A")}},{${ref("B")}}]}""",
+                listOf("C components/schemas/A"),
+                listOf("B components/schemas/A"),
+                """{"A":{"type":"string"},"B":{"type":"integer"}}""",
+                """{"A":{"type":["string","null"]},"B":{"type":"integer"}}""",
+            ),
+        ).map { if (it.baselineSchemas == "{}") it.copy(baselineSchemas = nullable, currentSchemas = nullable) else it }
+
+    /** Changes that are harmless by themselves, in schemas where another keyword applies to the same values. */
+    private val entangled =
+        listOf(
+            row(
+                "a property added beside an allOf that names it",
+                """{"allOf":[{${ref("A")}}],${strings("n")}}""",
+                """{"allOf":[{${ref("A")}}],"properties":{"n":{"type":"string"},"id":{"type":"integer"}}}""",
+                broken,
+                "/properties/id",
+            ).copy(baselineSchemas = """{"A":{${strings("id")}}}""", currentSchemas = """{"A":{${strings("id")}}}"""),
+            row(
+                "a property added beside a reference that names it",
+                """{${ref("A")},${strings("n")}}""",
+                """{${ref("A")},"properties":{"n":{"type":"string"},"id":{"type":"integer"}}}""",
+                broken,
+                "/properties/id",
+            ).copy(baselineSchemas = """{"A":{${strings("id")}}}""", currentSchemas = """{"A":{${strings("id")}}}"""),
+            Row(
+                "a property added to one allOf member that another names",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                listOf("B components/schemas/B/properties/id"),
+                listOf("B components/schemas/B/properties/id"),
+                """{"A":{${strings("id")}},"B":{${strings("n")}}}""",
+                """{"A":{${strings("id")}},"B":{${strings("n", "id")}}}""",
+            ),
+            Row(
+                "a property added to one allOf member that no other names",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                listOf("C components/schemas/B/properties/m"),
+                listOf("C components/schemas/B/properties/m"),
+                """{"A":{${strings("id")}},"B":{${strings("n")}}}""",
+                """{"A":{${strings("id")}},"B":{${strings("n", "m")}}}""",
+            ),
+            Row(
+                "a property added to an allOf member beside one with additional properties",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}]}""",
+                listOf("B components/schemas/B/properties/id"),
+                listOf("B components/schemas/B/properties/id"),
+                """{"A":{"additionalProperties":{"type":"string"}},"B":{}}""",
+                """{"A":{"additionalProperties":{"type":"string"}},"B":{"properties":{"id":{"type":"integer"}}}}""",
+            ),
+            Row(
+                "a property added behind a reference beside unevaluatedProperties",
+                """{${ref("A")},"unevaluatedProperties":false}""",
+                """{${ref("A")},"unevaluatedProperties":false}""",
+                listOf("B components/schemas/A/properties/b"),
+                listOf("B components/schemas/A/properties/b"),
+                """{"A":{${strings("a")}}}""",
+                """{"A":{${strings("a", "b")}}}""",
+            ),
+            row(
+                "an allOf branch added beside unevaluatedProperties",
+                """{"allOf":[{${ref("A")}}],"unevaluatedProperties":false}""",
+                """{"allOf":[{${ref("A")}},{${ref("B")}}],"unevaluatedProperties":false}""",
+                broken,
+                "/allOf/1",
+            ).copy(baselineSchemas = nullable, currentSchemas = nullable),
+            Row(
+                "any additional properties removed beside unevaluatedProperties",
+                """{"allOf":[{${ref("A")}}],"unevaluatedProperties":false}""",
+                """{"allOf":[{${ref("A")}}],"unevaluatedProperties":false}""",
+                listOf("B components/schemas/A/additionalProperties"),
+                listOf("B components/schemas/A/additionalProperties"),
+                """{"A":{"additionalProperties":true}}""",
+                """{"A":{}}""",
+            ),
+            row(
+                "any items removed beside unevaluatedItems",
+                """{"items":{},"unevaluatedItems":false}""",
+                """{"unevaluatedItems":false}""",
+                broken,
+                "/items",
+            ),
+            row("any items removed", """{"items":{}}""", "{}", same),
+            row(
+                "a restriction beside a recursive reference",
+                "{}",
+                """{${ref("A")}}""",
+                narrowed,
+                "/additionalProperties/type",
+            ).copy(
+                baselineSchemas = """{"A":{"additionalProperties":{${ref("A")},"type":"object"}}}""",
+                currentSchemas = """{"A":{"additionalProperties":{${ref("A")},"type":"object"}}}""",
+            ),
+        )
+
     @TestFactory
     fun `a schema change is classified by what a client can still send and receive`(): List<DynamicTest> =
-        (keywords + versions + references).flatMap { row ->
+        (keywords + versions + references + nulls + entangled).flatMap { row ->
             listOf(Direction.REQUEST to row.request, Direction.RESPONSE to row.response).map { (direction, expected) ->
                 dynamicTest("${row.name} in a ${direction.name.lowercase()}") {
                     val changes =
@@ -563,6 +719,7 @@ class SchemaComparisonTest {
                             document(row.baselineSchemas, row.baselineVersion),
                             document(row.currentSchemas, row.currentVersion),
                         ).compare(Json.parseToJsonElement(row.baseline), Json.parseToJsonElement(row.current), direction, "#/s")
+                            .listed
 
                     assertEquals(
                         expected,
@@ -625,6 +782,7 @@ class SchemaComparisonTest {
     ): List<Change> =
         SchemaComparison(document(baselineSchemas), document(currentSchemas))
             .compare(Json.parseToJsonElement(baseline), Json.parseToJsonElement(current), direction, "#/s")
+            .listed
 
     private fun document(
         schemas: String,

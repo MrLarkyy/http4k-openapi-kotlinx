@@ -29,17 +29,15 @@ internal class OpenApiComparison(
                 collector.breaking(pointer, "path removed")
                 continue
             }
-            // A concrete path takes requests from the templates that cover it.
+            // A more concrete path takes requests from the templates that cover it.
             val covering =
-                if ('{' in path) {
-                    emptyList()
-                } else {
+                lazy {
                     templates.covering(path).map {
                         OperationComparison.Template(old.getValue(it.template), pointer(it.template), it.arguments)
                     }
                 }
             if (oldItem == null) {
-                val breaks = collector.breaks { covering.forEach { operations.addedPath(newItem, pointer, it) } }
+                val breaks = collector.breaks { covering.value.forEach { operations.addedPath(newItem, pointer, it) } }
                 if (!breaks) collector.compatible(pointer, "path added")
             } else {
                 operations.pathItem(oldItem, newItem, pointer, covering)

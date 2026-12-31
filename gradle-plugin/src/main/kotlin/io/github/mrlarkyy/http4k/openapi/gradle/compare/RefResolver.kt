@@ -133,7 +133,7 @@ internal class RefResolver(
 
     /** The schema at [ref]; a target that only refers on is followed. */
     fun resolve(ref: String): SchemaShape {
-        val chain = LinkedHashMap<String, Boolean>()
+        val chain = LinkedHashMap<String, SchemaShape>()
         var current = ref
         var shape: SchemaShape
         while (true) {
@@ -146,12 +146,16 @@ internal class RefResolver(
             shape = SchemaShape.of(target(current), dialect)
             val next = shape.ref
             if (next == null || !isLocal(next) || shape.copy(ref = null, nullable = false) != SchemaShape.ANY) break
-            chain[current] = shape.nullable
+            chain[current] = shape
             current = next
         }
         resolved[current] = shape
-        for ((link, nullable) in chain.entries.reversed()) {
-            if (nullable) shape = shape.copy(nullable = true)
+        for ((link, alias) in chain.entries.reversed()) {
+            if (alias.nullable) {
+                val either = alias.written.eitherNull
+                val written = shape.written.copy(orNull = shape.written.orNull || !either, eitherNull = either)
+                shape = shape.copy(nullable = true, written = written)
+            }
             resolved[link] = shape
         }
         return shape

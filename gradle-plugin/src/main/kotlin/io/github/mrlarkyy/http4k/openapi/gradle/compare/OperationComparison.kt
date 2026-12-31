@@ -29,8 +29,8 @@ internal class OperationComparison(
     )
 
     /**
-     * A path item of the baseline at [pointer] whose path template covers a concrete path; [arguments] holds the segment
-     * of that path for each parameter of the template.
+     * A path item of the baseline at [pointer] whose path template covers a more concrete path; [arguments] holds the
+     * segment of that path for each parameter of the template that it names a value for.
      */
     class Template(
         val item: JsonElement,
@@ -43,7 +43,7 @@ internal class OperationComparison(
         old: JsonElement,
         new: JsonElement,
         pointer: String,
-        covering: List<Template>,
+        covering: Lazy<List<Template>>,
     ) {
         val (oldItem, newItem) = collector.pathItems(old, new, pointer)
         if (external(oldItem, newItem, pointer)) return
@@ -62,7 +62,7 @@ internal class OperationComparison(
             } else if (oldOperation == null) {
                 val breaks =
                     collector.breaks {
-                        for (template in covering) shadowed(template, method, newItem, newOperation, pointer)
+                        for (template in covering.value) shadowed(template, method, newItem, newOperation, pointer)
                     }
                 if (!breaks) collector.compatible(at, "operation added")
             } else {
@@ -76,7 +76,7 @@ internal class OperationComparison(
         }
     }
 
-    /** Compares the operations of a concrete path that the current document adds with those of a [template]. */
+    /** Compares the operations of a more concrete path that the current document adds with those of a [template]. */
     fun addedPath(
         added: JsonElement,
         pointer: String,
@@ -283,7 +283,7 @@ internal class OperationComparison(
     private fun explode(
         side: DocumentSide,
         parameter: Parameter,
-    ): Boolean = side.flag(parameter.node, "explode", parameter.pointer) ?: (style(side, parameter) == "form")
+    ): Boolean = side.flag(parameter.node, "explode", parameter.pointer) ?: (style(side, parameter) in EXPLODED_STYLES)
 
     private fun requestBody(
         old: JsonElement?,
@@ -468,6 +468,8 @@ internal class OperationComparison(
     private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
 
     private companion object {
+        /** The styles for which `explode` is true by default; `cookie` is one of OpenAPI 3.2. */
+        private val EXPLODED_STYLES = setOf("form", "cookie")
         private val ENCODINGS = listOf("encoding", "itemEncoding", "prefixEncoding")
         private val UUID = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 

@@ -61,15 +61,16 @@ and Security. Entries are written for users of the library and name every breaki
   those that can break a client of the baseline, such as a removed operation, server URL, request property or response
   property or a new required request property. A removed request property counts because a strict server rejects it and
   a lenient one drops it; accept it by updating the baseline. Schemas are read by the document's OpenAPI version, so
-  these fail as well: a schema that no longer accepts null through any of its `type`, `enum` or union; `nullable` or a
-  boolean exclusive bound left in when a document moves from 3.0 to 3.1; keywords next to a `$ref` that 3.0 ignores or
+  these fail as well: a schema that no longer accepts null through its `type`, `enum`, `allOf`, union or a reference in
+  them, or whose `oneOf` accepts it in two branches and so rejects it; `nullable` or a boolean exclusive bound left in when a document moves from 3.0 to 3.1; keywords next to a `$ref` that 3.0 ignores or
   that conflict with the referenced schema; a changed `xml` object. So do: a property added where `additionalProperties`
-  gave it another schema or, in a response, allowed none; a property added beside `patternProperties` or
-  `unevaluatedProperties`, or in a schema referred to under a keyword such as `not`; a required response property that had
-  no schema declared becoming optional; and a `oneOf` branch added to a request or removed from a response that may share
+  gave it another schema or, in a response, allowed none; any change, also an added property, in or below a schema with a
+  keyword that the comparison does not model, such as `patternProperties`, `unevaluatedProperties`, `if` or `not`, or
+  whose own keywords, `$ref`, `allOf` members and unions name one property twice or restrict each other's properties by
+  `additionalProperties`; a required response property that had no schema declared becoming optional; and a `oneOf` branch added to a request or removed from a response that may share
   values with another, unless their JSON types, a required `enum` or `const` property or a discriminator tell them apart.
-  And so do: a status, media type, concrete path or operation of one added with a contract that contradicts the range, default or path
-  template which covered it before; a `3XX` or default response removed where the baseline declares no `2XX`; a changed
+  And so do: a status, media type, path or operation of one added with a contract that contradicts the range, default or
+  less concrete path template which covered it before, such as `/u/{id}/p/latest` beside `/u/{id}/p/{pid}`; a `3XX` or default response removed where the baseline declares no `2XX`; a changed
   member that OpenAPI ignores beside a `$ref`, or a conflict between a path item and the members beside its `$ref`; a
   changed `encoding`, also behind a `$ref`; and a changed list that holds a parameter or a server URL twice.
   Limitation: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it can alter

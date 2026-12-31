@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
  * way, by a pointer that may be percent-encoded, an `$id`, an anchor or a schema that only refers on. The changes with
  * one message at one place are reported once, in the strictest class of them and with one of their pointers as it is
  * written: the one that names the place itself where there is one. A change that is written from where an operation
- * uses a shared parameter, request body or response stays one for each such use.
+ * uses a shared parameter, request body or response stays one for each such use that it breaks most.
  *
  * A change that the comparison calls compatible is that only for what it read. It is not compared when a reference that
  * the comparison does not read leads to its place, into it or to what is around it, see [ReferenceReach], and when a
@@ -61,7 +61,9 @@ internal object ReportedChanges {
 
     private val SAME_PLACE_AND_MESSAGE = compareBy<Placed>({ it.known }, { it.place }, { it.change.message })
 
-    private val STRICTEST = compareBy<Placed>({ STRICTEST_FIRST.indexOf(it.severity) }, { it.index })
+    /** A change that is breaking by itself comes before one that needs a [Change.reason] for it. */
+    private val STRICTEST =
+        compareBy<Placed>({ STRICTEST_FIRST.indexOf(it.severity) }, { it.change.reason != null }, { it.index })
 
     /** The [changes] that a comparison of [baseline] and [current] found, in their order. */
     fun of(
@@ -97,7 +99,8 @@ internal object ReportedChanges {
     /**
      * Puts those to report of the changes with one message at one place, which are ordered by their [Placed.use], into
      * [reported]. A reference to the place stands for every use of it, so with one there is one change to report;
-     * without one there is one for each use, because each use is another operation that the change reaches.
+     * without one there is one for each use, because each use is another operation that the change reaches. A use that the
+     * change breaks less is left out: at one place a change has one class.
      */
     private fun once(
         same: List<Placed>,
@@ -107,11 +110,13 @@ internal object ReportedChanges {
             merged(same, reported)
             return
         }
+        val strictest = same.minWith(STRICTEST).severity
+        val uses = same.filter { it.severity == strictest }
         var from = 0
-        while (from < same.size) {
+        while (from < uses.size) {
             var to = from + 1
-            while (to < same.size && same[to].use == same[from].use) to++
-            merged(same.subList(from, to), reported)
+            while (to < uses.size && uses[to].use == uses[from].use) to++
+            merged(uses.subList(from, to), reported)
             from = to
         }
     }
@@ -123,7 +128,8 @@ internal object ReportedChanges {
     ) {
         val strictest = same.minWith(STRICTEST)
         val named = same.filter { it.isDirect }.minWithOrNull(STRICTEST) ?: strictest
-        val message = strictest.change.message + strictest.unread?.let { "; $it" }.orEmpty()
+        val reason = strictest.unread ?: strictest.change.reason
+        val message = strictest.change.message + reason?.let { "; $it" }.orEmpty()
         reported[named.index] = Change(strictest.severity, named.change.pointer, message)
     }
 

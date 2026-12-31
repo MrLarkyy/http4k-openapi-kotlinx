@@ -21,6 +21,7 @@ class OpenApiComparisonTest {
         val current: String,
         val expected: List<String>,
         val baselineVersion: String = "3.1.0",
+        val currentVersion: String = "3.1.0",
     )
 
     private fun document(
@@ -538,8 +539,82 @@ class OpenApiComparisonTest {
     /** A server whose URL is a variable with the default [value]. */
     private fun defaulting(value: String): String = """{"url":"/{v}","variables":{"v":{"default":"$value"}}}"""
 
+    /** A path with two parameters, and one beside it that gives the second a fixed value and answers with [type]. */
+    private fun fixed(type: String?): String {
+        val parameters = listOf("id", "pid").map { """{"name":"$it","in":"path","required":true,"schema":{"type":"string"}}""" }
+        val latest =
+            type?.let { ""","/u/{id}/p/latest":{"get":{"parameters":[${parameters[0]}],"responses":{"200":${typed(it)}}}}""" }
+        return """"paths":{"/u/{id}/p/{pid}":{"get":{"parameters":$parameters,"responses":{"200":${typed("string")}}}}""" +
+            latest.orEmpty() + "}"
+    }
+
+    /** Responses with one schema each, those of [problems] beside the `default`. */
+    private fun failing(vararg problems: String): String {
+        val statuses = problems.map { it to "P" } + ("default" to "E")
+        val responses = statuses.joinToString(",") { (status, name) -> """"$status":{${json(ref("#/components/schemas/$name"))}}""" }
+        return referring(answers(responses), """"schemas":{"E":{"type":"integer"},"P":{"type":"string"}}""")
+    }
+
+    /** Responses with one encoding header that is shared and has the [description]. */
+    private fun encoded(
+        description: String,
+        vararg statuses: String,
+    ): String {
+        val encoding = """"encoding":{"f":{"headers":{"X":{"${'$'}ref":"#/components/headers/H"}}}}"""
+        val responses = statuses.joinToString(",") { """"$it":{"content":{"multipart/form-data":{$encoding}}}""" }
+        return referring(answers(responses), """"headers":{"H":{"description":"$description"}}""")
+    }
+
+    private val cookie = """"name":"c","in":"cookie","style":"cookie""""
+
     private val coveredRows =
         listOf(
+            Row(
+                "one schema that contradicts the default for several statuses",
+                failing(),
+                failing("400", "404", "409"),
+                listOf("B #/components/schemas/P/type"),
+            ),
+            Row(
+                "one changed encoding header for several statuses that the default covered",
+                encoded("a", "default"),
+                encoded("b", "404", "409", "default"),
+                listOf("B #/components/headers/H"),
+            ),
+            Row(
+                "another response for a path that fixes one of the parameters of a template",
+                fixed(null),
+                fixed("integer"),
+                listOf("B /paths/~1u~1{id}~1p~1latest/get/responses/200/$media/schema/type"),
+            ),
+            Row(
+                "the same contract for a path that fixes one of the parameters of a template",
+                fixed(null),
+                fixed("string"),
+                listOf("C /paths/~1u~1{id}~1p~1latest"),
+            ),
+            Row(
+                "another response and another parameter name for a path template",
+                """"paths":{"/a/{id}":{"get":{"responses":{"200":${typed("string")}}}}}""",
+                """"paths":{"/a/{x}":{"get":{"responses":{"200":${typed("integer")}}}}}""",
+                listOf("B /paths/~1a~1{id}", "C /paths/~1a~1{x}"),
+            ),
+            Row(
+                "a cookie style no longer exploded, as it is by default",
+                parameter(cookie),
+                parameter("""$cookie,"explode":false"""),
+                listOf("B $at/parameters/0/explode"),
+                baselineVersion = "3.2.0",
+                currentVersion = "3.2.0",
+            ),
+            Row(
+                "the default of a cookie style written out",
+                parameter(cookie),
+                parameter("""$cookie,"explode":true"""),
+                emptyList(),
+                baselineVersion = "3.2.0",
+                currentVersion = "3.2.0",
+            ),
             Row(
                 "another schema for a status that the default covered",
                 answers(""""default":${typed("string")}"""),
@@ -664,7 +739,8 @@ class OpenApiComparisonTest {
     fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
         (structure + parameters + bodies + responses + serverRows + securityRows + references + coveredRows).map { row ->
             dynamicTest(row.name) {
-                val changes = OpenApiComparison(document(row.baseline, row.baselineVersion), document(row.current)).compare()
+                val baseline = document(row.baseline, row.baselineVersion)
+                val changes = OpenApiComparison(baseline, document(row.current, row.currentVersion)).compare()
 
                 assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
             }
@@ -1150,6 +1226,32 @@ class OpenApiComparisonTest {
                 val operation = """{"get":{"parameters":[${ref("#/components/parameters/P")}]}}"""
                 """"paths":{"/a":$operation,"/b":$operation},"components":{"parameters":{"P":{$query,"required":$it}}}"""
             },
+            changed(
+                "an enum value added to a media type that a request and a response share",
+                values,
+                listOf(
+                    "Breaking (1)",
+                    "$returned/enum: $added",
+                    "Not compared (1)",
+                    "/components/mediaTypes/M/schema/enum: $unjudged",
+                    "Compatible (0)",
+                ),
+            ) {
+                val content = """"content":{"application/json":{"${'$'}ref":"#/components/mediaTypes/M"}}"""
+                get("""{"requestBody":{$content},"responses":{"200":{$content}}}""") +
+                    ""","components":{"mediaTypes":{"M":{"schema":{"enum":[$it]}}}}"""
+            }.copy(baselineVersion = "3.2.0", currentVersion = "3.2.0"),
+            changed(
+                "a property added to a schema that one of its uses closes",
+                "" to ""","b":{}""",
+                once(
+                    "$shared/properties/b: the property was added; cannot be classified, as another keyword of a schema " +
+                        "around it can apply to the same values",
+                ),
+            ) {
+                val closed = """{"allOf":[${ref(shared)}],"unevaluatedProperties":false}"""
+                exchanged(ref(shared), closed, """"B":{"properties":{"a":{}$it}}""")
+            },
         )
 
     private val elsewhere = "https://api.invalid/o.json#/paths/~1x/get"
@@ -1222,8 +1324,8 @@ class OpenApiComparisonTest {
     ): List<DynamicTest> =
         (reports + known + skipped + unread + twice + ways + beside).map { row ->
             dynamicTest(row.name) {
-                val baseline = document(row.baseline)
-                val current = document(row.current)
+                val baseline = document(row.baseline, row.baselineVersion)
+                val current = document(row.current, row.currentVersion)
                 val report = directory.resolve("changes.txt")
                 val changes = ReportedChanges.of(OpenApiComparison(baseline, current).compare(), baseline, current)
 

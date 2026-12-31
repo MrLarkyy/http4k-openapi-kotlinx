@@ -3,13 +3,16 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 
 /**
- * The templated paths of the baseline by their segments, to find those that took the requests of an added concrete
- * path. The work of all searches is bounded, and more of it fails the comparison.
+ * The templated paths of the baseline by their segments, to find those that took the requests of an added path that is
+ * more concrete. The work of all searches is bounded, and more of it fails the comparison.
  */
 internal class PathTemplates(
     templates: Collection<String>,
 ) {
-    /** A [template] that covers a path, with the segment of that path for each parameter that is a whole segment. */
+    /**
+     * A [template] that covers a path, with the segment of that path for each parameter that is a whole segment, unless
+     * the path has a parameter there too.
+     */
     class Cover(
         val template: String,
         val arguments: Map<String, String>,
@@ -37,9 +40,7 @@ internal class PathTemplates(
             for (segment in template.split('/')) {
                 node =
                     if ('{' in segment) {
-                        val prefix = segment.substringBefore('{')
-                        val suffix = segment.substringAfterLast('}', "")
-                        node.templated.getOrPut("$prefix{}$suffix") { Segment(prefix, suffix) }.next
+                        node.templated.getOrPut(unnamed(segment)) { Segment(prefix(segment), suffix(segment)) }.next
                     } else {
                         node.literals.getOrPut(segment, ::Node)
                     }
@@ -48,7 +49,10 @@ internal class PathTemplates(
         }
     }
 
-    /** The templates that the concrete [path] is one case of. */
+    /**
+     * The templates that [path], which can have parameters itself, is one case of; not those that differ from it only by
+     * the names of the parameters, which take the same requests.
+     */
     fun covering(path: String): List<Cover> {
         val segments = path.split('/')
         var nodes = listOf(root)
@@ -67,11 +71,20 @@ internal class PathTemplates(
             }
             nodes = next
         }
-        return nodes.flatMap { it.paths }.map { template ->
+        val own = segments.map(::unnamed)
+        return nodes.flatMap { it.paths }.mapNotNull { template ->
             step()
-            Cover(template, arguments(template.split('/'), segments))
+            val covering = template.split('/')
+            if (covering.map(::unnamed) == own) null else Cover(template, arguments(covering, segments))
         }
     }
+
+    private fun prefix(segment: String): String = segment.substringBefore('{')
+
+    private fun suffix(segment: String): String = segment.substringAfterLast('}', "")
+
+    /** The [segment] of a path without the names of its parameters. */
+    private fun unnamed(segment: String): String = if ('{' in segment) "${prefix(segment)}{}${suffix(segment)}" else segment
 
     private fun arguments(
         template: List<String>,
@@ -80,7 +93,7 @@ internal class PathTemplates(
         val arguments = HashMap<String, String>()
         template.forEachIndexed { index, segment ->
             val name = segment.removeSurrounding("{", "}")
-            if (name != segment && '{' !in name) arguments[name] = path[index]
+            if (name != segment && '{' !in name && '{' !in path[index]) arguments[name] = path[index]
         }
         return arguments
     }

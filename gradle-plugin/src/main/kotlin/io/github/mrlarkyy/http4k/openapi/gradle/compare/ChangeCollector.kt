@@ -11,12 +11,16 @@ internal class ChangeCollector(
 ) {
     private val changes = ArrayList<Change>()
     private val followed = HashSet<Pair<String, ChangeSeverity>>()
+    private var broken = 0
 
-    /** Runs [comparison] and says whether it added a breaking change. */
+    /** Whether [uncompared] found a breaking difference behind a reference. */
+    private var brokenTarget = false
+
+    /** Runs [comparison] and says whether it found a breaking change, also one that was listed before. */
     fun breaks(comparison: () -> Unit): Boolean {
-        val from = changes.size
+        val from = broken
         comparison()
-        return (from until changes.size).any { changes[it].severity == ChangeSeverity.BREAKING }
+        return broken > from
     }
 
     /**
@@ -58,12 +62,13 @@ internal class ChangeCollector(
     /** Ordered by place, so that equal documents give the same report whatever their key order is. */
     fun changes(): List<Change> {
         // Duplicates are found by order, not in a hash set: a document can hold any number of names with one hash code.
-        val sorted = changes.sortedWith(compareBy(Change::pointer, Change::severity, Change::message))
+        val sorted = changes.sortedWith(compareBy(Change::pointer, Change::severity, Change::message, Change::reason))
         return sorted.filterIndexed { index, change -> index == 0 || change != sorted[index - 1] }
     }
 
-    fun add(found: List<Change>) {
-        changes.addAll(found)
+    fun add(found: SchemaChanges) {
+        changes.addAll(found.listed)
+        if (found.breaks) broken++
     }
 
     fun breaking(
@@ -71,6 +76,7 @@ internal class ChangeCollector(
         message: String,
     ) {
         changes.add(Change(ChangeSeverity.BREAKING, pointer, message))
+        broken++
     }
 
     fun compatible(
@@ -111,13 +117,19 @@ internal class ChangeCollector(
                     // Each target is looked at once per comparison, which also ends recursion.
                     val oldRef = before.localRef(element)
                     val newRef = after.localRef(element)
-                    val ref = (oldRef ?: newRef)?.takeIf { followed.add(it to severity) } ?: continue
+                    val ref = oldRef ?: newRef ?: continue
+                    if (!followed.add(ref to severity)) {
+                        // Which targets differ is not remembered, so after one that does no other counts as unchanged.
+                        if (severity == ChangeSeverity.BREAKING && brokenTarget) broken++
+                        continue
+                    }
                     // One of the documents may have no schema with the `$id` that the `$ref` names.
                     val target = if (oldRef == null || newRef == null) null else before.target(ref)
                     if (target != null && target == after.target(ref)) {
                         pending.add(target to holder)
                     } else {
                         notCompared(ref, severity)
+                        brokenTarget = brokenTarget || severity == ChangeSeverity.BREAKING
                     }
                 }
 
@@ -145,5 +157,6 @@ internal class ChangeCollector(
     ) {
         val message = if (severity == ChangeSeverity.BREAKING) "changed and cannot be classified" else "changed, not compared"
         changes.add(Change(severity, pointer, message))
+        if (severity == ChangeSeverity.BREAKING) broken++
     }
 }

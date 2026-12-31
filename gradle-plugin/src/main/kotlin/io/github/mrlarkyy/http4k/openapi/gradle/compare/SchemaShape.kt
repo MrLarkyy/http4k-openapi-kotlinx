@@ -13,13 +13,13 @@ import java.math.BigDecimal
 internal data class SchemaShape(
     /** The `false` schema, which accepts nothing. */
     val never: Boolean = false,
-    /** Whether null is accepted besides what [ref], [types], [oneOf] or [anyOf] accept. */
+    /** Whether this schema, as far as it is known without its references, accepts null while something restricts it. */
     val nullable: Boolean = false,
     val ref: String? = null,
     /** Accepted types without `null`; `null` when any type is accepted. */
     val types: Set<String>? = null,
     val format: String? = null,
-    /** The values of an `enum` or `const` as JSON text, which is the same for equal values. */
+    /** The values of an `enum` or `const` other than null as JSON text, which is the same for equal values. */
     val values: Set<String>? = null,
     val lower: Bound? = null,
     val upper: Bound? = null,
@@ -34,7 +34,7 @@ internal data class SchemaShape(
     val allOf: List<SchemaShape> = emptyList(),
     val discriminator: JsonObject? = null,
     val other: Map<String, JsonElement> = emptyMap(),
-    val unlistedNull: UnlistedNull = UnlistedNull(false),
+    val written: WrittenSchema = WrittenSchema(),
     /**
      * Keywords that [over] could not join, with what both sides say. Such a schema equals only one that conflicts in the
      * same way.
@@ -42,14 +42,22 @@ internal data class SchemaShape(
     val conflicts: Map<String, List<Any?>> = emptyMap(),
 ) {
     /** Whether null is decided by this schema, rather than accepted only because nothing restricts it. */
-    val restrictsNull: Boolean get() = ref != null || types != null || oneOf != null || anyOf != null
+    private val restrictsNull: Boolean
+        get() = ref != null || types != null || values != null || oneOf != null || anyOf != null
 
-    /** Whether a `oneOf` or `anyOf` with this branch accepts null. */
-    private val acceptsNull: Boolean get() = nullable || (!never && !restrictsNull && values?.contains(NULL) != false)
+    /** Whether a `oneOf` or `anyOf` with this branch accepts null, as far as it is known without its references. */
+    private val acceptsNull: Boolean get() = nullable || (!never && !restrictsNull)
+
+    /**
+     * Whether the comparison knows what every keyword does. One that is not understood can say something about the rest of
+     * the schema or about what is below it, unless it is known to stand for itself.
+     */
+    val isModelled: Boolean get() = other.keys.all { it in INDEPENDENT }
 
     /**
      * This schema, whose keywords stand next to a `$ref`, joined with the [target] of that reference. Both apply, so a
-     * keyword that both sides set differently is not reduced to one of them but listed in [conflicts].
+     * keyword that both sides set differently is not reduced to one of them but listed in [conflicts]. Whether the result
+     * accepts null is not set, because it depends on every reference on the way, see [NullAcceptance].
      */
     fun over(target: SchemaShape): SchemaShape {
         val found = LinkedHashMap<String, List<Any?>>()
@@ -90,17 +98,8 @@ internal data class SchemaShape(
                 listOf(additionalProperties, target.additionalProperties, properties, target.properties),
             )
         }
-        // A plain reference that may be null says "this or null"; any other keywords must accept null as well.
-        val joinedNull =
-            when {
-                copy(ref = null, nullable = false) == ANY -> nullable || target.nullable
-                !copy(ref = null).restrictsNull -> target.nullable
-                !target.restrictsNull -> nullable
-                else -> nullable && target.nullable
-            }
         return SchemaShape(
             never = never || target.never,
-            nullable = joinedNull,
             ref = target.ref,
             types = either("type", types, target.types),
             format = either("format", format, target.format),
@@ -117,7 +116,12 @@ internal data class SchemaShape(
             allOf = target.allOf + allOf,
             discriminator = either("discriminator", discriminator, target.discriminator),
             other = union(other, target.other) { it },
-            unlistedNull = UnlistedNull(unlistedNull.found || target.unlistedNull.found),
+            written =
+                WrittenSchema(
+                    unlistedNull = written.unlistedNull || target.written.unlistedNull,
+                    anyItems = written.anyItems || target.written.anyItems,
+                    anyProperties = written.anyProperties || target.written.anyProperties,
+                ),
             conflicts = found,
         )
     }
@@ -135,9 +139,36 @@ internal data class SchemaShape(
         private const val MAX_NUMBER_LENGTH = 1000
         private const val MAX_WRITTEN_ZEROS = 20
         private const val NULL = "null"
-        private val NULL_ONLY = SchemaShape(nullable = true, types = emptySet())
+        private val NULL_ONLY =
+            SchemaShape(nullable = true, types = emptySet(), written = WrittenSchema(valueNull = true))
+
         private val COUNTS =
             setOf("minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties")
+
+        /** Keywords that, where they are only compared by equality, say nothing about any other keyword or schema. */
+        private val INDEPENDENT =
+            COUNTS +
+                setOf(
+                    "minimum",
+                    "maximum",
+                    "exclusiveMinimum",
+                    "exclusiveMaximum",
+                    "format",
+                    "pattern",
+                    "multipleOf",
+                    "uniqueItems",
+                    "readOnly",
+                    "writeOnly",
+                    "nullable",
+                    "contentEncoding",
+                    "contentMediaType",
+                    "xml",
+                    "\$id",
+                    "\$schema",
+                    "\$defs",
+                    "definitions",
+                    "\$dynamicAnchor",
+                )
 
         // `$anchor` only names a schema for a `$ref`, so it restricts nothing.
         // `$dynamicAnchor` is not listed: it also changes what a `$dynamicRef` means.
@@ -270,12 +301,17 @@ internal data class SchemaShape(
             if (typeNull) types = types.orEmpty() - "null"
             val unions = listOfNotNull(oneOf, anyOf)
             // Null is accepted when every keyword that restricts it accepts it; `nullable` of 3.0 overrides them.
-            val restricted = types != null || unions.isNotEmpty()
-            val allAccept =
-                (types == null || typeNull) &&
-                    unions.all { union -> union.any { it.acceptsNull } } &&
-                    values?.contains(NULL) != false
+            val valueNull =
+                if (types == null && values == null) null else (types == null || typeNull) && values?.contains(NULL) != false
+            val restricted = valueNull != null || unions.isNotEmpty()
+            val allAccept = valueNull != false && unions.all { union -> union.any { it.acceptsNull } }
             val accepted = nullable || (restricted && allAccept)
+            // Only null: `type: null` in 3.1, and in 3.0 a nullable type whose `enum` lists nothing but null.
+            val nullOnly = values == setOf(NULL) && (accepted || types == null)
+            // Whether null is among the values is known from `nullable` and [written], so the enum does not repeat it.
+            values = values?.minus(NULL)
+            val oneOfNull = oneOf?.contains(NULL_ONLY) == true
+            val anyOfNull = anyOf?.contains(NULL_ONLY) == true
             oneOf = oneOf?.filter { it != NULL_ONLY }
             anyOf = anyOf?.filter { it != NULL_ONLY }
 
@@ -297,10 +333,17 @@ internal data class SchemaShape(
                     allOf = allOf,
                     discriminator = discriminator,
                     other = other,
-                    unlistedNull = UnlistedNull(unlistedNull),
+                    written =
+                        WrittenSchema(
+                            unlistedNull = unlistedNull,
+                            orNull = nullable,
+                            valueNull = valueNull,
+                            oneOfNull = oneOfNull,
+                            anyOfNull = anyOfNull,
+                            anyItems = items == ANY,
+                            anyProperties = additionalProperties == ANY,
+                        ),
                 )
-            // Only null: `type: null` in 3.1, and in 3.0 a nullable type whose `enum` lists nothing but null.
-            val nullOnly = values == setOf(NULL) && (accepted || types == null)
             if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
             return unwrapped(shape, accepted)
         }
@@ -318,12 +361,15 @@ internal data class SchemaShape(
                     else -> null
                 }
             val result = single ?: shape
-            val isNullable = (accepted || result.nullable) && result.restrictsNull
-            // Where nullability is known from `nullable` or the type, the enum does not repeat it.
-            return result.copy(
-                nullable = isNullable,
-                values = result.values?.let { if (isNullable || result.types != null) it - NULL else it },
-            )
+            // The one schema of a union that has a branch for null as well means "this or null".
+            val written =
+                when {
+                    single == null -> shape.written
+                    shape.written.orNull || shape.written.anyOfNull -> single.written.copy(orNull = true, eitherNull = false)
+                    shape.written.oneOfNull -> single.written.copy(eitherNull = true)
+                    else -> single.written
+                }
+            return result.copy(nullable = (accepted || result.nullable) && result.restrictsNull, written = written)
         }
 
         /** Texts, unlike elements, stay fast to look up when a document holds many with one hash code. */
