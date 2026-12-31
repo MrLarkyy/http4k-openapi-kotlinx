@@ -7,6 +7,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Gradle plugin `io.github.mrlarkyy.http4k-openapi` (Gradle 9.0 and newer, not published yet): the `generateOpenApi`
+  task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
+  The function runs in a separate JVM on the project's runtime classpath; the task is cacheable.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or

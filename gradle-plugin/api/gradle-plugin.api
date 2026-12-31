@@ -1,3 +1,23 @@
+public abstract class io/github/mrlarkyy/http4k/openapi/gradle/GenerateOpenApiTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	protected final fun generate ()V
+	public abstract fun getContractProvider ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDocumentPath ()Lorg/gradle/api/provider/Property;
+	protected abstract fun getExecOperations ()Lorg/gradle/process/ExecOperations;
+	public abstract fun getJavaLauncher ()Lorg/gradle/api/provider/Property;
+	public abstract fun getOutputFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getRuntimeClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+}
+
+public abstract class io/github/mrlarkyy/http4k/openapi/gradle/Http4kOpenApiExtension {
+	public fun <init> ()V
+	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getContractProvider ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDocumentPath ()Lorg/gradle/api/provider/Property;
+	public abstract fun getOutputFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getRuntimeClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
+}
+
 public final class io/github/mrlarkyy/http4k/openapi/gradle/Http4kOpenApiPlugin : org/gradle/api/Plugin {
 	public fun <init> ()V
 	public synthetic fun apply (Ljava/lang/Object;)V
