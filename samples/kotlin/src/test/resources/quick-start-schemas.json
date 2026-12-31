@@ -1,0 +1,32 @@
+{
+  "Inner": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "Item": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "count": {
+        "type": "integer"
+      },
+      "inner": {
+        "$ref": "#/components/schemas/Inner"
+      }
+    },
+    "required": [
+      "name",
+      "count",
+      "inner"
+    ]
+  }
+}
