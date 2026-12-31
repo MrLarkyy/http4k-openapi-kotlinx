@@ -33,6 +33,19 @@ and Security. Entries are written for users of the library and name every breaki
   `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx` (0.1.0-SNAPSHOT).
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
   tested against the lowest, current and newest versions.
+- Gradle plugin `io.github.mrlarkyy.http4k-openapi` (Gradle 9.0 and newer, not published yet): the `generateOpenApi`
+  task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
+  The function runs in a separate JVM on the project's runtime classpath and in the project directory. The task is
+  cacheable; declare files that the function reads as inputs of the task (`inputs.file`).
+- The plugin's `checkOpenApi` task, run by `check`: it compares the generated document with the approved one in
+  `openapi/baseline.json` (`http4kOpenApi.baselineFile`), lists the changes (at most 1000 of each kind) and fails on
+  those that can break a client of the baseline, such as a removed operation, server URL, request property or response
+  property or a new required request property. A removed request property counts because a strict server rejects it and
+  a lenient one drops it; accept it by updating the baseline. Limitation: while either document holds a reference that
+  the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
+  or `anyOf`, any change of the document outside `info` fails until the baseline is updated. The comparison runs in a
+  separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or oversized baseline, or one that needs
+  more than that, fails the task; nothing is read from the network.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,
   aliases of `checkKotlinAbi` and `updateKotlinAbi`), ktlint and a check that `core` stays free of http4k.
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the

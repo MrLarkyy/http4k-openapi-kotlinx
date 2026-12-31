@@ -14,6 +14,8 @@
 kotlin = "2.4.21"
 kotlin-api = "2.2"
 kotlin-stdlib-lowest = "2.2.0"
+# Oldest Gradle the plugin supports: the first whose embedded Kotlin, which plugins run on, is 2.2. Current: the wrapper.
+gradle-lowest = "9.0.0"
 jdk = "21"
 http4k-lowest = "6.0.0.0"
 http4k-current = "6.61.0.0"
