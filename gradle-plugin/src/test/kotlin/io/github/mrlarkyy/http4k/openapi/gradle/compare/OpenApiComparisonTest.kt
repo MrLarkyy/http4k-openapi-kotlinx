@@ -241,6 +241,9 @@ class OpenApiComparisonTest {
     private val callbacks =
         """{"C":{"{url}":{"post":{$bearer,"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C"}}}}}}"""
 
+    private val describedCallback =
+        """{"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C","summary":"s","description":"d","x-a":1}}}"""
+
     private val securityRows =
         listOf(
             Row("security added to an open operation", get("{}"), get("{$bearer}"), listOf("B $at/security")),
@@ -284,6 +287,18 @@ class OpenApiComparisonTest {
                 listOf("B /components/securitySchemes/bearer"),
             ),
             Row("a removed scheme nothing requires", keyScheme, """"components":{}""", listOf("C /components/securitySchemes/key")),
+            Row(
+                "a removed scheme beside an external callback",
+                get("""{"callbacks":{"c":{"${'$'}ref":"https://api.invalid/c.json"}}}""") + ",$keyScheme",
+                get("""{"callbacks":{"c":{"${'$'}ref":"https://api.invalid/c.json"}}}""") + ""","components":{}""",
+                listOf("C /components/securitySchemes/key"),
+            ),
+            Row(
+                "a removed scheme a described callback reference still requires",
+                get(describedCallback) + ""","components":{"callbacks":$callbacks,"securitySchemes":{"bearer":{}}}""",
+                get(describedCallback) + ""","components":{"callbacks":$callbacks}""",
+                listOf("B /components/securitySchemes/bearer"),
+            ),
         )
 
     private val node = """{"properties":{"next":{"${'$'}ref":"#/components/schemas/Node"}},"type":"object"}"""
@@ -307,6 +322,12 @@ class OpenApiComparisonTest {
                 "a nullable type written as 3.0 and as 3.1",
                 ok("""{${json("""{"type":"string","nullable":true}""")}}"""),
                 ok("""{${json("""{"type":["string","null"]}""")}}"""),
+                emptyList(),
+            ),
+            Row(
+                "a changed version beside a reference to the whole document",
+                ok("""{${json("""{"${'$'}ref":"#"}""")}}""") + ""","info":{"version":"1"}""",
+                ok("""{${json("""{"${'$'}ref":"#"}""")}}""") + ""","info":{"version":"2"}""",
                 emptyList(),
             ),
             Row(

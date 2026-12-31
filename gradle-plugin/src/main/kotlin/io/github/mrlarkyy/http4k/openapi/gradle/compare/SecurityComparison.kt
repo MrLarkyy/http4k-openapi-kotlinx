@@ -2,6 +2,7 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -67,7 +68,7 @@ internal class SecurityComparison(
         val items = ArrayDeque<Pair<JsonElement, String>>()
 
         fun add(
-            holder: JsonObject,
+            holder: Map<String, JsonElement>,
             pointer: String,
         ) = holder.forEach { (key, item) -> if (!key.startsWith("x-")) items.add(item to "$pointer/${escaped(key)}") }
 
@@ -83,7 +84,12 @@ internal class SecurityComparison(
                 operation["security"]?.let { names += names(side, it, "$at/security") }
                 for ((name, callback) in side.child(operation, "callbacks", at)) {
                     val callbackAt = "$at/callbacks/${escaped(name)}"
-                    add(side.dereference(callback, callbackAt), callbackAt)
+                    // A callback may be a reference object, whose strings are not path items.
+                    val members =
+                        side.dereference(callback, callbackAt).filterNot { (key, value) ->
+                            key in REFERENCE_MEMBERS && value is JsonPrimitive
+                        }
+                    add(members, callbackAt)
                 }
             }
         }
@@ -119,5 +125,6 @@ internal class SecurityComparison(
 
     private companion object {
         private val WIRE_FIELDS = listOf("type", "in", "name", "scheme", "openIdConnectUrl", "oauth2MetadataUrl")
+        private val REFERENCE_MEMBERS = setOf("\$ref", "summary", "description")
     }
 }

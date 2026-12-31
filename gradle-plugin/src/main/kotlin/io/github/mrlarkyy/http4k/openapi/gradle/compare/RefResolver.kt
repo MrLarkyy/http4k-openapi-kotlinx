@@ -15,31 +15,45 @@ internal class RefResolver(
 ) {
     private val resolved = HashMap<String, SchemaShape>()
 
-    /** The schemas by their `$anchor`; `null` for a name that two of them declare. */
+    /** The schemas by their `$anchor` or `$dynamicAnchor`; `null` for a name that two of them declare. */
     private val anchors: Map<String, JsonObject?> by lazy {
         val found = HashMap<String, JsonObject?>()
-        val pending = ArrayDeque<JsonElement>()
-        pending.add(root)
+        // The flag marks a map whose keys are names, so none of them is read as a keyword.
+        val pending = ArrayDeque<Pair<JsonElement, Boolean>>()
+        pending.add(root to false)
         while (pending.isNotEmpty()) {
-            when (val element = pending.removeLast()) {
-                is JsonArray -> {
-                    pending.addAll(element)
+            val (element, named) = pending.removeLast()
+            when {
+                element is JsonArray -> {
+                    element.forEach { pending.add(it to false) }
                 }
 
-                is JsonObject -> {
-                    pending.addAll(element.values)
-                    val name = (element["\$anchor"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
-                    found[name] = element.takeUnless { name in found }
+                element !is JsonObject -> {}
+
+                named -> {
+                    element.values.forEach { pending.add(it to false) }
                 }
 
-                else -> {}
+                else -> {
+                    for (name in ANCHOR_KEYWORDS.mapNotNullTo(HashSet()) { string(element[it]) }) {
+                        found[name] = element.takeUnless { name in found }
+                    }
+                    for ((key, value) in element) {
+                        if (key !in DATA_KEYWORDS && !key.startsWith("x-")) pending.add(value to (key in NAME_MAPS))
+                    }
+                }
             }
         }
         found
     }
 
-    /** Whether [ref] is a fragment alone, so it points into this document. */
-    fun isLocal(ref: String): Boolean = ref.startsWith("#")
+    private fun string(element: JsonElement?): String? = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    /**
+     * Whether [ref] is a fragment, so it points into this document. `#` alone does not count: comparing the whole
+     * document as a schema would report every change of it, so that reference is compared by its text.
+     */
+    fun isLocal(ref: String): Boolean = ref.length > 1 && ref.startsWith("#")
 
     /** The schema at [ref]; a target that only refers on is followed. */
     fun resolve(ref: String): SchemaShape {
@@ -67,10 +81,9 @@ internal class RefResolver(
         return shape
     }
 
-    /** What the local [ref] points at: a JSON pointer, an `$anchor` name, or the whole document for `#` alone. */
+    /** What the local [ref] points at: a JSON pointer or an anchor name. */
     fun target(ref: String): JsonElement {
         val fragment = ref.removePrefix("#")
-        if (fragment.isEmpty()) return root
         if (!fragment.startsWith("/")) return anchored(ref, decoded(ref, fragment))
         var element: JsonElement = root
         for (token in fragment.substring(1).split('/')) {
@@ -114,5 +127,29 @@ internal class RefResolver(
 
     private companion object {
         private const val MAX_QUOTED = 200
+
+        private val ANCHOR_KEYWORDS = listOf("\$anchor", "\$dynamicAnchor")
+
+        /** Members that hold values, or for `links` no schema at all. */
+        private val DATA_KEYWORDS = setOf("example", "examples", "default", "enum", "const", "links")
+
+        private val NAME_MAPS =
+            setOf(
+                "properties",
+                "patternProperties",
+                "\$defs",
+                "definitions",
+                "dependentSchemas",
+                "schemas",
+                "responses",
+                "parameters",
+                "requestBodies",
+                "headers",
+                "callbacks",
+                "pathItems",
+                "webhooks",
+                "content",
+                "encoding",
+            )
     }
 }
