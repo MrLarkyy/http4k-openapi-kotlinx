@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 
 private const val DESCRIPTION = "description"
 
-private val OPERATIONS = setOf("get", "put", "post", "delete", "options", "head", "patch", "trace")
+private val OPERATIONS = setOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
 
 /**
  * This document, as http4k assembled it, without what makes it invalid: `description` members without a value and empty
