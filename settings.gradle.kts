@@ -18,3 +18,4 @@ rootProject.name = "http4k-openapi-kotlinx"
 
 include(":core", ":http4k", ":tests")
 include(":linkage-check")
+include(":samples:java", ":samples:kotlin")

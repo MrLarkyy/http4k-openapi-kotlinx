@@ -1,12 +1,17 @@
 # Changelog
 
 All notable changes to this project are documented in this file. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Changes are listed under Unreleased until they are released, grouped as Added, Changed, Deprecated, Removed, Fixed
+and Security. Entries are written for users of the library and name every breaking change.
 
 ## [Unreleased]
 
 ### Added
 
+- A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or
@@ -23,7 +28,9 @@ All notable changes to this project are documented in this file. The format foll
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the
   library never constructs it); a linkage test checks the http4k and kotlinx.serialization references of the
   `http4k` module against every tested version.
+- The linkage test also covers the `core` module and reports members that are no longer accessible.
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
-- The linkage test also covers the `core` module and reports members that are no longer accessible.
+
+[Unreleased]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/commits/main

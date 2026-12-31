@@ -8,7 +8,7 @@ Use the Gradle wrapper with JDK 21 (a toolchain is resolved automatically if mis
 ./gradlew build
 ```
 
-`build` compiles, runs ktlint, runs the tests against the lowest, current and newest http4k and
+`build` compiles, runs ktlint, runs the library tests against the lowest, current and newest http4k and
 kotlinx.serialization versions, and checks the public API.
 
 ## Style
