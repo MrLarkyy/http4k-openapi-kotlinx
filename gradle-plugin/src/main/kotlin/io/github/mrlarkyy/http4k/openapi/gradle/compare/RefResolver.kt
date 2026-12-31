@@ -15,6 +15,7 @@ internal class RefResolver(
     /** Which document this is, for error messages. */
     private val document: String,
 ) {
+    val dialect: SchemaDialect = SchemaDialect.of(root)
     private val resolved = HashMap<String, SchemaShape>()
 
     /**
@@ -102,7 +103,7 @@ internal class RefResolver(
                 break
             }
             if (current in chain) fail(current, "leads back to itself")
-            shape = SchemaShape.of(target(current))
+            shape = SchemaShape.of(target(current), dialect)
             val next = shape.ref
             if (next == null || !isLocal(next) || shape.copy(ref = null, nullable = false) != SchemaShape.ANY) break
             chain[current] = shape.nullable

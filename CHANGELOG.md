@@ -60,7 +60,10 @@ and Security. Entries are written for users of the library and name every breaki
   `openapi/baseline.json` (`http4kOpenApi.baselineFile`), lists the changes (at most 1000 of each kind) and fails on
   those that can break a client of the baseline, such as a removed operation, server URL, request property or response
   property or a new required request property. A removed request property counts because a strict server rejects it and
-  a lenient one drops it; accept it by updating the baseline. Limitation: while either document holds a reference that
+  a lenient one drops it; accept it by updating the baseline. Schemas are read by the document's OpenAPI version, so
+  these fail as well: a schema that no longer accepts null through any of its `type`, `enum` or union; `nullable` or a
+  boolean exclusive bound left in when a document moves from 3.0 to 3.1; keywords next to a `$ref` that 3.0 ignores or
+  that conflict with the referenced schema; a changed `xml` object. Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
   or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document
   fails until the baseline is updated, other than one of the texts of `info` (title, summary, description, terms of

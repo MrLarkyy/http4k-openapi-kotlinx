@@ -29,7 +29,7 @@ internal class SchemaComparison(
         pointer: String,
     ): List<Change> {
         changes.clear()
-        Comparison(direction, pointer).compare(SchemaShape.of(baseline), SchemaShape.of(current))
+        Comparison(direction, pointer).compare(SchemaShape.of(baseline, before.dialect), SchemaShape.of(current, after.dialect))
         while (queue.isNotEmpty()) {
             val refs = queue.removeFirst()
             Comparison(refs.direction, place(refs.current)).compare(before.resolve(refs.baseline), after.resolve(refs.current))
@@ -139,8 +139,12 @@ internal class SchemaComparison(
             old: SchemaShape,
             new: SchemaShape,
         ) {
-            if (old.nullable == new.nullable || !old.restrictsNull || !new.restrictsNull) return
-            if (new.nullable) {
+            if (!old.restrictsNull || !new.restrictsNull) return
+            if (old.nullable == new.nullable) {
+                if (old.values != null && !old.unlistedNull.found && new.unlistedNull.found) {
+                    narrowing(pointer, "null is no longer listed in the enum")
+                }
+            } else if (new.nullable) {
                 widening(pointer, "null is now allowed")
             } else {
                 narrowing(pointer, "null is no longer allowed")
@@ -175,6 +179,21 @@ internal class SchemaComparison(
             branches(old.allOf, new.allOf, "allOf", ::widening, ::narrowing)
             discriminator(old.discriminator, new.discriminator)
             other(old.other, new.other)
+            conflicts(old.conflicts, new.conflicts)
+        }
+
+        private fun conflicts(
+            old: Map<String, List<Any?>>,
+            new: Map<String, List<Any?>>,
+        ) {
+            for (keyword in old.keys + new.keys) {
+                if (old[keyword] != new[keyword]) {
+                    breaking(
+                        "$pointer/${escaped(keyword)}",
+                        "'$keyword' next to a reference conflicts with its target and cannot be classified",
+                    )
+                }
+            }
         }
 
         private fun types(

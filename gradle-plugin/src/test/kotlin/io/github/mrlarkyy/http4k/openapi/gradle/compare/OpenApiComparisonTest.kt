@@ -20,9 +20,13 @@ class OpenApiComparisonTest {
         val baseline: String,
         val current: String,
         val expected: List<String>,
+        val baselineVersion: String = "3.1.0",
     )
 
-    private fun document(members: String): JsonObject = Json.parseToJsonElement("""{"openapi":"3.1.0",$members}""") as JsonObject
+    private fun document(
+        members: String,
+        version: String = "3.1.0",
+    ): JsonObject = Json.parseToJsonElement("""{"openapi":"$version",$members}""") as JsonObject
 
     private fun path(item: String): String = """"paths":{"/a":$item}"""
 
@@ -421,6 +425,7 @@ class OpenApiComparisonTest {
                 ok("""{${json("""{"type":"string","nullable":true}""")}}"""),
                 ok("""{${json("""{"type":["string","null"]}""")}}"""),
                 emptyList(),
+                baselineVersion = "3.0.3",
             ),
             Row(
                 "a changed version beside a reference to the whole document",
@@ -506,7 +511,7 @@ class OpenApiComparisonTest {
     fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
         (structure + parameters + bodies + responses + serverRows + securityRows + references).map { row ->
             dynamicTest(row.name) {
-                val changes = OpenApiComparison(document(row.baseline), document(row.current)).compare()
+                val changes = OpenApiComparison(document(row.baseline, row.baselineVersion), document(row.current)).compare()
 
                 assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
             }

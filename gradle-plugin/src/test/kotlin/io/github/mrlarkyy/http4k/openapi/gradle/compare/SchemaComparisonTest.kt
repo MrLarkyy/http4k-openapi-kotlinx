@@ -21,6 +21,8 @@ class SchemaComparisonTest {
         val response: List<String>,
         val baselineSchemas: String = "{}",
         val currentSchemas: String = baselineSchemas,
+        val baselineVersion: String = "3.1.0",
+        val currentVersion: String = "3.1.0",
     )
 
     private data class Unfollowable(
@@ -152,6 +154,31 @@ class SchemaComparisonTest {
             ),
             row("an unknown keyword", """{"pattern":"a"}""", """{"pattern":"b"}""", broken, "/pattern"),
             row(
+                "another xml name",
+                """{"properties":{"id":{"xml":{"name":"id"}}}}""",
+                """{"properties":{"id":{"xml":{"name":"ident"}}}}""",
+                broken,
+                "/properties/id/xml",
+            ),
+            row(
+                "null dropped from an enum beside a type that keeps it",
+                """{"type":["string","null"],"enum":["a",null]}""",
+                """{"type":["string","null"],"enum":["a"]}""",
+                narrowed,
+            ),
+            row(
+                "null dropped from a type beside a union that keeps it",
+                """{"type":["object","null"],"anyOf":[{"type":"object"},{"type":"null"}]}""",
+                """{"type":"object","anyOf":[{"type":"object"},{"type":"null"}]}""",
+                narrowed,
+            ),
+            row(
+                "a null branch dropped from a union beside a type that keeps null",
+                """{"type":["object","null"],"anyOf":[{"type":"object"},{"type":"null"}]}""",
+                """{"type":["object","null"],"anyOf":[{"type":"object"}]}""",
+                narrowed,
+            ),
+            row(
                 "changed annotations",
                 """{"description":"a","title":"a","example":1,"default":1,"x-a":1}""",
                 """{"description":"b","title":"b","example":2,"default":2,"x-a":2}""",
@@ -161,18 +188,60 @@ class SchemaComparisonTest {
 
     private val versions =
         listOf(
-            row("nullable in 3.0 and 3.1", """{"type":"string","nullable":true}""", """{"type":["string","null"]}""", same),
+            row("nullable in 3.0 and 3.1", """{"type":"string","nullable":true}""", """{"type":["string","null"]}""", same)
+                .copy(baselineVersion = "3.0.3"),
             row(
                 "a nullable enum in 3.0 and 3.1",
                 """{"type":"string","nullable":true,"enum":["a"]}""",
                 """{"type":["string","null"],"enum":["a",null]}""",
                 same,
-            ),
+            ).copy(baselineVersion = "3.0.3"),
             row(
                 "exclusive bounds in 3.0 and 3.1",
                 """{"minimum":1,"exclusiveMinimum":true,"maximum":9,"exclusiveMaximum":false}""",
                 """{"exclusiveMinimum":1,"maximum":9.0}""",
                 same,
+            ).copy(baselineVersion = "3.0.3"),
+            row(
+                "a listed null dropped from a nullable 3.0 enum",
+                """{"type":"string","nullable":true,"enum":["a",null]}""",
+                """{"type":"string","nullable":true,"enum":["a"]}""",
+                narrowed,
+            ).copy(baselineVersion = "3.0.3", currentVersion = "3.0.3"),
+            Row(
+                "nullable kept when moving to 3.1",
+                """{"type":"string","nullable":true}""",
+                """{"type":"string","nullable":true}""",
+                listOf("B s", "B s/nullable"),
+                listOf("C s", "B s/nullable"),
+                baselineVersion = "3.0.3",
+            ),
+            Row(
+                "a boolean exclusive bound kept when moving to 3.1",
+                """{"minimum":1,"exclusiveMinimum":true}""",
+                """{"minimum":1,"exclusiveMinimum":true}""",
+                listOf("C s", "B s/exclusiveMinimum"),
+                listOf("B s", "B s/exclusiveMinimum"),
+                baselineVersion = "3.0.3",
+            ),
+            Row(
+                "a keyword next to a reference, ignored until 3.1",
+                """{"${'$'}ref":"#/components/schemas/A","maxLength":3}""",
+                """{"${'$'}ref":"#/components/schemas/A","maxLength":3}""",
+                listOf("B s", "B s/maxLength"),
+                listOf("C s", "B s/maxLength"),
+                """{"A":{"type":"string"}}""",
+                baselineVersion = "3.0.3",
+            ),
+            Row(
+                "an inline limit replaced by one that 3.0 ignores next to a reference",
+                """{"type":"string","maxLength":9}""",
+                """{"${'$'}ref":"#/components/schemas/A","maxLength":9}""",
+                listOf("B s", "B s/maxLength"),
+                listOf("C s", "B s/maxLength"),
+                """{"A":{"type":"string","maxLength":3}}""",
+                baselineVersion = "3.0.3",
+                currentVersion = "3.0.3",
             ),
             row("a type that became nullable", """{"type":"string"}""", """{"type":["string","null"]}""", widened),
             row("a const and an enum of one value", """{"const":"a"}""", """{"enum":["a"]}""", same),
@@ -184,6 +253,7 @@ class SchemaComparisonTest {
                 emptyList(),
                 emptyList(),
                 """{"A":{"type":"object"}}""",
+                baselineVersion = "3.0.3",
             ),
             Row(
                 "a reference that became nullable in 3.0",
@@ -192,13 +262,15 @@ class SchemaComparisonTest {
                 listOf("C s"),
                 listOf("B s"),
                 """{"A":{"type":"object"}}""",
+                baselineVersion = "3.0.3",
+                currentVersion = "3.0.3",
             ),
             row(
                 "null dropped from an external reference",
                 """{"nullable":true,"allOf":[{"${'$'}ref":"https://schemas.invalid/a.json"}]}""",
                 """{"${'$'}ref":"https://schemas.invalid/a.json"}""",
                 narrowed,
-            ),
+            ).copy(baselineVersion = "3.0.3", currentVersion = "3.0.3"),
             Row(
                 "a nullable reference in 3.0 and 3.1",
                 """{"nullable":true,"allOf":[{"${'$'}ref":"#/components/schemas/A"}]}""",
@@ -206,6 +278,7 @@ class SchemaComparisonTest {
                 emptyList(),
                 emptyList(),
                 """{"A":{"type":"object"}}""",
+                baselineVersion = "3.0.3",
             ),
         )
 
@@ -259,6 +332,46 @@ class SchemaComparisonTest {
                 listOf("B s"),
                 listOf("C s"),
                 """{"A":{"type":"string"}}""",
+            ),
+            Row(
+                "a limit looser than the referenced one added beside a new reference",
+                """{"type":"string","maxLength":9}""",
+                """{"${'$'}ref":"#/components/schemas/A","maxLength":9}""",
+                listOf("B s/maxLength"),
+                listOf("B s/maxLength"),
+                """{"A":{"type":"string","maxLength":3}}""",
+            ),
+            Row(
+                "other types beside a new reference",
+                """{"type":["string","integer"]}""",
+                """{"${'$'}ref":"#/components/schemas/A","type":["string","integer"]}""",
+                listOf("B s/type"),
+                listOf("B s/type"),
+                """{"A":{"type":"string"}}""",
+            ),
+            Row(
+                "another property schema beside a new reference",
+                """{"type":"object","properties":{"id":{"type":"string"}}}""",
+                """{"${'$'}ref":"#/components/schemas/A","properties":{"id":{"type":"string"}}}""",
+                listOf("B s/properties"),
+                listOf("B s/properties"),
+                """{"A":{"type":"object","properties":{"id":{"type":"integer"}}}}""",
+            ),
+            Row(
+                "a reference with a tighter limit replaced by the limit inline",
+                """{"${'$'}ref":"#/components/schemas/A","maxLength":3}""",
+                """{"type":"string","maxLength":3}""",
+                listOf("B s/maxLength"),
+                listOf("B s/maxLength"),
+                """{"A":{"type":"string","maxLength":9}}""",
+            ),
+            Row(
+                "closed additional properties beside a reference with properties",
+                """{"type":"object","properties":{"id":{}},"additionalProperties":false}""",
+                """{"${'$'}ref":"#/components/schemas/A","additionalProperties":false}""",
+                listOf("B s/additionalProperties"),
+                listOf("B s/additionalProperties"),
+                """{"A":{"type":"object","properties":{"id":{}}}}""",
             ),
             Row(
                 "a change behind an unknown keyword",
@@ -376,7 +489,11 @@ class SchemaComparisonTest {
         (keywords + versions + references).flatMap { row ->
             listOf(Direction.REQUEST to row.request, Direction.RESPONSE to row.response).map { (direction, expected) ->
                 dynamicTest("${row.name} in a ${direction.name.lowercase()}") {
-                    val changes = compare(row.baseline, row.current, direction, row.baselineSchemas, row.currentSchemas)
+                    val changes =
+                        SchemaComparison(
+                            document(row.baselineSchemas, row.baselineVersion),
+                            document(row.currentSchemas, row.currentVersion),
+                        ).compare(Json.parseToJsonElement(row.baseline), Json.parseToJsonElement(row.current), direction, "#/s")
 
                     assertEquals(
                         expected,
@@ -440,5 +557,8 @@ class SchemaComparisonTest {
         SchemaComparison(document(baselineSchemas), document(currentSchemas))
             .compare(Json.parseToJsonElement(baseline), Json.parseToJsonElement(current), direction, "#/s")
 
-    private fun document(schemas: String): JsonObject = Json.parseToJsonElement("""{"components":{"schemas":$schemas}}""") as JsonObject
+    private fun document(
+        schemas: String,
+        version: String = "3.1.0",
+    ): JsonObject = Json.parseToJsonElement("""{"openapi":"$version","components":{"schemas":$schemas}}""") as JsonObject
 }

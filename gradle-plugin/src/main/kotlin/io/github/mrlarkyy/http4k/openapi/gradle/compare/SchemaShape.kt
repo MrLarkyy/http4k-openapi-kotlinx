@@ -34,32 +34,93 @@ internal data class SchemaShape(
     val allOf: List<SchemaShape> = emptyList(),
     val discriminator: JsonObject? = null,
     val other: Map<String, JsonElement> = emptyMap(),
+    val unlistedNull: UnlistedNull = UnlistedNull(false),
+    /**
+     * Keywords that [over] could not join, with what both sides say. Such a schema equals only one that conflicts in the
+     * same way.
+     */
+    val conflicts: Map<String, List<Any?>> = emptyMap(),
 ) {
     /** Whether null is decided by this schema, rather than accepted only because nothing restricts it. */
     val restrictsNull: Boolean get() = ref != null || types != null || oneOf != null || anyOf != null
 
-    /** This schema, whose keywords stand next to a `$ref`, joined with the [target] of that reference. */
-    fun over(target: SchemaShape): SchemaShape =
-        SchemaShape(
+    /** Whether a `oneOf` or `anyOf` with this branch accepts null. */
+    private val acceptsNull: Boolean get() = nullable || (!never && !restrictsNull && values?.contains(NULL) != false)
+
+    /**
+     * This schema, whose keywords stand next to a `$ref`, joined with the [target] of that reference. Both apply, so a
+     * keyword that both sides set differently is not reduced to one of them but listed in [conflicts].
+     */
+    fun over(target: SchemaShape): SchemaShape {
+        val found = LinkedHashMap<String, List<Any?>>()
+
+        fun conflict(
+            keyword: String,
+            values: List<Any?>,
+        ) {
+            found[keyword] = found[keyword].orEmpty() + values
+        }
+
+        fun <T : Any> either(
+            keyword: String,
+            own: T?,
+            theirs: T?,
+        ): T? {
+            if (own != null && theirs != null && own != theirs) conflict(keyword, listOf(own, theirs))
+            return own ?: theirs
+        }
+
+        fun <T : Any> union(
+            own: Map<String, T>,
+            theirs: Map<String, T>,
+            keyword: (String) -> String,
+        ): Map<String, T> {
+            for ((name, value) in own) either(keyword(name), value, theirs[name])
+            return theirs + own
+        }
+
+        for ((keyword, values) in target.conflicts) conflict(keyword, values)
+        for ((keyword, values) in conflicts) conflict(keyword, values)
+        // `additionalProperties` applies to the properties that its own schema object does not name.
+        if ((additionalProperties != null && target.properties.isNotEmpty()) ||
+            (target.additionalProperties != null && properties.isNotEmpty())
+        ) {
+            conflict(
+                "additionalProperties",
+                listOf(additionalProperties, target.additionalProperties, properties, target.properties),
+            )
+        }
+        // A plain reference that may be null says "this or null"; any other keywords must accept null as well.
+        val joinedNull =
+            when {
+                copy(ref = null, nullable = false) == ANY -> nullable || target.nullable
+                !copy(ref = null).restrictsNull -> target.nullable
+                !target.restrictsNull -> nullable
+                else -> nullable && target.nullable
+            }
+        return SchemaShape(
             never = never || target.never,
-            nullable = nullable || target.nullable,
+            nullable = joinedNull,
             ref = target.ref,
-            types = types ?: target.types,
-            format = format ?: target.format,
-            values = values ?: target.values,
-            lower = lower ?: target.lower,
-            upper = upper ?: target.upper,
-            counts = target.counts + counts,
-            properties = target.properties + properties,
+            types = either("type", types, target.types),
+            format = either("format", format, target.format),
+            values = either("enum", values, target.values),
+            lower = either("minimum", lower, target.lower),
+            upper = either("maximum", upper, target.upper),
+            counts = union(counts, target.counts) { it },
+            properties = union(properties, target.properties) { "properties" },
             required = target.required + required,
-            items = items ?: target.items,
-            additionalProperties = additionalProperties ?: target.additionalProperties,
-            oneOf = oneOf ?: target.oneOf,
-            anyOf = anyOf ?: target.anyOf,
+            items = either("items", items, target.items),
+            additionalProperties = either("additionalProperties", additionalProperties, target.additionalProperties),
+            oneOf = either("oneOf", oneOf, target.oneOf),
+            anyOf = either("anyOf", anyOf, target.anyOf),
             allOf = target.allOf + allOf,
-            discriminator = discriminator ?: target.discriminator,
-            other = target.other + other,
+            discriminator = either("discriminator", discriminator, target.discriminator),
+            other = union(other, target.other) { it },
+            unlistedNull = UnlistedNull(unlistedNull.found || target.unlistedNull.found),
+            conflicts = found,
         )
+    }
 
     /** A `minimum` or `maximum`; OpenAPI 3.0 and 3.1 write the exclusive ones differently. */
     data class Bound(
@@ -80,18 +141,24 @@ internal data class SchemaShape(
 
         // `$anchor` only names a schema for a `$ref`, so it restricts nothing.
         // `$dynamicAnchor` is not listed: it also changes what a `$dynamicRef` means.
-        private val ANNOTATIONS = ComparedPart.SCHEMA.meaningless + setOf("xml", "\$comment", "\$anchor")
+        private val ANNOTATIONS = ComparedPart.SCHEMA.meaningless + setOf("\$comment", "\$anchor")
 
-        fun of(schema: JsonElement?): SchemaShape =
+        fun of(
+            schema: JsonElement?,
+            dialect: SchemaDialect,
+        ): SchemaShape =
             when {
                 schema == null -> ANY
-                schema is JsonObject -> ofObject(schema)
+                schema is JsonObject -> ofObject(schema, dialect)
                 schema is JsonPrimitive && !schema.isString && schema.content == "true" -> ANY
                 schema is JsonPrimitive && !schema.isString && schema.content == "false" -> SchemaShape(never = true)
                 else -> SchemaShape(other = mapOf("schema" to schema))
             }
 
-        private fun ofObject(schema: JsonObject): SchemaShape {
+        private fun ofObject(
+            schema: JsonObject,
+            dialect: SchemaDialect,
+        ): SchemaShape {
             var nullable = false
             var ref: String? = null
             var types: Set<String>? = null
@@ -110,43 +177,105 @@ internal data class SchemaShape(
             val other = LinkedHashMap<String, JsonElement>()
             val bounds = LinkedHashMap<String, JsonElement>()
 
+            // OpenAPI 3.0 ignores what stands next to a `$ref`, so a change of it is only known to be some change.
+            val ignoresSiblings = dialect == SchemaDialect.OPENAPI_30 && schema["\$ref"]?.let(::string) != null
             for ((keyword, value) in schema) {
+                if (ignoresSiblings && keyword != "\$ref") {
+                    if (!isAnnotation(keyword)) other[keyword] = value
+                    continue
+                }
                 val understood =
                     when (keyword) {
-                        "\$ref" -> string(value)?.also { ref = it } != null
-                        "type" -> typeNames(value)?.also { types = it } != null
-                        "nullable" -> boolean(value)?.also { if (it) nullable = true } != null
-                        "format" -> string(value)?.also { format = it } != null
-                        "enum" -> (value as? JsonArray)?.also { values = it.mapTo(LinkedHashSet(), ::text) } != null
-                        "const" -> true.also { constant = text(value) }
-                        "required" -> strings(value)?.also { required = it } != null
-                        "properties" -> shapes(value)?.also { properties = it } != null
-                        "items" -> (value !is JsonArray).also { if (it) items = of(value) }
-                        "additionalProperties" -> true.also { additionalProperties = of(value) }
-                        "oneOf" -> branches(value)?.also { oneOf = it } != null
-                        "anyOf" -> branches(value)?.also { anyOf = it } != null
-                        "allOf" -> branches(value)?.also { allOf = it } != null
-                        "discriminator" -> (value as? JsonObject)?.also { discriminator = it } != null
-                        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum" -> true.also { bounds[keyword] = value }
-                        in COUNTS -> number(value)?.also { counts[keyword] = it } != null
-                        else -> keyword in ANNOTATIONS || keyword.startsWith("x-")
+                        "\$ref" -> {
+                            string(value)?.also { ref = it } != null
+                        }
+
+                        "type" -> {
+                            typeNames(value)?.also { types = it } != null
+                        }
+
+                        "nullable" -> {
+                            val flag = boolean(value)
+                            if (flag == true && dialect == SchemaDialect.OPENAPI_30) nullable = true
+                            flag == false || nullable
+                        }
+
+                        "format" -> {
+                            string(value)?.also { format = it } != null
+                        }
+
+                        "enum" -> {
+                            (value as? JsonArray)?.also { values = it.mapTo(LinkedHashSet(), ::text) } != null
+                        }
+
+                        "const" -> {
+                            true.also { constant = text(value) }
+                        }
+
+                        "required" -> {
+                            strings(value)?.also { required = it } != null
+                        }
+
+                        "properties" -> {
+                            shapes(value, dialect)?.also { properties = it } != null
+                        }
+
+                        "items" -> {
+                            (value !is JsonArray).also { if (it) items = of(value, dialect) }
+                        }
+
+                        "additionalProperties" -> {
+                            true.also { additionalProperties = of(value, dialect) }
+                        }
+
+                        "oneOf" -> {
+                            branches(value, dialect)?.also { oneOf = it } != null
+                        }
+
+                        "anyOf" -> {
+                            branches(value, dialect)?.also { anyOf = it } != null
+                        }
+
+                        "allOf" -> {
+                            branches(value, dialect)?.also { allOf = it } != null
+                        }
+
+                        "discriminator" -> {
+                            (value as? JsonObject)?.also { discriminator = it } != null
+                        }
+
+                        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum" -> {
+                            true.also { bounds[keyword] = value }
+                        }
+
+                        in COUNTS -> {
+                            number(value)?.also { counts[keyword] = it } != null
+                        }
+
+                        else -> {
+                            isAnnotation(keyword)
+                        }
                     }
                 if (!understood) other[keyword] = value
             }
             // A minimum of zero accepts the same as no minimum.
             counts.entries.removeIf { it.key.startsWith("min") && it.value.signum() == 0 }
-            val lower = bound(bounds, "minimum", "exclusiveMinimum", 1, other)
-            val upper = bound(bounds, "maximum", "exclusiveMaximum", -1, other)
+            val lower = bound(bounds, "minimum", "exclusiveMinimum", 1, dialect, other)
+            val upper = bound(bounds, "maximum", "exclusiveMaximum", -1, dialect, other)
             // `const` accepts what an `enum` of that one value does, and next to an `enum` only what both accept.
             constant?.let { only -> values = values?.intersect(setOf(only)) ?: setOf(only) }
+            val unlistedNull = nullable && values?.contains(NULL) == false
 
-            if (types?.contains("null") == true) {
-                nullable = true
-                types = types.orEmpty() - "null"
-            }
-            for (union in listOf(oneOf, anyOf)) {
-                if (union != null && NULL_ONLY in union) nullable = true
-            }
+            val typeNull = types?.contains("null") == true
+            if (typeNull) types = types.orEmpty() - "null"
+            val unions = listOfNotNull(oneOf, anyOf)
+            // Null is accepted when every keyword that restricts it accepts it; `nullable` of 3.0 overrides them.
+            val restricted = types != null || unions.isNotEmpty()
+            val allAccept =
+                (types == null || typeNull) &&
+                    unions.all { union -> union.any { it.acceptsNull } } &&
+                    values?.contains(NULL) != false
+            val accepted = nullable || (restricted && allAccept)
             oneOf = oneOf?.filter { it != NULL_ONLY }
             anyOf = anyOf?.filter { it != NULL_ONLY }
 
@@ -168,17 +297,18 @@ internal data class SchemaShape(
                     allOf = allOf,
                     discriminator = discriminator,
                     other = other,
+                    unlistedNull = UnlistedNull(unlistedNull),
                 )
             // Only null: `type: null` in 3.1, and in 3.0 a nullable type whose `enum` lists nothing but null.
-            val nullOnly = values == setOf(NULL) && (nullable || types == null)
+            val nullOnly = values == setOf(NULL) && (accepted || types == null)
             if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
-            return unwrapped(shape, nullable)
+            return unwrapped(shape, accepted)
         }
 
         /** A `oneOf`, `anyOf` or `allOf` of one schema, with nothing next to it, means that schema. */
         private fun unwrapped(
             shape: SchemaShape,
-            nullable: Boolean,
+            accepted: Boolean,
         ): SchemaShape {
             val single =
                 when {
@@ -188,10 +318,11 @@ internal data class SchemaShape(
                     else -> null
                 }
             val result = single ?: shape
-            val isNullable = (nullable || result.nullable) && result.restrictsNull
+            val isNullable = (accepted || result.nullable) && result.restrictsNull
+            // Where nullability is known from `nullable` or the type, the enum does not repeat it.
             return result.copy(
                 nullable = isNullable,
-                values = result.values?.let { if (isNullable) it - NULL else it },
+                values = result.values?.let { if (isNullable || result.types != null) it - NULL else it },
             )
         }
 
@@ -208,9 +339,17 @@ internal data class SchemaShape(
         /** Writes 100 as `100` instead of `1E+2`, but does not write out the zeros of a huge exponent. */
         private fun readable(number: BigDecimal): BigDecimal = if (number.scale() in -MAX_WRITTEN_ZEROS..-1) number.setScale(0) else number
 
-        private fun branches(value: JsonElement): List<SchemaShape>? = (value as? JsonArray)?.map(::of)
+        private fun isAnnotation(keyword: String): Boolean = keyword in ANNOTATIONS || keyword.startsWith("x-")
 
-        private fun shapes(value: JsonElement): Map<String, SchemaShape>? = (value as? JsonObject)?.mapValues { of(it.value) }
+        private fun branches(
+            value: JsonElement,
+            dialect: SchemaDialect,
+        ): List<SchemaShape>? = (value as? JsonArray)?.map { of(it, dialect) }
+
+        private fun shapes(
+            value: JsonElement,
+            dialect: SchemaDialect,
+        ): Map<String, SchemaShape>? = (value as? JsonObject)?.mapValues { of(it.value, dialect) }
 
         private fun string(value: JsonElement): String? = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -238,15 +377,19 @@ internal data class SchemaShape(
             inclusiveKeyword: String,
             exclusiveKeyword: String,
             tighter: Int,
+            dialect: SchemaDialect,
             other: MutableMap<String, JsonElement>,
         ): Bound? {
             val inclusive = bounds[inclusiveKeyword]
             val exclusive = bounds[exclusiveKeyword]
             val value = inclusive?.let(::number)
             if (inclusive != null && value == null) other[inclusiveKeyword] = inclusive
-            // OpenAPI 3.0 marks the `minimum` or `maximum` as exclusive with a boolean.
+            // OpenAPI 3.0 marks the `minimum` or `maximum` as exclusive with a boolean, 3.1 writes a number.
             val flag = exclusive?.let(::boolean)
-            if (flag != null) return value?.let { Bound(it, flag) }
+            if (dialect == SchemaDialect.OPENAPI_30) {
+                if (flag == null && exclusive != null) other[exclusiveKeyword] = exclusive
+                return value?.let { Bound(it, flag == true) }
+            }
             val limit = exclusive?.let(::number)
             if (exclusive != null && limit == null) other[exclusiveKeyword] = exclusive
             return when {
