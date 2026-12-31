@@ -317,7 +317,8 @@ Java has to spell out what Kotlin leaves implicit:
   with it) have these defects: an empty list in one makes rendering the document fail; a decimal such as `1.5` gives
   `"example": "1.5"` on a `number` property; and without `KotlinxApiRenderer`, http4k 6.0.0.0 gives an object schema
   `"required": []`, which is not valid OpenAPI 3.0.
-- Generated documents are checked for OpenAPI 3.0 and 3.1 only.
+- Contracts are checked against the official OpenAPI schemas for 3.0 and 3.1 on http4k 6.0.0.0 and 6.61.0.0, and for
+  3.2.0, which 6.61.0.0 writes unless you choose a version, on 6.61.0.0; 6.0.0.0 cannot write 3.2.
 
 ## Modules
 
@@ -325,7 +326,7 @@ Java has to spell out what Kotlin leaves implicit:
 |---------|-----------------------------------------------------------|-----------------------------------|
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
-| `filters` | not published yet                                       | http4k server filters, independent of the OpenAPI modules |
+| `filters` | not published yet                                       | http4k server and client filters, independent of the OpenAPI modules |
 | `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
 
 The `linkage-check` module holds the checks behind the linkage tests and is not published.

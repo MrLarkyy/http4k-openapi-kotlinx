@@ -58,6 +58,9 @@ class Http4kRenderingDefectsTest {
     private companion object {
         const val UNEVALUATED_PATH =
             "/paths: property '/a' is not evaluated and the schema does not allow unevaluated properties"
+
+        /** The versions the pinned defects are checked on: those the running http4k can render. */
+        val defectSpecs = OpenApiSpec.supportedBy(MatrixEntry.running())
     }
 
     private val version: String =
@@ -99,16 +102,21 @@ class Http4kRenderingDefectsTest {
     fun `route without a description renders a null description on http4k 6_0`() {
         val expectedDescription = mapOf("6.0.0.0" to JsonNull, "6.61.0.0" to null).getValue(version)
         val nullDescription = "/paths/~1a/post/description: null found, string expected"
+        val errorsOnLowest =
+            mapOf(
+                OpenApiSpec.V3_0 to listOf(nullDescription),
+                OpenApiSpec.V3_1 to listOf(UNEVALUATED_PATH, nullDescription),
+            )
         val expectedErrors =
             mapOf(
-                "6.0.0.0" to listOf(listOf(nullDescription), listOf(UNEVALUATED_PATH, nullDescription)),
-                "6.61.0.0" to listOf(emptyList(), emptyList()),
+                "6.0.0.0" to defectSpecs.map { errorsOnLowest[it] },
+                "6.61.0.0" to defectSpecs.map { emptyList<String>() },
             ).getValue(version)
 
         val documents = renderAll(listOf(route("/a") { returning(OK) }))
 
         assertEquals(
-            listOf(expectedDescription, expectedDescription),
+            defectSpecs.map { expectedDescription },
             documents.map { (_, document) -> operation(document, "/a")["description"] },
         )
         assertEquals(expectedErrors, documents.map { (spec, document) -> validationErrors(spec, document) })
@@ -120,19 +128,21 @@ class Http4kRenderingDefectsTest {
 
         val documents = renderAll(listOf(route("/a") { description = "No response declared." }))
 
+        val since31 =
+            listOf(
+                UNEVALUATED_PATH,
+                noResponses,
+                "/paths/~1a/post/responses: required property 'default' not found",
+            )
+        val expectedErrors =
+            mapOf(OpenApiSpec.V3_0 to listOf(noResponses), OpenApiSpec.V3_1 to since31, OpenApiSpec.V3_2 to since31)
+
         assertEquals(
-            listOf(JsonObject(emptyMap()), JsonObject(emptyMap())),
+            defectSpecs.map { JsonObject(emptyMap()) },
             documents.map { (_, document) -> operation(document, "/a")["responses"] },
         )
         assertEquals(
-            listOf(
-                listOf(noResponses),
-                listOf(
-                    UNEVALUATED_PATH,
-                    noResponses,
-                    "/paths/~1a/post/responses: required property 'default' not found",
-                ),
-            ),
+            defectSpecs.map { expectedErrors.getValue(it) },
             documents.map { (spec, document) -> validationErrors(spec, document) },
         )
     }
@@ -155,9 +165,9 @@ class Http4kRenderingDefectsTest {
                 add(tag("t", "one"))
                 add(tag("t", "two"))
             }
-        assertEquals(listOf(expected, expected), documents.map { (_, document) -> parse(document)["tags"] })
+        assertEquals(defectSpecs.map { expected }, documents.map { (_, document) -> parse(document)["tags"] })
         assertEquals(
-            listOf(emptyList(), emptyList()),
+            defectSpecs.map { emptyList<String>() },
             documents.map { (spec, document) -> validationErrors(spec, document) },
         )
     }
@@ -168,12 +178,12 @@ class Http4kRenderingDefectsTest {
         val routes = listOf(route("/a") { receiving(lens to Shelf(emptyList())) })
 
         val failures =
-            OpenApiSpec.entries.map { spec ->
+            defectSpecs.map { spec ->
                 assertFailsWith<Exception> { ContractFixtures.render(spec, routes) }.message
             }
 
         val message = "Cannot use an empty list to generate a schema!"
-        assertEquals(listOf(message, message), failures)
+        assertEquals(defectSpecs.map { message }, failures)
     }
 
     @Test
@@ -194,7 +204,7 @@ class Http4kRenderingDefectsTest {
                 responseReferences(document).map { schema(document, it) }
             }
 
-        assertEquals(listOf(expected, expected), branches)
+        assertEquals(defectSpecs.map { expected }, branches)
     }
 
     @Test
@@ -215,7 +225,7 @@ class Http4kRenderingDefectsTest {
                 responseReferences(document).map { schema(document, it) }
             }
 
-        assertEquals(listOf(expected, expected), branches)
+        assertEquals(defectSpecs.map { expected }, branches)
     }
 
     @Test
@@ -242,7 +252,8 @@ class Http4kRenderingDefectsTest {
                 }
             }
 
-        assertEquals(listOf(expectedOneType, expectedOneType, expectedTwoTypes, expectedTwoTypes), branches)
+        val expected = listOf(expectedOneType, expectedTwoTypes).flatMap { perSpec -> defectSpecs.map { perSpec } }
+        assertEquals(expected, branches)
     }
 
     @Test
@@ -263,7 +274,7 @@ class Http4kRenderingDefectsTest {
         // Inherited http4k behaviour: its document assembly joins the examples of one body with oneOf.
         val twice = listOf("Entry", "Entry")
         assertEquals(
-            listOf(twice, twice, twice, twice),
+            defectSpecs.flatMap { listOf(twice, twice) },
             documents.flatMap { (_, document) -> listOf(requestReferences(document), responseReferences(document)) },
         )
     }
@@ -290,7 +301,7 @@ class Http4kRenderingDefectsTest {
         val apart = listOf(required("id"), required("name"))
         val overlapping = listOf(required("id"), required("id", "note"))
         assertEquals(
-            listOf(apart, overlapping, apart, overlapping),
+            defectSpecs.flatMap { listOf(apart, overlapping) },
             documents.flatMap { (_, document) ->
                 listOf(requestReferences(document), responseReferences(document)).map { references ->
                     references.map { schema(document, it).jsonObject["required"] }
@@ -305,7 +316,7 @@ class Http4kRenderingDefectsTest {
             mapOf("6.0.0.0" to JsonPrimitive("1.5"), "6.61.0.0" to JsonPrimitive("1.5")).getValue(version)
 
         val examples =
-            OpenApiSpec.entries.map { spec ->
+            defectSpecs.map { spec ->
                 val document = ContractFixtures.render(spec, SerializableContract.serializableRoutes())
                 schemas(document)
                     .values
@@ -313,7 +324,7 @@ class Http4kRenderingDefectsTest {
                     .jsonObject["example"]
             }
 
-        assertEquals(listOf(expected, expected), examples)
+        assertEquals(defectSpecs.map { expected }, examples)
     }
 
     private fun schemas(document: String): JsonObject =
@@ -342,12 +353,12 @@ class Http4kRenderingDefectsTest {
     private fun required(vararg names: String): JsonElement = JsonArray(names.map { JsonPrimitive(it) })
 
     private fun renderAll(routes: List<ContractRoute>): List<Pair<OpenApiSpec, String>> =
-        OpenApiSpec.entries.map { it to ContractFixtures.render(it, routes) }
+        defectSpecs.map { it to ContractFixtures.render(it, routes) }
 
     private fun renderAll(
         routes: List<ContractRoute>,
         renderer: KotlinxApiRenderer,
-    ): List<Pair<OpenApiSpec, String>> = OpenApiSpec.entries.map { it to ContractFixtures.render(it, routes, renderer) }
+    ): List<Pair<OpenApiSpec, String>> = defectSpecs.map { it to ContractFixtures.render(it, routes, renderer) }
 
     private fun requestReferences(document: String): List<String> =
         oneOfReferences(operation(document, "/a").getValue("requestBody").jsonObject)

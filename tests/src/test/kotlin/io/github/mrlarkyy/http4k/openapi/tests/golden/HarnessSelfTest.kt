@@ -56,7 +56,7 @@ class HarnessSelfTest {
 
     @Test
     fun `a document without info fails naming info`() {
-        for (spec in OpenApiSpec.entries) {
+        for (spec in OpenApiSpec.supportedBy(MatrixEntry.running())) {
             val failure =
                 assertFailsWith<AssertionFailedError>("$spec") {
                     GoldenOpenApi.verify("no-info", spec, { mutated(spec) { it.remove("info") } }, settings(ApprovalMode.Verify))
@@ -67,7 +67,7 @@ class HarnessSelfTest {
 
     @Test
     fun `paths as an array fails naming paths`() {
-        for (spec in OpenApiSpec.entries) {
+        for (spec in OpenApiSpec.supportedBy(MatrixEntry.running())) {
             val failure =
                 assertFailsWith<AssertionFailedError>("$spec") {
                     GoldenOpenApi.verify(
