@@ -11,6 +11,16 @@ and Security. Entries are written for users of the library and name every breaki
 
 ### Added
 
+- Module `filters` (artifact `http4k-api-extras`) for http4k server filters, independent of the OpenAPI modules; not
+  published yet.
+- In `filters` (not published yet): RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
+  `application/problem+json` without internal messages (lens failures on the request into 400 or 415 naming the parameter), with
+  custom `ProblemMapper`s and an `onUnhandled` hook; `ProblemErrorResponseRenderer` renders the errors and unknown
+  paths of an http4k contract the same way.
+- In `filters` (not published yet): `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
+  and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
+  details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
+  bytes.
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. Use one renderer per contract.
