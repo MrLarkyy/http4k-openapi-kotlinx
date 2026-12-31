@@ -13,7 +13,8 @@ import kotlinx.serialization.json.JsonObject
  *
  * The same holds inside a value that was put in place of a null, an empty collection, a left out property or another
  * subclass, by a sample or by the example, because a default may fall back to what that value happens to have. It holds
- * for one such value at a time: a fallback behind two empty places is not seen. Neither is a condition that no value
+ * for one such value at a time, with each subclass that [ExampleSamples] can put in it: a fallback behind two empty
+ * places, or behind a second subclass of a type that contains itself, is not seen. Neither is a condition that no value
  * meets, nor a part of a text that every accepted change keeps, nor a source outside the object.
  *
  * @param descriptor the class of the object.
@@ -75,8 +76,8 @@ internal class ConstantDefaults(
         val shown = if (asGiven == base) null else run(asGiven, supplied)
 
         val combined =
-            varyEach(leaves.of(descriptor, index, base), DecodedObject(base, first), shown, supplied) { leaf, filled ->
-                varyInside(index, leaf, filled, supplied)
+            varyEach(leaves.of(descriptor, index, base), DecodedObject(base, first), shown, supplied) { leaf, filled, tried ->
+                varyInside(index, leaf, filled, supplied, tried)
             }
         if (combined != base) combined[name]?.let { changed[name] = it }
     }
@@ -84,16 +85,18 @@ internal class ConstantDefaults(
     /**
      * Changes each of the [found] leaves of the input of [unchanged] and drops the defaults not in [supplied] when a
      * value of one of them is gone neither then nor in [shown]. Every accepted object in which a leaf was filled is
-     * passed to [onFilled], one for each group of fills. Returns that input with all of the leaves changed.
+     * passed to [onFilled], one for each group of fills, with the places that it already tried in the groups before.
+     * Returns that input with all of the leaves changed.
      */
     private fun varyEach(
         found: List<ExampleLeaf>,
         unchanged: DecodedObject,
         shown: DecodedObject?,
         supplied: Set<String>,
-        onFilled: (ExampleLeaf, DecodedObject) -> Unit,
+        onFilled: (ExampleLeaf, DecodedObject, MutableSet<Any>) -> Unit,
     ): JsonObject {
         val base = unchanged.input
+        val present = found.mapTo(HashSet()) { it.place }
         var combined: JsonElement = base
         for (leaf in found) {
             val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObject>()
@@ -115,8 +118,13 @@ internal class ConstantDefaults(
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())
 
             val fills = leaf.fills ?: continue
-            fills.mapNotNull { group -> group.firstNotNullOfOrNull(accepted::get) }.forEach { onFilled(leaf, it) }
-            if (shown != null && goneInShown.isNotEmpty()) onFilled(leaf, shown)
+            val tried = HashSet<Any>()
+            for (filled in fills.mapNotNull { group -> group.firstNotNullOfOrNull(accepted::get) }) {
+                onFilled(leaf, filled, tried)
+                // What was tried at these may have been another item, not the one that was filled.
+                tried.removeAll(present)
+            }
+            if (shown != null && goneInShown.isNotEmpty()) onFilled(leaf, shown, HashSet())
         }
         return combined as JsonObject
     }
@@ -124,13 +132,15 @@ internal class ConstantDefaults(
     /**
      * Changes the leaves of what [leaf] was filled with in [filled], because it may equal the fallback of a default. The
      * values that the constructors gave it are written out first, so that they change too. A place in it without a value
-     * is filled, but not looked into again.
+     * is filled, but not looked into again. The places in [tried] are left out, and those changed now are added: groups of
+     * fills differ in one subclass, and to change all the rest in each of them would spend the budget on large examples.
      */
     private fun varyInside(
         index: Int,
         leaf: ExampleLeaf,
         filled: DecodedObject,
         supplied: Set<String>,
+        tried: MutableSet<Any>,
     ) {
         if (isDecided(supplied)) return
         val name = descriptor.getElementName(index)
@@ -140,7 +150,9 @@ internal class ConstantDefaults(
         if (written == null) {
             kept.keys.retainAll(supplied)
         } else {
-            varyEach(leaves.of(descriptor, index, input).filter { it.isInside(leaf) }, written, null, supplied) { _, _ -> }
+            val inside = leaves.of(descriptor, index, input).filter { it.isInside(leaf) && it.place !in tried }
+            inside.mapTo(tried) { it.place }
+            varyEach(inside, written, null, supplied) { _, _, _ -> }
         }
     }
 

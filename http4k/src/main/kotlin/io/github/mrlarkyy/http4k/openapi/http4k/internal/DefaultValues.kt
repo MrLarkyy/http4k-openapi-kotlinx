@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,6 +25,7 @@ internal class DefaultValues(
 ) {
     private val polymorphic = PolymorphicDescriptors(json)
     private val leaves = ExampleLeaves(maxDepth, polymorphic, overrides)
+    private val resolver = ElementResolver(maxDepth, overrides)
     private val omitted = overrides.omittedDefaults
 
     // The format of the contract may leave defaults and nulls out, which would hide them here.
@@ -69,20 +71,31 @@ internal class DefaultValues(
         val known = decoded.filterValues { !it.isRejected && it.objects.isNotEmpty() }
         if (known.isEmpty()) return rejected
         if (clockChecked.addAll(known.keys)) awaitClockTick()
-        val hidden = OmittedTexts(decoded.flatMap { (name, stripped) -> omittedIn(schema.definitions.getValue(name), stripped) })
+        val omittedValues = decoded.flatMap { (name, stripped) -> omittedIn(schema.definitions.getValue(name), stripped) }
+        val hidden = OmittedTexts(omittedValues, polymorphic, resolver)
         return rejected +
-            known.mapValues { (_, stripped) ->
-                probe.constants(stripped.objects).filterValues { isWritable(it) && !hidden.areIn(it) }
+            known.mapValues { (name, stripped) ->
+                val definition = schema.definitions.getValue(name)
+                probe.constants(stripped.objects).filter { (property, value) ->
+                    isWritable(value) && !hidden.areIn(elementOf(definition, property), value)
+                }
             }
     }
 
-    /** What the constructor gave to the properties of [definition] whose default the user left out. */
+    private fun elementOf(
+        definition: WalkedSchema.Definition,
+        property: String,
+    ): SerialDescriptor = definition.descriptor.getElementDescriptor(definition.descriptor.getElementIndex(property))
+
+    /** What the constructor gave to the properties of [definition] whose default the user left out, with their type. */
     private fun omittedIn(
         definition: WalkedSchema.Definition,
         stripped: Stripped,
-    ): List<JsonElement> {
+    ): List<Pair<SerialDescriptor, JsonElement>> {
         val properties = omitted[definition.descriptor.serialName].orEmpty()
-        return stripped.objects.flatMap { (_, decoded) -> properties.mapNotNull(decoded::get) }
+        return stripped.objects.flatMap { (_, decoded) ->
+            properties.mapNotNull { property -> decoded[property]?.let { elementOf(definition, property) to it } }
+        }
     }
 
     private fun find(

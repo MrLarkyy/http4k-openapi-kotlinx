@@ -1,28 +1,88 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.descriptors.PolymorphicKind
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * The texts in the [values] that constructors gave to omitted properties. Another default may show one of them without
- * reading the property, for instance through a shared constant. Numbers and the empty text are too common to tell.
+ * The texts in the [values] that constructors gave to omitted properties, each with its descriptor. Another default may
+ * show one of them without reading the property, for instance through a shared constant. Numbers and the empty text are
+ * too common to tell. The names of properties and subclasses are no texts of a value, but the keys of a map are. Where
+ * the descriptor does not tell them apart, all count.
  */
+@OptIn(ExperimentalSerializationApi::class)
 internal class OmittedTexts(
-    values: List<JsonElement>,
+    values: List<Pair<SerialDescriptor, JsonElement>>,
+    private val polymorphic: PolymorphicDescriptors,
+    private val resolver: ElementResolver,
 ) {
-    private val texts = values.flatMapTo(HashSet(), ::textsOf).apply { remove("") }
+    private val texts = values.flatMapTo(HashSet()) { (element, value) -> textsOf(element, value) }.apply { remove("") }
     private val long = texts.filter { it.length >= MIN_PART_LENGTH }
 
-    /** Whether [default] holds one of the texts, or a text with one of at least [MIN_PART_LENGTH] characters in it. */
-    fun areIn(default: JsonElement): Boolean = texts.isNotEmpty() && textsOf(default).any { it in texts || long.any(it::contains) }
+    /**
+     * Whether [default], written for [element], holds one of the texts, or a text with one of at least
+     * [MIN_PART_LENGTH] characters in it.
+     */
+    fun areIn(
+        element: SerialDescriptor,
+        default: JsonElement,
+    ): Boolean = texts.isNotEmpty() && textsOf(element, default).any { it in texts || long.any(it::contains) }
 
-    private fun textsOf(element: JsonElement): List<String> =
-        when (element) {
-            is JsonArray -> element.flatMap(::textsOf)
-            is JsonObject -> element.flatMap { (key, value) -> textsOf(value) + key }
-            is JsonPrimitive -> if (element.isString) listOf(element.content) else emptyList()
+    private fun textsOf(
+        element: SerialDescriptor,
+        value: JsonElement,
+    ): List<String> {
+        val resolved = resolver.resolve(element)
+        val type = resolved.descriptor
+        val kind = type.kind
+        return when {
+            resolved.override != null || type.isUnknownType() -> {
+                allTexts(value)
+            }
+
+            kind == StructureKind.LIST && value is JsonArray -> {
+                value.flatMap { textsOf(type.getElementDescriptor(0), it) }
+            }
+
+            kind == StructureKind.MAP && value is JsonObject -> {
+                value.flatMap { (key, entry) -> textsOf(type.getElementDescriptor(1), entry) + key }
+            }
+
+            (kind == StructureKind.CLASS || kind == StructureKind.OBJECT) && value is JsonObject -> {
+                textsOfProperties(type, value)
+            }
+
+            kind is PolymorphicKind && value is JsonObject -> {
+                val subclass = polymorphic.subclassOf(type, value)
+                if (subclass == null) allTexts(value) else textsOfProperties(subclass, JsonObject(value - polymorphic.discriminator(type)))
+            }
+
+            else -> {
+                allTexts(value)
+            }
+        }
+    }
+
+    private fun textsOfProperties(
+        type: SerialDescriptor,
+        value: JsonObject,
+    ): List<String> =
+        value.flatMap { (name, child) ->
+            val index = type.getElementIndex(name)
+            if (index == CompositeDecoder.UNKNOWN_NAME) allTexts(child) + name else textsOf(type.getElementDescriptor(index), child)
+        }
+
+    private fun allTexts(value: JsonElement): List<String> =
+        when (value) {
+            is JsonArray -> value.flatMap(::allTexts)
+            is JsonObject -> value.flatMap { (key, child) -> allTexts(child) + key }
+            is JsonPrimitive -> if (value.isString) listOf(value.content) else emptyList()
         }
 
     private companion object {

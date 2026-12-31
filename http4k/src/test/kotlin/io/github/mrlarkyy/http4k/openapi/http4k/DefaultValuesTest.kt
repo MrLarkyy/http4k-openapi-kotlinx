@@ -956,6 +956,182 @@ class DefaultValuesTest {
         val fixed: Int = 7,
     )
 
+    @Serializable
+    sealed interface Charge
+
+    @Serializable
+    @SerialName("Gratis")
+    data object Gratis : Charge
+
+    @Serializable
+    @SerialName("Levy")
+    data class Levy(
+        val id: Int,
+        val currency: String = "EUR",
+    ) : Charge
+
+    @Serializable
+    @SerialName("Bill")
+    data class Bill(
+        val charges: List<Charge>,
+        val currency: String = (charges.firstOrNull() as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Tariff")
+    data class Tariff(
+        val charges: Map<String, Charge>,
+        val currency: String = (charges.values.firstOrNull() as? Levy)?.currency ?: "EUR",
+        val name: String = charges.keys.firstOrNull() ?: "x",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Tariffs")
+    data class Tariffs(
+        val rows: List<Map<String, Charge>>,
+        val currency: String = (rows.firstOrNull()?.values?.firstOrNull() as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(rows.all { row -> row.keys.all { it.length >= 3 } })
+        }
+    }
+
+    @Serializable
+    data class Bearer(
+        val charge: Charge,
+    )
+
+    @Serializable
+    data class FreeBearer(
+        val charge: Charge = Gratis,
+    )
+
+    @Serializable
+    @SerialName("Invoice")
+    data class Invoice(
+        val bearer: Bearer?,
+        val currency: String = (bearer?.charge as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("FreeInvoice")
+    data class FreeInvoice(
+        val bearers: List<FreeBearer>,
+        val currency: String = (bearers.firstOrNull()?.charge as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class FourTiers(
+        val a: Tier,
+        val b: Tier,
+        val c: Tier,
+        val d: Tier,
+    )
+
+    @Serializable
+    data class SixteenTiers(
+        val a: FourTiers,
+        val b: FourTiers,
+        val c: FourTiers,
+        val d: FourTiers,
+    )
+
+    @Serializable
+    data class ManyTiers(
+        val a: SixteenTiers,
+        val b: SixteenTiers,
+        val c: SixteenTiers,
+        val d: SixteenTiers,
+        val e: SixteenTiers,
+        val f: SixteenTiers,
+        val g: SixteenTiers,
+        val h: SixteenTiers,
+    )
+
+    @Serializable
+    @SerialName("Bundle")
+    data class Bundle(
+        val tiers: List<ManyTiers>,
+        val label: String = tiers.joinToString { (it.h.d.d as? Pro)?.id ?: "" },
+    )
+
+    @Serializable
+    @SerialName("Readings")
+    data class Readings(
+        val rows: List<List<Int?>>,
+        val second: Int = rows[1].firstOrNull() ?: 1,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Address(
+        val city: String,
+    )
+
+    @Serializable
+    @SerialName("Shop")
+    data class Shop(
+        val address: Address = Address("Prague"),
+        val billing: Address = Address("Brno"),
+        val sort: String = "city",
+        val shown: String = "Prague",
+    )
+
+    @Serializable
+    @SerialName("Labels")
+    data class Labels(
+        val texts: Map<String, String> = mapOf("tier" to "gold"),
+        val key: String = "tier",
+        val value: String = "gold",
+        val sort: String = "name",
+    )
+
+    @Serializable
+    @SerialName("Till")
+    data class Till(
+        val charge: Charge = Levy(1, "EUR"),
+        val kind: String = "Levy",
+        val sort: String = "currency",
+        val currency: String = "EUR",
+    )
+
+    @Serializable
+    data class Party(
+        val id: String,
+        val name: String,
+        val email: String,
+        val phone: String,
+        val address: Address,
+        val charge: Charge,
+        val tier: Tier,
+        val note: String? = null,
+        val language: String = "en",
+    )
+
+    @Serializable
+    @SerialName("Listing")
+    data class Listing(
+        val id: Int,
+        val title: String,
+        val seller: Party? = null,
+        val buyer: Party? = null,
+        val agent: Party? = null,
+        val owner: Party? = null,
+        val notary: Party? = null,
+        val witness: Party? = null,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Listings(
+        val items: List<Listing>,
+    )
+
     object ContextualFormat : ConfigurableKotlinxSerialization({
         serializersModule =
             SerializersModule {
@@ -1556,6 +1732,54 @@ class DefaultValuesTest {
             ),
             defaults(Shipment(Site("a")), "Shipment", renderer),
         )
+    }
+
+    @Test
+    fun `a default whose fallback equals that of a later subclass in an empty place is left out`() {
+        val fixed = parse("""{"fixed":7}""")
+
+        assertEquals(fixed, defaults(Bill(emptyList()), "Bill"))
+        assertEquals(fixed, defaults(Tariff(emptyMap()), "Tariff"))
+        assertEquals(fixed, defaults(Tariffs(listOf(emptyMap(), mapOf("EUR" to Gratis))), "Tariffs"))
+        assertEquals(fixed, defaults(Tariffs(listOf(emptyMap(), mapOf("EUR" to Levy(1, "USD"), "USD" to Gratis))), "Tariffs"))
+        assertEquals(fixed, defaults(Invoice(bearer = null), "Invoice"))
+        assertEquals(fixed, defaults(FreeInvoice(emptyList()), "FreeInvoice"))
+    }
+
+    @Test
+    fun `a default whose fallback equals the value tried in an empty list next to one of nulls is left out`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Readings(listOf(listOf(null), emptyList())), "Readings"))
+    }
+
+    @Test
+    fun `a default next to a value with too many choices of subclasses is left out`() {
+        assertEquals(parse("{}"), defaults(Bundle(emptyList()), "Bundle"))
+    }
+
+    @Test
+    fun `constant defaults next to six null objects are found in a page of a hundred items`() {
+        assertEquals(
+            parse("""{"seller":null,"buyer":null,"agent":null,"owner":null,"notary":null,"witness":null,"fixed":7}"""),
+            defaults(Listings(List(100) { Listing(it, "Listing $it") }), "Listing"),
+        )
+    }
+
+    @Test
+    fun `withoutDefault keeps a default that only shares a property or subclass name with the omitted one`() {
+        assertEquals(
+            parse("""{"billing":{"city":"Brno"},"sort":"city"}"""),
+            defaults(Shop(), "Shop", rendererWithout("Shop", "address")),
+        )
+        assertEquals(parse("""{"sort":"name"}"""), defaults(Labels(), "Labels", rendererWithout("Labels", "texts")))
+        assertEquals(parse("""{"kind":"Levy","sort":"currency"}"""), defaults(Till(), "Till", rendererWithout("Till", "charge")))
+    }
+
+    private fun rendererWithout(
+        type: String,
+        property: String,
+    ): KotlinxApiRenderer {
+        val overrides = SchemaOverrides.Builder().withoutDefault(type, property).build()
+        return KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
     }
 
     private fun schema(type: String): JsonObject = JsonObject(mapOf("type" to JsonPrimitive(type)))

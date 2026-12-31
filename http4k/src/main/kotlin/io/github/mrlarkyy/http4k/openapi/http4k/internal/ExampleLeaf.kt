@@ -35,6 +35,9 @@ internal class ExampleLeaf(
     /** All changes to try at the place. */
     val variants: List<(JsonElement) -> JsonElement> = changes + fills.orEmpty().flatten()
 
+    /** The same for the leaves that two values of one type have at the same place, which includes the subclasses on the way. */
+    val place: Any = path to filled
+
     /** Whether this leaf is a part of the value that a fill of [other] puts in its place. */
     fun isInside(other: ExampleLeaf): Boolean = filled.size >= other.filled.size && filled.subList(0, other.filled.size) == other.filled
 

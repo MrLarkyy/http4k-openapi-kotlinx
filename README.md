@@ -163,7 +163,8 @@ defined once. `required` lists the properties in declaration order.
   accepts no change, such as a checked plan name, removes the `default` of the other properties. The same holds inside
   a value that takes the place of a `null`, an empty collection, a left out property or another subclass, whether it is
   the one of your example or a made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other
-  properties have no `default`.
+  properties have no `default`. Each subclass that such a value may hold is tried, but only one inside a type that
+  contains itself. With more than 256 choices of them the value counts as one that accepts no change.
 - A value of a type with a [schema override](#schema-overrides), or one that does not look like its descriptor, counts
   as a value that accepts no change, whatever the example holds. A property that is or contains such a value, required
   or not, therefore removes the `default` of every other property of its class.
@@ -181,7 +182,8 @@ defined once. `required` lists the properties in declaration order.
   It also leaves out every `default` that holds a value of that class, such as that of `val item: Item = Item()`,
   also inside a list, a map, a value class or a subclass of a sealed or open hierarchy.
 - `withoutDefault` also leaves out a `default` with the same text as the omitted one, or with that text in it when it
-  has at least 4 characters, such as a shared constant or `Item().region`. This needs an example that holds both
+  has at least 4 characters, such as a shared constant or `Item().region`. Of an object, a list or a map, the texts are
+  the values and the keys of a map, not the names of properties and subclasses. This needs an example that holds both
   classes and does not cover numbers or a property that is never encoded with its default.
 - Once `withoutDefault` is used, a `default` whose contents the descriptors do not tell is left out as well: one with a
   value of a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, or

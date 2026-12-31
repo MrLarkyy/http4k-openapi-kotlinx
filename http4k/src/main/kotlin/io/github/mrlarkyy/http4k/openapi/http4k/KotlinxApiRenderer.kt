@@ -98,7 +98,9 @@ import java.util.concurrent.ConcurrentHashMap
  * A `default` is kept only when every other value of the object was seen to go away without changing it, so a value
  * that accepts no change, such as a checked plan name, removes the `default` of the other properties. The same holds
  * inside a value that takes the place of a `null`, an empty collection, a left out property or another subclass,
- * whether it is the one of your example or a made-up one.
+ * whether it is the one of your example or a made-up one. Each subclass that such a value may hold is tried, but only
+ * one inside a type that contains itself. With more than 256 choices of them the value counts as one that accepts no
+ * change.
  *
  * A value of a type with an entry in [SchemaOverrides], or one that does not look like its descriptor, counts as a
  * value that accepts no change, whatever the example holds. A property that is or contains such a value, required or
@@ -115,8 +117,11 @@ import java.util.concurrent.ConcurrentHashMap
  * base, has no effect. It also leaves out every `default` that holds a value of that class, such as that of a
  * property `val item: Item = Item()`, also inside a list, a map, a value class or a subclass of a sealed or open
  * hierarchy, and every `default` in the same example with the text of the omitted one, or with that text in it when it
- * has at least 4 characters. Where the descriptors do not tell what a `default` holds, it is left out as well: one with a value of a
- * contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
+ * has at least 4 characters. Of an object, a list or a map, the texts are the values and the keys of a map, not the
+ * names of properties and subclasses.
+ *
+ * Where the descriptors do not tell what a `default` holds, `withoutDefault` leaves it out as well: one with a value of
+ * a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
  * argument described as `kotlin.Unit`, or with JSON that differs from its descriptor. A serializer with another
  * serial name that writes the class itself, as a string, a class or a map, is not recognised: name the property that
  * holds such a value too, or use `withoutDefaults`. The example of a body is published as given, with every value in it.
