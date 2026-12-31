@@ -5,6 +5,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.InternalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
@@ -165,6 +166,27 @@ class DescriptorWalkerTest {
         val failure = assertFailsWith<IllegalArgumentException> { walker.walk(holder) }
 
         assertTrue(failure.message.orEmpty().startsWith("Order.lines[]: map key "), failure.message)
+    }
+
+    @Test
+    fun `a map with a nullable key fails without suggesting an override`() {
+        val holder =
+            buildClassSerialDescriptor("Order") {
+                element("counts", mapSerialDescriptor(String.serializer().nullable.descriptor, Int.serializer().descriptor))
+            }
+
+        val failure = assertFailsWith<IllegalArgumentException> { walker.walk(holder) }
+
+        assertEquals("Order.counts: map key kotlin.String? not supported yet", failure.message)
+    }
+
+    @Test
+    fun `an unsigned short is an integer of at least zero`() {
+        val holder = buildClassSerialDescriptor("Ports") { element("port", UShort.serializer().descriptor) }
+
+        val walked = walker.walk(holder)
+
+        assertEquals(property(SchemaModel.Primitive("integer", "int32", minimum = 0)), modelOf(walked, "Ports").properties["port"])
     }
 
     @Test

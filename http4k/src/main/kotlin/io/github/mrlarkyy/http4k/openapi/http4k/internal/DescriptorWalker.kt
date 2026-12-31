@@ -293,7 +293,8 @@ internal class DescriptorWalker(
                 }
             require(!resolved.nullable && scalar) {
                 "${SchemaNames.shorten(location)}: map key ${SchemaNames.shorten(key.serialName)} not supported yet" +
-                    written.overrideHint()
+                    // No override makes a nullable key work.
+                    if (resolved.nullable) "" else written.overrideHint()
             }
             return SchemaModel.Dictionary(property(map.getElementDescriptor(1), depth, "$location{}"))
         }
