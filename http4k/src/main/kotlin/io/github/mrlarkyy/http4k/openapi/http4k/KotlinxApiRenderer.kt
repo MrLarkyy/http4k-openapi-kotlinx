@@ -89,26 +89,33 @@ import java.util.concurrent.ConcurrentHashMap
  * Default values come from the example of the body: it is encoded and decoded again without the optional properties
  * and with changed values, whatever `encodeDefaults` says, so the constructors and serializers of your classes run
  * several times, also with values that are not in your example. A property gets no `default` (and stays optional) when
- * its class does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON
+ * its class does not occur in any example that can be decoded, when the value is longer than 4096 characters of JSON
  * or is no finite number, or when it is not constant: random, clock, copied from another property, or different in two
- * examples or two classes with one serial name. It is also left out while another value of the object accepts no
- * change, such as a checked plan name, because the default may be computed from it. A class with more than 256
- * different examples, or with examples that together are too large to be read that often, has no defaults.
+ * examples or two classes with one serial name. A class has no defaults at all when one of its objects in an example is
+ * rejected without its optional properties, when it has more than 256 different examples, or when these together are
+ * too large to be read that often.
+ *
+ * A `default` is kept only when every other value of the object was seen to go away without changing it, so a value
+ * that accepts no change, such as a checked plan name, removes the `default` of the other properties. The same holds
+ * inside a value that takes the place of a `null`, an empty collection, a left out property or another subclass,
+ * whether it is the one of your example or a made-up one.
  *
  * A value of a type with an entry in [SchemaOverrides], or one that does not look like its descriptor, counts as a
  * value that accepts no change, whatever the example holds. A property that is or contains such a value, required or
  * not, therefore removes the `default` of every other property of its class.
  *
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
- * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
- * values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
+ * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, a part of a
+ * text that a check keeps the same in every accepted value, a fallback behind two empty places, random values with few
+ * outcomes, a coarse clock such as the current date, and anything from outside the object, such as the environment. The
  * document then shows the value of that moment, so keep secrets out of default arguments, or leave their `default`
  * out with [SchemaOverrides.Builder.withoutDefault] or [SchemaOverrides.Builder.withoutDefaults].
  *
  * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
  * base, has no effect. It also leaves out every `default` that holds a value of that class, such as that of a
  * property `val item: Item = Item()`, also inside a list, a map, a value class or a subclass of a sealed or open
- * hierarchy. Where the descriptors do not tell what a `default` holds, it is left out as well: one with a value of a
+ * hierarchy, and every `default` in the same example with the text of the omitted one, or with that text in it when it
+ * has at least 4 characters. Where the descriptors do not tell what a `default` holds, it is left out as well: one with a value of a
  * contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
  * argument described as `kotlin.Unit`, or with JSON that differs from its descriptor. A serializer with another
  * serial name that writes the class itself, as a string, a class or a map, is not recognised: name the property that

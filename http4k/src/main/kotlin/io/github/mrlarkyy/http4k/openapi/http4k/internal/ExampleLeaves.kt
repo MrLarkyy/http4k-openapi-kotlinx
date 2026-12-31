@@ -48,12 +48,14 @@ internal class ExampleLeaves(
         if (given.size == objects.size) return leaves
         // The property is left out of the JSON while it has its default.
         val added =
-            samples.of(element).map { sample ->
-                { value: JsonElement -> if (value !is JsonObject || name in value) value else JsonObject(value + (name to sample)) }
+            fills(samples.groupsOf(element)) { value, sample ->
+                if (value !is JsonObject || name in value) value else JsonObject(value + (name to sample))
             }
         // Null stands for a property that the output leaves out too. The leaves of the given values answer for those.
         val absent =
-            ExampleLeaf(path, added, absent = true, owns = { it !in given }) { if (it is JsonObject) listOf(it[name]) else emptyList() }
+            ExampleLeaf(path, fills = added, filled = path + ExampleLeaf.Step.Property(name), owns = { it !in given }) {
+                if (it is JsonObject) listOf(it[name]) else emptyList()
+            }
         return leaves + absent
     }
 
@@ -73,8 +75,8 @@ internal class ExampleLeaves(
         val present = values.filter { it !is JsonNull }
         val leaves = ArrayList<ExampleLeaf>()
         if (present.size < values.size) {
-            val filled = samples.of(type).map { sample -> { value: JsonElement -> if (value is JsonNull) sample else value } }
-            leaves += ExampleLeaf(path, filled, isFinite(type), owns = { it == true }) { listOf(it is JsonNull) }
+            val filled = fills(samples.groupsOf(type)) { value, sample -> if (value is JsonNull) sample else value }
+            leaves += ExampleLeaf(path, finite = isFinite(type), fills = filled, owns = { it == true }) { listOf(it is JsonNull) }
         }
         if (present.isEmpty()) return leaves
         if (resolved.nullable) {
@@ -92,7 +94,13 @@ internal class ExampleLeaves(
         return leaves
     }
 
-    private fun unreadable(path: List<ExampleLeaf.Step>): List<ExampleLeaf> = listOf(ExampleLeaf(path, emptyList(), readable = false))
+    private fun unreadable(path: List<ExampleLeaf.Step>): List<ExampleLeaf> = listOf(ExampleLeaf(path, readable = false))
+
+    /** For each of the [groups] of samples the changes that put one of them in a place, which [put] does. */
+    private fun fills(
+        groups: List<List<JsonElement>>,
+        put: (JsonElement, JsonElement) -> JsonElement,
+    ): List<List<(JsonElement) -> JsonElement>> = groups.map { group -> group.map { sample -> { value -> put(value, sample) } } }
 
     private fun ofObjects(
         type: SerialDescriptor,
@@ -125,12 +133,9 @@ internal class ExampleLeaves(
         val subclasses = polymorphic.subclasses(base).associateBy { it.serialName }
         val groups = values.groupBy(::serialNameOf)
         if (!subclasses.keys.containsAll(groups.keys)) return unreadable(path)
-        val others =
-            samples
-                .of(base)
-                .filter { sample -> groups.keys.any { it != serialNameOf(sample) } }
-                .map { sample -> { value: JsonElement -> if (value is JsonNull) value else sample } }
-        return listOf(ExampleLeaf(path, others, finite = subclasses.size == 1) { listOfNotNull(serialNameOf(it)) }) +
+        val others = samples.groupsOf(base).map { group -> group.filter { sample -> groups.keys.any { it != serialNameOf(sample) } } }
+        val replaced = fills(others) { value, sample -> if (value is JsonNull) value else sample }
+        return listOf(ExampleLeaf(path, finite = subclasses.size == 1, fills = replaced) { listOfNotNull(serialNameOf(it)) }) +
             groups.flatMap { (serialName, group) ->
                 val subclass = subclasses.getValue(serialName.orEmpty())
                 val step = ExampleLeaf.Step.Subclass(discriminator, subclass.serialName)
@@ -161,30 +166,31 @@ internal class ExampleLeaves(
                 { list -> if (list is JsonArray) grown(list) else list },
                 { list -> if (list is JsonArray) JsonArray(list.dropLast(1)) else list },
                 { list -> if (list is JsonArray) JsonArray(emptyList()) else list },
-            ) + evenSizes(type, lists, JsonArray(items.takeLast(1))) { JsonArray(it.take(1)) }
-        return listOf(ExampleLeaf(path, sizes, combines = false, observed = ::sizesOf)) +
+            ) + evenSizes(lists) { JsonArray(it.take(1)) }
+        val filled = if (lists.any { it.isEmpty() }) fillsOfEmpty(type, JsonArray(items.takeLast(1))) else null
+        return listOf(ExampleLeaf(path, sizes, combines = false, fills = filled, observed = ::sizesOf)) +
             ofValues(item, items, path + ExampleLeaf.Step.Each, depth + 1)
     }
 
     /**
-     * More changes of the size of [collections], which are of [type], when they have different ones: the empty ones get
-     * one entry, that of [filled] or a sample, and the others are cut to one with [cut]. The usual changes move all sizes
-     * alike, so a size may stay in sight when one of them is rejected.
+     * One more change of the size of [collections] when they have different ones, which cuts them to one entry with
+     * [cut]; the empty ones are filled by [fillsOfEmpty]. The usual changes move all sizes alike, so a size may stay in
+     * sight when one of them is rejected.
      */
     private inline fun <reified T : JsonElement> evenSizes(
-        type: SerialDescriptor,
         collections: List<T>,
-        filled: T,
         crossinline cut: (T) -> T,
     ): List<(JsonElement) -> JsonElement> {
-        val sizes = collections.mapTo(HashSet()) { sizeOf(it) }
-        if (sizes.size == 1) return emptyList()
-        val fills = if (0 in sizes) fillsOf(listOf(filled) + samples.of(type)) else emptyList()
-        return fills + { value: JsonElement -> if (value is T) cut(value) else value }
+        if (collections.distinctBy { sizeOf(it) }.size == 1) return emptyList()
+        return listOf({ value -> if (value is T) cut(value) else value })
     }
 
-    private fun fillsOf(collections: List<JsonElement>): List<(JsonElement) -> JsonElement> =
-        collections.map { filled -> { value -> if (sizeOf(value) == 0) filled else value } }
+    /** Puts one entry in the empty collections of [type]: that of [known], if there is one, or a sample. */
+    private fun fillsOfEmpty(
+        type: SerialDescriptor,
+        known: JsonElement? = null,
+    ): List<List<(JsonElement) -> JsonElement>> =
+        fills(listOf((listOfNotNull(known) + samples.of(type)).distinct())) { value, filled -> if (sizeOf(value) == 0) filled else value }
 
     private fun ofMaps(
         type: SerialDescriptor,
@@ -211,7 +217,8 @@ internal class ExampleLeaves(
                 { map -> if (map is JsonObject) grown(map) else map },
                 { map -> if (map is JsonObject && map.isNotEmpty()) JsonObject(map - map.keys.last()) else map },
                 { map -> if (map is JsonObject) JsonObject(emptyMap()) else map },
-            ) + evenSizes(type, maps, firstEntry(maps.last { it.isNotEmpty() }), ::firstEntry)
+            ) + evenSizes(maps, ::firstEntry)
+        val filled = if (maps.any { it.isEmpty() }) fillsOfEmpty(type, firstEntry(maps.last { it.isNotEmpty() })) else null
         val renames =
             keys.map { change ->
                 { map: JsonElement -> if (map is JsonObject) JsonObject(map.mapKeys { renamed(it.key, change) }) else map }
@@ -222,7 +229,7 @@ internal class ExampleLeaves(
             } else {
                 listOf(ExampleLeaf(path, renames, isFinite(key)) { (it as? JsonObject)?.keys.orEmpty() })
             }
-        return listOf(ExampleLeaf(path, sizes, combines = false, observed = ::sizesOf)) +
+        return listOf(ExampleLeaf(path, sizes, combines = false, fills = filled, observed = ::sizesOf)) +
             names +
             ofValues(type.getElementDescriptor(1), entries, path + ExampleLeaf.Step.Each, depth + 1)
     }
@@ -237,7 +244,7 @@ internal class ExampleLeaves(
     private fun emptyCollection(
         type: SerialDescriptor,
         path: List<ExampleLeaf.Step>,
-    ): ExampleLeaf = ExampleLeaf(path, fillsOf(samples.of(type)), observed = ::sizesOf)
+    ): ExampleLeaf = ExampleLeaf(path, fills = fillsOfEmpty(type), observed = ::sizesOf)
 
     private fun sizesOf(collection: JsonElement): List<Int> = listOfNotNull(sizeOf(collection))
 

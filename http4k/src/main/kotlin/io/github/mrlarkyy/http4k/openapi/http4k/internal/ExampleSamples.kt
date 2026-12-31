@@ -22,27 +22,30 @@ internal class ExampleSamples(
      * Values of [element] that are not null: both of a Boolean, every entry of an enum, some of every subclass, otherwise
      * the same value with each of [TEXTS] as its strings. Empty when its required classes are nested too deeply.
      */
-    fun of(element: SerialDescriptor): List<JsonElement> {
+    fun of(element: SerialDescriptor): List<JsonElement> = groupsOf(element).flatten()
+
+    /** The values of [of] in one group for each subclass, or in a single group when [element] is not polymorphic. */
+    fun groupsOf(element: SerialDescriptor): List<List<JsonElement>> {
         val resolved = resolver.resolve(element)
         if (resolved.override != null) return emptyList()
         val type = resolved.descriptor
         return when (type.kind) {
             PrimitiveKind.BOOLEAN -> {
-                listOf(JsonPrimitive(true), JsonPrimitive(false))
+                listOf(listOf(JsonPrimitive(true), JsonPrimitive(false)))
             }
 
             SerialKind.ENUM -> {
-                List(type.elementsCount) { JsonPrimitive(type.getElementName(it)) }
+                listOf(List(type.elementsCount) { JsonPrimitive(type.getElementName(it)) })
             }
 
             is PolymorphicKind -> {
-                polymorphic.subclasses(type).flatMap { subclass ->
+                polymorphic.subclasses(type).map { subclass ->
                     TEXTS.mapNotNull { subclassSample(type, subclass, it, 0) }.distinct()
                 }
             }
 
             else -> {
-                TEXTS.mapNotNull { sample(type, it, 0) }.distinct()
+                listOf(TEXTS.mapNotNull { sample(type, it, 0) }.distinct())
             }
         }
     }

@@ -816,6 +816,146 @@ class DefaultValuesTest {
         val label: String = (reading.reply as Found).value.region,
     )
 
+    @Serializable
+    @SerialName("Dep")
+    data class Dep(
+        val zone: Int,
+        val region: String = "eu-internal",
+    )
+
+    @Serializable
+    data class Wrapper(
+        val id: Int,
+        val dep: Dep = Dep(5),
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    @SerialName("Stowed")
+    data class Stowed(
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val on: Wrapper = Wrapper(7),
+        val label: String = on.dep.region,
+    )
+
+    @Serializable
+    @SerialName("Limits")
+    data class Limits(
+        val custom: Int? = null,
+        val limit: Int = custom ?: 1,
+    )
+
+    @Serializable
+    data class Holding(
+        val plan: String = "basic",
+    )
+
+    @Serializable
+    @SerialName("Hosted")
+    data class Hosted(
+        val owner: Holding?,
+        val tier: String = owner?.plan ?: "basic",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Quoted")
+    data class Quoted(
+        val prices: List<Int>,
+        val first: Int = prices.firstOrNull() ?: 1,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Fee
+
+    @Serializable
+    @SerialName("Free")
+    data object Free : Fee
+
+    @Serializable
+    @SerialName("Flat")
+    data class Flat(
+        val amount: Int,
+    ) : Fee
+
+    @Serializable
+    @SerialName("Charged")
+    data class Charged(
+        val fee: Fee,
+        val amount: Int = (fee as? Flat)?.amount ?: 1,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Table")
+    data class Table(
+        val rows: List<List<Int>>,
+        val second: Int = rows[1].firstOrNull() ?: 1,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("NoCoin")
+    data class NoCoin(
+        val coin: Coin? = null,
+        val main: String = coin?.code ?: "EUR",
+    )
+
+    @Serializable
+    @SerialName("Sparse")
+    data class Sparse(
+        val id: Int,
+        val first: String? = null,
+        val second: Int? = null,
+        val third: Boolean? = null,
+        val fourth: Nested? = null,
+        val fifth: List<String>? = null,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Firm")
+    data class Firm(
+        val country: String,
+        val vat: String? = null,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    ) {
+        init {
+            require(country != "CZ" || vat != null)
+        }
+    }
+
+    object WriteOnlySerializer : TextSerializer<LocalDate>("WriteOnly", { throw IllegalArgumentException("write only") })
+
+    @Serializable
+    data class Export(
+        @Serializable(with = WriteOnlySerializer::class)
+        val at: LocalDate,
+        val child: Child,
+    )
+
+    @Serializable
+    @SerialName("Site")
+    data class Site(
+        val id: String,
+        val region: String = "eu-internal",
+        val code: String = "eu",
+        val port: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Shipment")
+    data class Shipment(
+        val site: Site,
+        val target: String = "eu-internal",
+        val origin: String = Site("a").region,
+        val urls: List<String> = listOf("https://eu-internal.example.com"),
+        val backup: String = "us-east",
+        val kind: String = "neutral",
+        val fixed: Int = 7,
+    )
+
     object ContextualFormat : ConfigurableKotlinxSerialization({
         serializersModule =
             SerializersModule {
@@ -1331,6 +1471,91 @@ class DefaultValuesTest {
     @Test
     fun `a default copied from a dropped type argument without any encoded property is left out`() {
         assertEquals(setOf("reading"), defaults(SilentReport(), "SilentReport").keys)
+    }
+
+    @Test
+    fun `a default copied from inside a nested object that is left out is left out`() {
+        val overrides = SchemaOverrides.Builder().withoutDefault("Dep", "region").build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        assertEquals(parse("{}"), defaults(Stowed(), "Stowed"))
+        assertEquals(parse("{}"), defaults(Stowed(), "Stowed", renderer))
+    }
+
+    @Test
+    fun `a default whose fallback equals the first value tried in an empty place is left out`() {
+        assertEquals(parse("""{"custom":null}"""), defaults(Limits(), "Limits"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Hosted(owner = null), "Hosted"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Quoted(emptyList()), "Quoted"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Charged(Free), "Charged"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Table(listOf(listOf(1), emptyList())), "Table"))
+    }
+
+    @Test
+    fun `a default whose fallback equals the checked value of the example is left out`() {
+        assertEquals(parse("""{"coin":null}"""), defaults(NoCoin(Coin("EUR")), "NoCoin"))
+    }
+
+    @Test
+    fun `constant defaults next to five nulls are found in two hundred examples`() {
+        assertEquals(
+            parse("""{"first":null,"second":null,"third":null,"fourth":null,"fifth":null,"fixed":7}"""),
+            defaults(List(200) { Sparse(it) }, "Sparse"),
+        )
+    }
+
+    @Test
+    fun `an example rejected without its optional properties removes the defaults whatever the order`() {
+        val us = Firm("US")
+        val cz = Firm("CZ", vat = "CZ1")
+
+        assertEquals(parse("{}"), defaults(listOf(us, cz), "Firm"))
+        for (examples in listOf(listOf(us, cz), listOf(cz, us))) {
+            val renderer = KotlinxApiRenderer()
+            examples.forEach { definitions(renderer, it) }
+
+            assertEquals(parse("{}"), defaults(us, "Firm", renderer))
+        }
+    }
+
+    @Test
+    fun `an example that cannot be decoded at all keeps the defaults of another one`() {
+        val renderer = KotlinxApiRenderer()
+        definitions(renderer, Holder(Child("1", "manual")))
+
+        val example = Export(LocalDate.parse("2026-12-31"), Child("2", "manual"))
+
+        assertEquals(parse("""{"mode":"auto"}"""), defaults(example, "Child", renderer))
+    }
+
+    @Test
+    fun `withoutDefault leaves out a default that shows the text of the omitted one`() {
+        val overrides = SchemaOverrides.Builder().withoutDefault("Site", "region").build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        assertEquals(
+            parse("""{"backup":"us-east","kind":"neutral","fixed":7}"""),
+            defaults(Shipment(Site("a", region = "us-east")), "Shipment", renderer),
+        )
+    }
+
+    @Test
+    fun `withoutDefault keeps a default that shares a number or a short part of a text with the omitted one`() {
+        val overrides =
+            SchemaOverrides
+                .Builder()
+                .withoutDefault("Site", "code")
+                .withoutDefault("Site", "port")
+                .build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        assertEquals(
+            parse(
+                """{"target":"eu-internal","origin":"eu-internal","urls":["https://eu-internal.example.com"],
+                    "backup":"us-east","kind":"neutral","fixed":7}""",
+            ),
+            defaults(Shipment(Site("a")), "Shipment", renderer),
+        )
     }
 
     private fun schema(type: String): JsonObject = JsonObject(mapOf("type" to JsonPrimitive(type)))

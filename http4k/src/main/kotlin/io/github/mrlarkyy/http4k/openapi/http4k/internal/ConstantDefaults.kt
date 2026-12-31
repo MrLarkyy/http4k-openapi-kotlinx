@@ -2,6 +2,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -9,6 +10,11 @@ import kotlinx.serialization.json.JsonObject
  * Tells which defaults of one object are constant. A default is kept only when it never moved, although every other
  * value seen in the object was gone from its place in some decoding that was accepted and left something there, or has
  * no other value.
+ *
+ * The same holds inside a value that was put in place of a null, an empty collection, a left out property or another
+ * subclass, by a sample or by the example, because a default may fall back to what that value happens to have. It holds
+ * for one such value at a time: a fallback behind two empty places is not seen. Neither is a condition that no value
+ * meets, nor a part of a text that every accepted change keeps, nor a source outside the object.
  *
  * @param descriptor the class of the object.
  * @param example the object as the example has it.
@@ -68,59 +74,97 @@ internal class ConstantDefaults(
         val asGiven = if (given == null || given == default) base else JsonObject(stripped + (name to given))
         val shown = if (asGiven == base) null else run(asGiven, supplied)
 
-        val found = leaves.of(descriptor, index, base)
-        val combined = varyEach(found, DecodedObject(base, first), shown, supplied)
-        if (combined != base) combined[name]?.let { changed[name] = it }
-        if (found.none { it.absent }) return
-        // A value put in an absent place may share a part with the default there, so its own leaves have to move too.
-        val filled = if (shown == null) setOf(combined) else setOf(combined, asGiven)
-        for (input in filled - base) {
-            val result = run(input, supplied)
-            if (result == null) {
-                kept.keys.retainAll(supplied)
-            } else {
-                varyEach(leaves.of(descriptor, index, input), result, null, supplied)
+        val combined =
+            varyEach(leaves.of(descriptor, index, base), DecodedObject(base, first), shown, supplied) { leaf, filled ->
+                varyInside(index, leaf, filled, supplied)
             }
-        }
+        if (combined != base) combined[name]?.let { changed[name] = it }
     }
 
     /**
      * Changes each of the [found] leaves of the input of [unchanged] and drops the defaults not in [supplied] when a
-     * value of one of them is gone neither then nor in [shown]. Returns that input with all of the leaves changed.
+     * value of one of them is gone neither then nor in [shown]. Every accepted object in which a leaf was filled is
+     * passed to [onFilled], one for each group of fills. Returns that input with all of the leaves changed.
      */
     private fun varyEach(
         found: List<ExampleLeaf>,
         unchanged: DecodedObject,
         shown: DecodedObject?,
         supplied: Set<String>,
+        onFilled: (ExampleLeaf, DecodedObject) -> Unit,
     ): JsonObject {
         val base = unchanged.input
-
-        fun goneWith(
-            leaf: ExampleLeaf,
-            variant: (JsonElement) -> JsonElement,
-        ): Set<Any?> {
-            if (supplied.containsAll(kept.keys)) return emptySet()
-            val input = leaf.change(base, variant) as JsonObject
-            if (input == base) return emptySet()
-            return run(input, supplied)?.let { leaf.gone(unchanged, it) }.orEmpty()
-        }
-
         var combined: JsonElement = base
         for (leaf in found) {
-            val gone = HashSet<Any?>()
+            val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObject>()
+            for (variant in leaf.variants) {
+                if (isDecided(supplied)) break
+                val input = leaf.change(base, variant) as JsonObject
+                if (input != base) run(input, supplied)?.let { accepted[variant] = it }
+            }
             // A variant may change only some of the items at the place, so all of them together have to reach each value.
-            val moving = leaf.variants.filter { variant -> goneWith(leaf, variant).also(gone::addAll).isNotEmpty() }
-            if (shown != null) gone.addAll(leaf.gone(unchanged, shown))
+            val gone = HashSet<Any?>()
+            val moving = accepted.filterValues { leaf.gone(unchanged, it).also(gone::addAll).isNotEmpty() }.keys
+            val goneInShown = shown?.let { leaf.gone(unchanged, it) }.orEmpty()
+            gone.addAll(goneInShown)
             val seen = leaf.seen(unchanged)
             val hasNoOther = leaf.finite && leaf.variants.isEmpty()
             val isSettled = hasNoOther || (seen.isNotEmpty() && gone.containsAll(seen))
             // Any other default may be computed from a value that never went away.
             if (!isSettled) kept.keys.retainAll(supplied)
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())
+
+            val fills = leaf.fills ?: continue
+            fills.mapNotNull { group -> group.firstNotNullOfOrNull(accepted::get) }.forEach { onFilled(leaf, it) }
+            if (shown != null && goneInShown.isNotEmpty()) onFilled(leaf, shown)
         }
         return combined as JsonObject
     }
+
+    /**
+     * Changes the leaves of what [leaf] was filled with in [filled], because it may equal the fallback of a default. The
+     * values that the constructors gave it are written out first, so that they change too. A place in it without a value
+     * is filled, but not looked into again.
+     */
+    private fun varyInside(
+        index: Int,
+        leaf: ExampleLeaf,
+        filled: DecodedObject,
+        supplied: Set<String>,
+    ) {
+        if (isDecided(supplied)) return
+        val name = descriptor.getElementName(index)
+        val given = filled.input[name] ?: return
+        val input = JsonObject(filled.input + (name to (filled.output[name]?.let { completed(given, it) } ?: given)))
+        val written = if (input == filled.input) filled else run(input, supplied)
+        if (written == null) {
+            kept.keys.retainAll(supplied)
+        } else {
+            varyEach(leaves.of(descriptor, index, input).filter { it.isInside(leaf) }, written, null, supplied) { _, _ -> }
+        }
+    }
+
+    /** Whether only defaults that are in [supplied], which no longer show what the constructor does, are left. */
+    private fun isDecided(supplied: Set<String>): Boolean = supplied.containsAll(kept.keys)
+
+    /** [output] with the properties that only the [input] it was decoded from has, as the output may leave defaults out. */
+    private fun completed(
+        input: JsonElement,
+        output: JsonElement,
+    ): JsonElement =
+        when {
+            input is JsonObject && output is JsonObject -> {
+                JsonObject(input + output.mapValues { (name, value) -> input[name]?.let { completed(it, value) } ?: value })
+            }
+
+            input is JsonArray && output is JsonArray && input.size == output.size -> {
+                JsonArray(input.zip(output, ::completed))
+            }
+
+            else -> {
+                output
+            }
+        }
 
     /** Changes everything at once, for a default that depends on two values such as `a && b`. */
     private fun varyTogether() {

@@ -154,26 +154,35 @@ defined once. `required` lists the properties in declaration order.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
   without the optional properties and with changed values, whatever `encodeDefaults` says, so the constructors and
   serializers of your classes run several times, also with values that are not in your example.
-- There is no `default` when the class does not occur in any example, when decoding fails, when the value is longer
+- There is no `default` when the class does not occur in any example that can be decoded, when the value is longer
   than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
-  property, or different in two examples or two classes with one serial name. It is also left out while another value
-  of the object accepts no change, such as a checked plan name, because the default may be computed from it. A class
-  with more than 256 different examples, or with examples that together are too large to be read that often, has no
-  defaults.
+  property, or different in two examples or two classes with one serial name. A class has no defaults at all when one
+  of its objects in an example is rejected without its optional properties, when it has more than 256 different
+  examples, or when these together are too large to be read that often.
+- A `default` is kept only when every other value of the object was seen to go away without changing it, so a value that
+  accepts no change, such as a checked plan name, removes the `default` of the other properties. The same holds inside
+  a value that takes the place of a `null`, an empty collection, a left out property or another subclass, whether it is
+  the one of your example or a made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other
+  properties have no `default`.
 - A value of a type with a [schema override](#schema-overrides), or one that does not look like its descriptor, counts
   as a value that accepts no change, whatever the example holds. A property that is or contains such a value, required
   or not, therefore removes the `default` of every other property of its class.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
-  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
-  values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
-  document then shows the value of that moment, so keep secrets out of default arguments, or leave their `default`
-  out with `withoutDefault` or `withoutDefaults` of [`SchemaOverrides`](#schema-overrides).
+  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, a part of a
+  text that a check keeps the same in every accepted value, a fallback behind two empty places, such as
+  `owner?.address?.city ?: "x"` with neither in the example, random values with few outcomes, a coarse clock such as the
+  current date, and anything from outside the object, such as the environment. The document then shows the value of that
+  moment, so keep secrets out of default arguments, or leave their `default` out with `withoutDefault` or
+  `withoutDefaults` of [`SchemaOverrides`](#schema-overrides).
 - `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.
 - `withoutDefault` names the concrete class; an unknown serial name, or that of a sealed or open base, has no effect.
   It also leaves out every `default` that holds a value of that class, such as that of `val item: Item = Item()`,
   also inside a list, a map, a value class or a subclass of a sealed or open hierarchy.
+- `withoutDefault` also leaves out a `default` with the same text as the omitted one, or with that text in it when it
+  has at least 4 characters, such as a shared constant or `Item().region`. This needs an example that holds both
+  classes and does not cover numbers or a property that is never encoded with its default.
 - Once `withoutDefault` is used, a `default` whose contents the descriptors do not tell is left out as well: one with a
   value of a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, or
   of a type argument that the compiler drops, or with JSON that differs from its descriptor. A serializer with
@@ -205,7 +214,8 @@ defined once. `required` lists the properties in declaration order.
   `Envelope<T>(val result: Result<T>)`, and below the first level of a recursive `Tree<T>`. The schemas of
   `Envelope<Int>` and `Envelope<String>` are then one. kotlinx.serialization cannot read such a
   value back, so an example that contains one has `default`s only for a class whose optional properties hold every such
-  value in it. A property that really is a `Unit` is `{}` too. On Kotlin 2.2.0, a `List`, `Map` or generic class of
+  value in it. A property that really is a `Unit` is `{}` too, and because it looks the same, the other properties of
+  its class have no `default`. On Kotlin 2.2.0, a `List`, `Map` or generic class of
   `Result<T>` inside a generic class, and a recursive `Tree<T>`, do not work: kotlinx.serialization itself fails to
   encode them.
 - A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
