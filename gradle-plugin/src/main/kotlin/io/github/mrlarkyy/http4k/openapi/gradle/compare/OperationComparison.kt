@@ -20,24 +20,21 @@ internal class OperationComparison(
         val pointer: String,
     )
 
-    /**
-     * Compares the components that no followed `$ref` led to, when some reference to one was not followed: it may lead to
-     * any of them.
-     */
-    fun unreached() {
+    /** Compares the components other than schemas when some reference to one was not followed: it may lead to any of them. */
+    fun components() {
         if (!unfollowed) return
-        unreached("pathItems", ::pathItem)
-        unreached("parameters") { old, new, at -> parameters(mapOf(parameter(before, old, at)), mapOf(parameter(after, new, at))) }
-        unreached("requestBodies", ::requestBody)
-        unreached("responses") { old, new, at -> response(before.dereference(old, at), after.dereference(new, at), at) }
-        unreached("mediaTypes") { old, new, at ->
+        components("pathItems", ::pathItem)
+        components("parameters") { old, new, at -> parameters(mapOf(parameter(before, old, at)), mapOf(parameter(after, new, at))) }
+        components("requestBodies", ::requestBody)
+        components("responses") { old, new, at -> response(before.dereference(old, at), after.dereference(new, at), at) }
+        components("mediaTypes") { old, new, at ->
             val oldMedia = before.dereference(old, at)
             val newMedia = after.dereference(new, at)
             Direction.entries.forEach { mediaType(oldMedia, newMedia, it, at) }
         }
     }
 
-    private fun unreached(
+    private fun components(
         section: String,
         compare: (JsonElement, JsonElement, String) -> Unit,
     ) {
@@ -46,8 +43,8 @@ internal class OperationComparison(
             val new = current[name]
             val pointer = "/components/$section/${escaped(name)}"
             if (new == null) {
-                if (!before.isReached(old)) collector.breaking(pointer, SchemaComparison.UNREACHED_REMOVED)
-            } else if (old != new && !(before.isReached(old) && after.isReached(new))) {
+                collector.breaking(pointer, SchemaComparison.COMPONENT_REMOVED)
+            } else if (old != new) {
                 compare(old, new, pointer)
             }
         }

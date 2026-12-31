@@ -33,8 +33,8 @@ internal class OpenApiComparison(
             }
         }
         // In this order: a component compared here can hold another reference that is not followed.
-        operations.unreached()
-        collector.add(schemas.unreached(collector.before.components("schemas"), collector.after.components("schemas")))
+        operations.components()
+        collector.add(schemas.components(collector.before.components("schemas"), collector.after.components("schemas")))
         security.schemes()
         servers.compare(listOf(baseline), listOf(current), "")
         collector.otherMembers(baseline, current, HANDLED, "")

@@ -26,9 +26,9 @@ import java.nio.file.Files
  *
  * An unchanged reference that is not followed may still lead to a component of the document, for example through `$self`,
  * by an `$id` written in another way or as a `$dynamicRef`; so may a `discriminator` without `oneOf` or `anyOf`. As soon
- * as a compared part has one, every changed or removed component that no followed `$ref` leads to is compared too, a
- * schema as part of both a request and a response. A change of a component that nothing uses can then fail the task. A
- * schema that a followed `$ref` does lead to is only compared for the use that `$ref` makes of it.
+ * as a compared part has one, every changed component is compared with the one of the same name too, a schema as part of
+ * both a request and a response, and a removed one counts as breaking. A change of a component that nothing uses can then
+ * fail the task.
  *
  * The comparison runs in a JVM of its own, limited to 2 GiB of heap and 2 minutes; the task fails at either limit.
  */

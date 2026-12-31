@@ -13,8 +13,8 @@ All notable changes to this project are documented in this file. The format foll
 - The plugin's `checkOpenApi` task, run by `check`: it compares the generated document with the approved one in
   `openapi/baseline.json` (`http4kOpenApi.baselineFile`), lists the changes (at most 1000 of each kind) and fails on
   those that can break a client of the baseline, such as a removed operation, server URL or response property or a new
-  required request property. While a reference is not followed, it also compares the components that no followed one
-  leads to. The comparison runs in a separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or
+  required request property. While a reference is not followed, it also compares every changed or removed component,
+  used or not. The comparison runs in a separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or
   oversized baseline, or one that needs more than that, fails the task; nothing is read from the network.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,

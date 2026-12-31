@@ -20,9 +20,6 @@ internal class DocumentSide(
 
     fun target(ref: String): JsonElement = resolver.target(ref)
 
-    /** Whether [dereference] followed a `$ref` to this very [element] of the document. */
-    fun isReached(element: JsonElement): Boolean = resolver.isReached(element)
-
     /** The components of one kind, such as `responses`, by their names. */
     fun components(section: String): JsonObject = child(child(root, "components", ""), section, "/components")
 
@@ -96,7 +93,7 @@ internal class DocumentSide(
         var siblings = JsonObject(emptyMap())
         while (true) {
             if (!chain.add(ref)) resolver.fail(ref, "leads back to itself")
-            val node = obj(resolver.follow(ref), ref)
+            val node = obj(resolver.target(ref), ref)
             val next = localRef(node) ?: return if (siblings.isEmpty()) node else JsonObject(node + siblings)
             if (node.size > 1) siblings = JsonObject((node - "\$ref") + siblings)
             ref = next

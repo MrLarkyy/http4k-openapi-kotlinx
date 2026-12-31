@@ -127,12 +127,52 @@ class UnfollowedReferenceTest {
                 """"schemas":{"B":{}}""",
                 emptyList(),
             ),
+        )
+
+    /** A followed reference leads to `B` as well, but not in a way that compares all of its change. */
+    private val followedToo =
+        listOf(
             Row(
                 "a narrowed schema that a followed reference of a response leads to",
-                ok(json("""{"properties":{"b":${ref("#/components/schemas/B")},"other":${ref("./c")}}}""")),
+                ok(json("""{"properties":{"b":${ref("#/components/schemas/B")},"other":${ref("./b")}}}""")),
                 """"schemas":{"B":{}}""",
                 """"schemas":{"B":{"minLength":1}}""",
-                listOf("C #/components/schemas/B"),
+                listOf("B #/components/schemas/B", "C #/components/schemas/B"),
+            ),
+            // A refers to B before and to C now, D to C before and to B now, so B is only ever compared with C.
+            Row(
+                "a schema that followed references compare with others",
+                ok(
+                    json(
+                        """{"properties":{"a":${ref("#/components/schemas/A")},"d":${ref("#/components/schemas/D")},
+                            "other":${ref("./b")}}}""",
+                    ),
+                ),
+                """"schemas":{"A":{"items":${ref("#/components/schemas/B")}},"B":{$withX},
+                    "C":{},"D":{"items":${ref("#/components/schemas/C")}}}""",
+                """"schemas":{"A":{"items":${ref("#/components/schemas/C")}},"B":{},
+                    "C":{$withX},"D":{"items":${ref("#/components/schemas/B")}}}""",
+                changed + "C #/components/schemas/C/properties/x",
+            ),
+            Row(
+                "a removed schema that a followed reference led to",
+                ok(json("""{"properties":{"a":${ref("#/components/schemas/A")},"other":${ref("./b")}}}""")),
+                """"schemas":{"A":{"items":${ref("#/components/schemas/B")}},"B":{}}""",
+                """"schemas":{"A":{"items":{}}}""",
+                listOf("B #/components/schemas/B"),
+            ),
+            Row(
+                "a response that followed references compare with others",
+                """{"get":{"responses":{"200":${ref("#/components/responses/A")},"201":${ref("#/components/responses/D")},
+                    "202":${ref("https://h.invalid/api#/components/responses/B")}}}}""",
+                """"responses":{"A":${ref("#/components/responses/B")},"B":${json("{}")},
+                    "C":{},"D":${ref("#/components/responses/C")}}""",
+                """"responses":{"A":${ref("#/components/responses/C")},"B":{},
+                    "C":${json("{}")},"D":${ref("#/components/responses/B")}}""",
+                listOf(
+                    "B /components/responses/B/content/application~1json",
+                    "C /components/responses/C/content/application~1json",
+                ),
             ),
         )
 
@@ -193,7 +233,7 @@ class UnfollowedReferenceTest {
 
     @TestFactory
     fun `a changed component is compared when a reference that is not followed may lead to it`(): List<DynamicTest> =
-        (schemas + unaffected + otherComponents).map { row ->
+        (schemas + unaffected + followedToo + otherComponents).map { row ->
             dynamicTest(row.name) {
                 val changes = OpenApiComparison(document(row.path, row.baseline), document(row.path, row.current)).compare()
 

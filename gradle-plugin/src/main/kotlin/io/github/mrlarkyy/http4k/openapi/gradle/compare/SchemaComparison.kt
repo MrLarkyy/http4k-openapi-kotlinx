@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Compares schemas of a baseline and a current document. One instance serves one pair of documents: a referenced schema
@@ -22,6 +24,9 @@ internal class SchemaComparison(
     private var comparisons = 0
     private var unfollowed = false
 
+    /** Which schema of the baseline was compared with which current ones; by identity, since equal ones are not the same. */
+    private val compared = Direction.entries.associateWith { IdentityHashMap<JsonElement, MutableSet<JsonElement>>() }
+
     /** The changes between two schemas and everything they refer to that was not compared before. */
     fun compare(
         baseline: JsonElement?,
@@ -33,6 +38,7 @@ internal class SchemaComparison(
         Comparison(direction, pointer).compare(SchemaShape.of(baseline), SchemaShape.of(current))
         while (queue.isNotEmpty()) {
             val refs = queue.removeFirst()
+            markCompared(before.target(refs.baseline), after.target(refs.current), refs.direction)
             Comparison(refs.direction, place(refs.current)).compare(before.resolve(refs.baseline), after.resolve(refs.current))
         }
         return changes.toList()
@@ -43,11 +49,23 @@ internal class SchemaComparison(
         unfollowed = true
     }
 
+    /** Whether the two schemas were not compared with each other in this [direction] before; from now on they are. */
+    private fun markCompared(
+        baseline: JsonElement,
+        current: JsonElement,
+        direction: Direction,
+    ): Boolean =
+        compared
+            .getValue(direction)
+            .getOrPut(baseline) { Collections.newSetFromMap(IdentityHashMap()) }
+            .add(current)
+
     /**
-     * The changes of the component schemas of the two documents, [baseline] and [current], that no followed `$ref` led to.
-     * Only when some reference was not followed: it may lead to any of them, for a request or a response.
+     * The changes of the component schemas of the two documents, [baseline] and [current], that were not compared with the
+     * one of the same name before. Only when some reference was not followed: it may lead to any of them, for a request or
+     * a response.
      */
-    fun unreached(
+    fun components(
         baseline: JsonObject,
         current: JsonObject,
     ): List<Change> {
@@ -58,9 +76,9 @@ internal class SchemaComparison(
             val new = current[name]
             val pointer = "#/components/schemas/${escaped(name)}"
             if (new == null) {
-                if (!before.isReached(old)) found.add(Change(ChangeSeverity.BREAKING, pointer, UNREACHED_REMOVED))
-            } else if (old != new && !(before.isReached(old) && after.isReached(new))) {
-                Direction.entries.forEach { found.addAll(compare(old, new, it, pointer)) }
+                found.add(Change(ChangeSeverity.BREAKING, pointer, COMPONENT_REMOVED))
+            } else if (old != new) {
+                Direction.entries.filter { markCompared(old, new, it) }.forEach { found.addAll(compare(old, new, it, pointer)) }
             }
         }
         return found
@@ -478,8 +496,8 @@ internal class SchemaComparison(
     }
 
     internal companion object {
-        /** What is wrong with a removed component that no followed `$ref` led to. */
-        const val UNREACHED_REMOVED: String = "removed, and a reference that is not followed may lead to it"
+        /** What is wrong with a removed component while some reference was not followed. */
+        const val COMPONENT_REMOVED: String = "removed, and a reference that is not followed may lead to it"
 
         private const val MAX_DEPTH = 200
         private const val MAX_COMPARISONS = 100_000
