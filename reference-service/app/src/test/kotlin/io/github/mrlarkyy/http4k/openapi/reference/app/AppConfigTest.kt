@@ -40,7 +40,7 @@ class AppConfigTest {
             listOf(
                 "Environment variable DB_PASSWORD is not set",
                 "Environment variable DB_USER is not set",
-                "Environment variable DB_URL must be a jdbc:postgresql: URL without a password",
+                "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials",
                 "Environment variable KAFKA_BOOTSTRAP_SERVERS must be a list of host:port",
                 "Environment variable KAFKA_TOPIC must be a Kafka topic name",
                 "Environment variable HTTP_HOST must be a host name or address",
@@ -48,5 +48,25 @@ class AppConfigTest {
             ),
             messages,
         )
+    }
+
+    @Test
+    fun `a database URL with credentials in any form is refused without quoting it`() {
+        val urls =
+            listOf(
+                "jdbc:postgresql://orders:secret@db/orders",
+                "jdbc:postgresql://orders:se/cret@db/orders",
+                "jdbc:postgresql://orders:secret%40db/orders",
+                "jdbc:postgresql://db/orders?sslpassword=secret",
+                "jdbc:postgresql://db/orders?pass%77ord=secret",
+                "jdbc:postgresql://db/orders?token=secret%",
+            )
+
+        val messages =
+            urls.map { url ->
+                assertFailsWith<IllegalArgumentException> { AppConfig.fromEnvironment(required + ("DB_URL" to url)) }.message
+            }
+
+        assertEquals(List(urls.size) { "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials" }, messages)
     }
 }

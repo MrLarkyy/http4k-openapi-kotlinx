@@ -1,5 +1,7 @@
 package io.github.mrlarkyy.http4k.openapi.reference.app
 
+import java.net.URLDecoder
+
 /** What the service needs to start. A plain class, so no `toString` can print the password. */
 public class AppConfig(
     public val databaseUrl: String,
@@ -43,10 +45,7 @@ public class AppConfig(
             val defaults = AppConfig("", "", "", "")
             return AppConfig(
                 databaseUrl =
-                    valid("DB_URL", required("DB_URL"), "a jdbc:postgresql: URL without a password") {
-                        // Libraries log the URL, so a password in it would reach the logs.
-                        it.startsWith("jdbc:postgresql:") && !it.contains("password=", ignoreCase = true)
-                    },
+                    valid("DB_URL", required("DB_URL"), "a jdbc:postgresql: URL without credentials", ::isCredentialFreeUrl),
                 databaseUser = required("DB_USER"),
                 databasePassword = required("DB_PASSWORD"),
                 kafkaBootstrapServers =
@@ -64,6 +63,19 @@ public class AppConfig(
                         }
                     } ?: defaults.httpPort,
             )
+        }
+
+        // pgjdbc, the pool and the migrations quote the URL in messages and logs, so it must hold no secret.
+        private fun isCredentialFreeUrl(url: String): Boolean {
+            // Decoded, because pgjdbc decodes parts of the URL. A broken escape would make it quote the URL.
+            val decoded =
+                try {
+                    URLDecoder.decode(url, Charsets.UTF_8)
+                } catch (_: IllegalArgumentException) {
+                    return false
+                }
+            // `user:secret@host` is not a form pgjdbc reads: it fails quoting all of it. `password=` covers sslpassword.
+            return url.startsWith("jdbc:postgresql:") && '@' !in decoded && !decoded.contains("password=", ignoreCase = true)
         }
 
         private fun isServer(entry: String): Boolean {
