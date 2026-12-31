@@ -313,7 +313,7 @@ Java has to spell out what Kotlin leaves implicit:
 |---------|-----------------------------------------------------------|-----------------------------------|
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
-| `filters` | not published yet                                       | http4k server filters, independent of the OpenAPI modules |
+| `filters` | not published yet                                       | http4k server and client filters, independent of the OpenAPI modules |
 | `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
 
 The `linkage-check` module holds the checks behind the linkage tests and is not published.
