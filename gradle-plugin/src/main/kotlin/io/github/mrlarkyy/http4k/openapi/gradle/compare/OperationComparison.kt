@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,15 +18,34 @@ internal class OperationComparison(
     private data class Parameter(
         val node: JsonObject,
         val pointer: String,
+        val ignored: List<Map<String, JsonElement>>,
     )
 
+    /** The parameters of an operation [byKey]; [listed] in their order, and [repeated] where one is listed twice. */
+    private class Parameters(
+        val byKey: Map<String, Parameter>,
+        val listed: List<JsonObject>,
+        val repeated: String?,
+    )
+
+    /**
+     * A path item of the baseline at [pointer] whose path template covers a concrete path; [arguments] holds the segment
+     * of that path for each parameter of the template.
+     */
+    class Template(
+        val item: JsonElement,
+        val pointer: String,
+        val arguments: Map<String, String>,
+    )
+
+    /** [covering] are the templates that got the requests of an operation before it was added to this path. */
     fun pathItem(
         old: JsonElement,
         new: JsonElement,
         pointer: String,
+        covering: List<Template>,
     ) {
-        val oldItem = before.dereference(old, pointer)
-        val newItem = after.dereference(new, pointer)
+        val (oldItem, newItem) = collector.pathItems(old, new, pointer)
         if (external(oldItem, newItem, pointer)) return
         if ("servers" in oldItem || "servers" in newItem) {
             servers.compare(listOf(oldItem, before.root), listOf(newItem, after.root), listOf(pointer, ""))
@@ -40,20 +60,115 @@ internal class OperationComparison(
             if (newOperation == null) {
                 collector.breaking(at, "operation removed")
             } else if (oldOperation == null) {
-                collector.compatible(at, "operation added")
+                val breaks =
+                    collector.breaks {
+                        for (template in covering) shadowed(template, method, newItem, newOperation, pointer)
+                    }
+                if (!breaks) collector.compatible(at, "operation added")
             } else {
-                parameters(parameters(before, oldItem, oldOperation, pointer, at), parameters(after, newItem, newOperation, pointer, at))
-                requestBody(oldOperation["requestBody"], newOperation["requestBody"], "$at/requestBody")
-                responses(oldOperation, newOperation, at)
-                security.requirements(oldOperation, newOperation, at)
+                val oldParameters = parameters(before, oldItem, oldOperation, pointer, at)
+                parameters(oldParameters, parameters(after, newItem, newOperation, pointer, at), at)
                 if ("servers" in oldOperation || "servers" in newOperation) {
-                    val oldLevels = listOf(oldOperation, oldItem, before.root)
-                    servers.compare(oldLevels, listOf(newOperation, newItem, after.root), listOf(at, pointer, ""))
+                    operationServers(listOf(oldOperation, oldItem), listOf(newOperation, newItem), at, pointer)
                 }
-                collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at)
+                operation(oldOperation, newOperation, at)
             }
         }
     }
+
+    /** Compares the operations of a concrete path that the current document adds with those of a [template]. */
+    fun addedPath(
+        added: JsonElement,
+        pointer: String,
+        template: Template,
+    ) {
+        val (oldItem, newItem) = collector.pathItems(template.item, added, pointer)
+        if (external(oldItem, newItem, pointer)) return
+        val newOperations = after.operations(newItem, pointer)
+        for (method in newOperations.keys.sorted()) {
+            shadowed(template, method, newItem, newOperations.getValue(method), pointer)
+        }
+    }
+
+    private fun shadowed(
+        template: Template,
+        method: String,
+        newItem: JsonObject,
+        newOperation: JsonObject,
+        pointer: String,
+    ) {
+        val oldItem = before.pathItem(template.item, template.pointer).merged
+        if (external(oldItem, newItem, pointer)) return
+        val oldOperation = before.operations(oldItem, template.pointer)[method] ?: return
+        val at = "$pointer/$method"
+        val oldParameters = parameters(before, oldItem, oldOperation, template.pointer, "${template.pointer}/$method")
+        if (oldParameters.byKey.values.any { rejects(it, template.arguments) }) return
+        val newParameters = parameters(after, newItem, newOperation, pointer, at)
+        parameters(withoutPath(oldParameters), withoutPath(newParameters), at)
+        val oldLevels = listOf(oldOperation, oldItem)
+        val newLevels = listOf(newOperation, newItem)
+        if ((oldLevels + newLevels).any { "servers" in it }) operationServers(oldLevels, newLevels, at, pointer)
+        operation(oldOperation, newOperation, at)
+    }
+
+    private fun operationServers(
+        oldLevels: List<JsonObject>,
+        newLevels: List<JsonObject>,
+        at: String,
+        itemPointer: String,
+    ) {
+        servers.compare(oldLevels + before.root, newLevels + after.root, listOf(at, itemPointer, ""))
+    }
+
+    private fun operation(
+        oldOperation: JsonObject,
+        newOperation: JsonObject,
+        at: String,
+    ) {
+        requestBody(oldOperation["requestBody"], newOperation["requestBody"], "$at/requestBody")
+        responses(oldOperation, newOperation, at)
+        security.requirements(oldOperation, newOperation, at)
+        collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at)
+    }
+
+    private fun withoutPath(parameters: Parameters): Parameters {
+        val path = JsonPrimitive("path")
+        return Parameters(
+            parameters.byKey.filterValues { it.node["in"] != path },
+            parameters.listed.filter { it["in"] != path },
+            parameters.repeated,
+        )
+    }
+
+    /** Whether the schema of a path parameter of the baseline cannot accept the segment that stands in its place. */
+    private fun rejects(
+        parameter: Parameter,
+        arguments: Map<String, String>,
+    ): Boolean {
+        val node = parameter.node
+        if (node["in"] != JsonPrimitive("path")) return false
+        val argument = arguments[(node["name"] as? JsonPrimitive)?.content] ?: return false
+        val declared = node["schema"] as? JsonObject ?: return false
+        val schema = before.dereference(declared, "${parameter.pointer}/schema")
+        val values = schema["enum"] as? JsonArray
+        if (values != null && values.none { (it as? JsonPrimitive)?.content == argument }) return true
+        if (schema["format"] == JsonPrimitive("uuid") && !UUID.matches(argument)) return true
+        val declaredType = schema["type"]
+        val types =
+            (declaredType as? JsonArray ?: listOfNotNull(declaredType)).mapNotNull { (it as? JsonPrimitive)?.content }
+        return types.isNotEmpty() && types.none { accepts(it, argument) }
+    }
+
+    private fun accepts(
+        type: String,
+        argument: String,
+    ): Boolean =
+        when (type) {
+            "integer" -> argument.toBigIntegerOrNull() != null
+            "boolean" -> argument.toBooleanStrictOrNull() != null
+            "null" -> false
+            else -> true
+        }
 
     /** Parameters by location and name; those of the operation replace those of the path. */
     private fun parameters(
@@ -62,13 +177,17 @@ internal class OperationComparison(
         operation: JsonObject,
         itemPointer: String,
         operationPointer: String,
-    ): Map<String, Parameter> {
+    ): Parameters {
         val parameters = HashMap<String, Parameter>()
+        val listed = ArrayList<JsonObject>()
+        var repeated: String? = null
         for ((holder, pointer) in listOf(item to itemPointer, operation to operationPointer)) {
             val list = holder["parameters"] ?: continue
+            val own = HashSet<String>()
             side.array(list, "$pointer/parameters").forEachIndexed { index, element ->
                 val at = "$pointer/parameters/$index"
                 val node = side.dereference(element, at)
+                listed.add(node)
                 val key =
                     if ("\$ref" in node) {
                         "referenced by ${node["\$ref"]}"
@@ -78,19 +197,28 @@ internal class OperationComparison(
                         // Header names are case insensitive.
                         "'${if (location == "header") name.lowercase() else name}' in $location"
                     }
-                parameters[key] = Parameter(node, at)
+                if (!own.add(key)) repeated = repeated ?: at
+                parameters[key] = Parameter(node, at, side.ignoredBeside(element, at))
             }
         }
-        return parameters
+        return Parameters(parameters, listed, repeated)
     }
 
     private fun parameters(
-        old: Map<String, Parameter>,
-        new: Map<String, Parameter>,
+        old: Parameters,
+        new: Parameters,
+        operationPointer: String,
     ) {
-        for (key in (old.keys + new.keys).sorted()) {
-            val oldParameter = old[key]
-            val newParameter = new[key]
+        // Which of two entries of one parameter counts is not defined.
+        if ((old.repeated != null || new.repeated != null) && old.listed != new.listed) {
+            collector.breaking(
+                new.repeated ?: old.repeated ?: operationPointer,
+                "a parameter is listed twice and the parameters changed",
+            )
+        }
+        for (key in (old.byKey.keys + new.byKey.keys).sorted()) {
+            val oldParameter = old.byKey[key]
+            val newParameter = new.byKey[key]
             if (newParameter == null) {
                 if (oldParameter != null) collector.breaking(oldParameter.pointer, "parameter $key removed")
             } else if (oldParameter == null) {
@@ -111,6 +239,7 @@ internal class OperationComparison(
         new: Parameter,
     ) {
         val pointer = new.pointer
+        collector.ignored(old.ignored, new.ignored, pointer)
         if (external(old.node, new.node, pointer)) return
         requiredness(
             before.flag(old.node, "required", old.pointer) == true,
@@ -119,16 +248,8 @@ internal class OperationComparison(
         )
         if (style(before, old) != style(after, new)) collector.breaking("$pointer/style", "serialization style changed")
         if (explode(before, old) != explode(after, new)) collector.breaking("$pointer/explode", "explode changed")
-        if (before.flag(old.node, "allowEmptyValue", old.pointer) == true &&
-            after.flag(new.node, "allowEmptyValue", pointer) != true
-        ) {
-            collector.breaking("$pointer/allowEmptyValue", "an empty value is no longer allowed")
-        }
-        if (before.flag(old.node, "allowReserved", old.pointer) == true &&
-            after.flag(new.node, "allowReserved", pointer) != true
-        ) {
-            collector.breaking("$pointer/allowReserved", "unencoded reserved characters are no longer allowed")
-        }
+        allowance(old, new, "allowEmptyValue", "an empty value is")
+        allowance(old, new, "allowReserved", "unencoded reserved characters are")
         collector.otherMembers(old.node, new.node, PARAMETER_MEMBERS, pointer)
         if (("content" in old.node) != ("content" in new.node)) {
             collector.breaking(pointer, "changed between 'schema' and 'content'")
@@ -136,6 +257,18 @@ internal class OperationComparison(
         }
         schema(old.node, new.node, "schema", Direction.REQUEST, pointer)
         content(old.node, new.node, Direction.REQUEST, pointer)
+    }
+
+    private fun allowance(
+        old: Parameter,
+        new: Parameter,
+        keyword: String,
+        subject: String,
+    ) {
+        val was = before.flag(old.node, keyword, old.pointer) == true
+        val now = after.flag(new.node, keyword, new.pointer) == true
+        if (was && !now) collector.breaking("${new.pointer}/$keyword", "$subject no longer allowed")
+        if (now && !was) collector.compatible("${new.pointer}/$keyword", "$subject now allowed")
     }
 
     private fun style(
@@ -157,6 +290,9 @@ internal class OperationComparison(
         new: JsonElement?,
         pointer: String,
     ) {
+        if (old != null && new != null) {
+            collector.ignored(before.ignoredBeside(old, pointer), after.ignoredBeside(new, pointer), pointer)
+        }
         val oldBody = old?.let { before.dereference(it, pointer) }
         val newBody = new?.let { after.dereference(it, pointer) }
         if (newBody == null) {
@@ -199,17 +335,52 @@ internal class OperationComparison(
             val oldResponse = old[status]
             val newResponse = new[status]
             if (newResponse == null) {
-                if (status.startsWith("2")) {
-                    collector.breaking(at, "successful response removed")
-                } else {
-                    collector.compatible(at, "response removed")
-                }
+                removedResponse(old, new, status, at)
             } else if (oldResponse == null) {
-                collector.compatible(at, "response added")
+                // A status that a range or the default of the baseline covered already had a contract.
+                val covering = broader(old, status)
+                val breaks =
+                    covering != null &&
+                        collector.breaks {
+                            response(before.dereference(covering, at), after.dereference(newResponse, at), at)
+                        }
+                if (!breaks) collector.compatible(at, "response added")
             } else {
-                response(before.dereference(oldResponse, at), after.dereference(newResponse, at), at)
+                val (was, now) = collector.dereferenced(oldResponse, newResponse, at)
+                response(was, now, at)
             }
         }
+    }
+
+    private fun removedResponse(
+        old: JsonObject,
+        new: JsonObject,
+        status: String,
+        at: String,
+    ) {
+        if (status.startsWith("2")) {
+            collector.breaking(at, "successful response removed")
+            return
+        }
+        val covering = broader(new, status)
+        if (covering != null) {
+            val removed = old.getValue(status)
+            val breaks = collector.breaks { response(before.dereference(removed, at), after.dereference(covering, at), at) }
+            if (!breaks) collector.compatible(at, "response removed")
+        } else if ((status == "default" || status.startsWith("3")) && old.keys.none { it.startsWith("2") }) {
+            collector.breaking(at, "response removed and the baseline declares no other success")
+        } else {
+            collector.compatible(at, "response removed")
+        }
+    }
+
+    /** The response that applies to [status] when [responses] does not name it: of its range, else the default. */
+    private fun broader(
+        responses: JsonObject,
+        status: String,
+    ): JsonElement? {
+        val range = "${status.take(1)}XX"
+        return responses[range].takeUnless { status == range } ?: responses["default"].takeUnless { status == "default" }
     }
 
     private fun response(
@@ -237,9 +408,17 @@ internal class OperationComparison(
             if (newMedia == null) {
                 collector.breaking(at, "media type removed")
             } else if (oldMedia == null) {
-                collector.compatible(at, "media type added")
+                val range = "${type.substringBefore('/')}/*"
+                val covering = old[range].takeUnless { type == range } ?: old["*/*"].takeUnless { type == "*/*" }
+                val breaks =
+                    covering != null &&
+                        collector.breaks {
+                            mediaType(before.dereference(covering, at), after.dereference(newMedia, at), direction, at)
+                        }
+                if (!breaks) collector.compatible(at, "media type added")
             } else {
-                mediaType(before.dereference(oldMedia, at), after.dereference(newMedia, at), direction, at)
+                val (was, now) = collector.dereferenced(oldMedia, newMedia, at)
+                mediaType(was, now, direction, at)
             }
         }
     }
@@ -258,7 +437,7 @@ internal class OperationComparison(
             if (old[keyword] != new[keyword]) {
                 collector.breaking("$pointer/$keyword", "'$keyword' changed and cannot be classified")
             } else {
-                collector.uncompared(old[keyword], new[keyword], "$pointer/$keyword")
+                collector.uncompared(old[keyword], new[keyword], "$pointer/$keyword", ChangeSeverity.BREAKING)
             }
         }
         collector.otherMembers(old, new, MEDIA_TYPE_MEMBERS, pointer)
@@ -290,6 +469,7 @@ internal class OperationComparison(
 
     private companion object {
         private val ENCODINGS = listOf("encoding", "itemEncoding", "prefixEncoding")
+        private val UUID = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
         // The members of each object that are compared, or that have no meaning for a client. Any other one that
         // differs is reported as not compared.

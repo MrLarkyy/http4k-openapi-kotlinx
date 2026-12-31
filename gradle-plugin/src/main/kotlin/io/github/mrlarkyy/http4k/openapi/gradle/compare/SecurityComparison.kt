@@ -45,12 +45,12 @@ internal class SecurityComparison(
                 }
                 continue
             }
-            val before = collector.before.dereference(old.getValue(name), pointer)
-            val after = collector.after.dereference(new.getValue(name), pointer)
+            val (before, after) = collector.dereferenced(old.getValue(name), new.getValue(name), pointer)
             for (field in WIRE_FIELDS) {
                 if (before[field] != after[field]) collector.breaking("$pointer/$field", "security scheme changed")
             }
             collector.uncompared(before["flows"], after["flows"], "$pointer/flows")
+            collector.otherMembers(before, after, HANDLED_MEMBERS, pointer)
         }
     }
 
@@ -75,7 +75,7 @@ internal class SecurityComparison(
         val seen = Collections.newSetFromMap(IdentityHashMap<JsonObject, Boolean>())
         while (items.isNotEmpty()) {
             val (element, pointer) = items.removeFirst()
-            for ((method, operation) in side.operations(side.dereference(element, pointer), pointer)) {
+            for ((method, operation) in side.operations(side.pathItem(element, pointer).merged, pointer)) {
                 if (!seen.add(operation)) continue
                 val at = "$pointer/$method"
                 operation["security"]?.let { names += names(side, it, "$at/security") }
@@ -123,5 +123,6 @@ internal class SecurityComparison(
     private companion object {
         private val WIRE_FIELDS = listOf("type", "in", "name", "scheme", "openIdConnectUrl", "oauth2MetadataUrl")
         private val REFERENCE_MEMBERS = setOf("\$ref", "summary", "description")
+        private val HANDLED_MEMBERS = WIRE_FIELDS.toSet() + "flows" + ComparedPart.SECURITY_SCHEME.meaningless
     }
 }

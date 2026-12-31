@@ -20,16 +20,29 @@ internal class OpenApiComparison(
 
         val old = collector.before.child(baseline, "paths", "")
         val new = collector.after.child(current, "paths", "")
+        val templates = PathTemplates(old.keys.filter { '{' in it && !it.startsWith("x-") })
         for (path in (old.keys + new.keys).filterNot { it.startsWith("x-") }.sorted()) {
-            val pointer = "/paths/${path.replace("~", "~0").replace("/", "~1")}"
+            val pointer = pointer(path)
             val oldItem = old[path]
             val newItem = new[path]
             if (newItem == null) {
                 collector.breaking(pointer, "path removed")
-            } else if (oldItem == null) {
-                collector.compatible(pointer, "path added")
+                continue
+            }
+            // A concrete path takes requests from the templates that cover it.
+            val covering =
+                if ('{' in path) {
+                    emptyList()
+                } else {
+                    templates.covering(path).map {
+                        OperationComparison.Template(old.getValue(it.template), pointer(it.template), it.arguments)
+                    }
+                }
+            if (oldItem == null) {
+                val breaks = collector.breaks { covering.forEach { operations.addedPath(newItem, pointer, it) } }
+                if (!breaks) collector.compatible(pointer, "path added")
             } else {
-                operations.pathItem(oldItem, newItem, pointer)
+                operations.pathItem(oldItem, newItem, pointer, covering)
             }
         }
         security.schemes()
@@ -38,6 +51,8 @@ internal class OpenApiComparison(
         unfollowed(collector)
         return collector.changes()
     }
+
+    private fun pointer(path: String): String = "/paths/${path.replace("~", "~0").replace("/", "~1")}"
 
     /**
      * A reference that is not followed can lead to any part of the document, so with one any difference may be breaking,

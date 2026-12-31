@@ -68,6 +68,10 @@ and Security. Entries are written for users of the library and name every breaki
   `unevaluatedProperties`, or in a schema referred to under a keyword such as `not`; a required response property that had
   no schema declared becoming optional; and a `oneOf` branch added to a request or removed from a response that may share
   values with another, unless their JSON types, a required `enum` or `const` property or a discriminator tell them apart.
+  And so do: a status, media type, concrete path or operation of one added with a contract that contradicts the range, default or path
+  template which covered it before; a `3XX` or default response removed where the baseline declares no `2XX`; a changed
+  member that OpenAPI ignores beside a `$ref`, or a conflict between a path item and the members beside its `$ref`; a
+  changed `encoding`, also behind a `$ref`; and a changed list that holds a parameter or a server URL twice.
   Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
   or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document

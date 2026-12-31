@@ -507,9 +507,141 @@ class OpenApiComparisonTest {
             ),
         )
 
+    private fun typed(type: String): String = """{${json("""{"type":"$type"}""")}}"""
+
+    private fun answers(responses: String): String = get("""{"responses":{$responses}}""")
+
+    private fun sent(content: String): String = body(""""content":{$content}""")
+
+    private fun referring(
+        referrer: String,
+        components: String,
+    ): String = """$referrer,"components":{$components}"""
+
+    private fun users(
+        more: String = "",
+        id: String = "string",
+    ): String =
+        """"paths":{"/users/{id}":{"get":{"parameters":[{"name":"id","in":"path","required":true,""" +
+            """"schema":{"type":"$id"}}],"responses":{"200":${typed("string")}}}}$more}"""
+
+    private fun me(type: String): String = ""","/users/me":{"get":{"responses":{"200":${typed(type)}}}}"""
+
+    private fun multipart(header: String): String =
+        referring(
+            sent(""""multipart/form-data":{"encoding":{"f":{"headers":{"X":{"${'$'}ref":"#/components/headers/H"}}}}}"""),
+            """"headers":{"H":{$header}}""",
+        )
+
+    private val overridden = get("""{"parameters":[{"${'$'}ref":"#/components/parameters/P","required":false}]}""")
+
+    private val coveredRows =
+        listOf(
+            Row(
+                "another schema for a status that the default covered",
+                answers(""""default":${typed("string")}"""),
+                answers(""""default":${typed("string")},"200":${typed("integer")}"""),
+                listOf("B $at/responses/200/$media/schema/type"),
+            ),
+            Row(
+                "the same schema for a status that a range covered",
+                answers(""""2XX":${typed("string")}"""),
+                answers(""""2XX":${typed("string")},"200":${typed("string")}"""),
+                listOf("C $at/responses/200"),
+            ),
+            Row(
+                "another schema for a media type that a range covered",
+                sent(""""application/*":{"schema":{"type":"string"}}"""),
+                sent(""""application/*":{"schema":{"type":"string"}},"application/json":{"schema":{"type":"integer"}}"""),
+                listOf("B $at/requestBody/$media/schema/type"),
+            ),
+            Row(
+                "the same schema for a media type that a range covered",
+                sent(""""*/*":{"schema":{"type":"string"}}"""),
+                sent(""""*/*":{"schema":{"type":"string"}},"application/json":{"schema":{"type":"string"}}"""),
+                listOf("C $at/requestBody/$media"),
+            ),
+            Row(
+                "the only response redirecting replaced by a success",
+                answers(""""302":{}"""),
+                answers(""""200":{}"""),
+                listOf("C $at/responses/200", "B $at/responses/302"),
+            ),
+            Row(
+                "a changed parameter behind a reference with an ignored member",
+                referring(overridden, """"parameters":{"P":{$query}}"""),
+                referring(overridden, """"parameters":{"P":{$query,"required":true}}"""),
+                listOf("B $at/parameters/0/required"),
+            ),
+            Row(
+                "a changed member that is ignored beside a response reference",
+                referring(ok("""{"${'$'}ref":"#/components/responses/R","x-a":1,"headers":{}}"""), """"responses":{"R":{}}"""),
+                referring(ok("""{"${'$'}ref":"#/components/responses/R","x-a":2}"""), """"responses":{"R":{}}"""),
+                listOf("B $at/responses/200"),
+            ),
+            Row(
+                "a path item that conflicts with the member beside its reference",
+                referring(path("""{"${'$'}ref":"#/components/pathItems/I","parameters":[]}"""), """"pathItems":{"I":{}}"""),
+                referring(
+                    path("""{"${'$'}ref":"#/components/pathItems/I","parameters":[]}"""),
+                    """"pathItems":{"I":{"parameters":[{$query}]}}""",
+                ),
+                listOf("B /paths/~1a"),
+            ),
+            Row(
+                "an encoding header changed behind a reference",
+                multipart(""""schema":{"type":"string"}"""),
+                multipart(""""required":true,"schema":{"type":"string"}"""),
+                listOf("B #/components/headers/H"),
+            ),
+            Row(
+                "another response for a concrete path that a template covered",
+                users(),
+                users(me("integer")),
+                listOf("B /paths/~1users~1me/get/responses/200/$media/schema/type"),
+            ),
+            Row("the same contract for a concrete path", users(), users(me("string")), listOf("C /paths/~1users~1me")),
+            Row(
+                "another response for an operation added to a concrete path that a template covered",
+                users(""","/users/me":{}"""),
+                users(me("integer")),
+                listOf("B /paths/~1users~1me/get/responses/200/$media/schema/type"),
+            ),
+            Row(
+                "a concrete path that an integer template cannot take",
+                users(id = "integer"),
+                users(me("integer"), id = "integer"),
+                listOf("C /paths/~1users~1me"),
+            ),
+            Row(
+                "a changed list with a parameter listed twice",
+                get("""{"parameters":[{$query},{$query}]}"""),
+                get("""{"parameters":[{$query,"required":true},{$query}]}"""),
+                listOf("B $at/parameters/1"),
+            ),
+            Row(
+                "a changed list with a server URL listed twice",
+                """"servers":[{"url":"/x","description":"a"},{"url":"/x"}]""",
+                """"servers":[{"url":"/x","description":"b"},{"url":"/x"}]""",
+                listOf("B /servers"),
+            ),
+            Row(
+                "an empty value now allowed",
+                parameter(query),
+                parameter("""$query,"allowEmptyValue":true"""),
+                listOf("C $at/parameters/0/allowEmptyValue"),
+            ),
+            Row(
+                "a changed member of a security scheme that is not compared",
+                """"components":{"securitySchemes":{"k":{"type":"http","scheme":"bearer"}}}""",
+                """"components":{"securitySchemes":{"k":{"type":"http","scheme":"bearer","bearerFormat":"JWT"}}}""",
+                listOf("N /components/securitySchemes/k/bearerFormat"),
+            ),
+        )
+
     @TestFactory
     fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
-        (structure + parameters + bodies + responses + serverRows + securityRows + references).map { row ->
+        (structure + parameters + bodies + responses + serverRows + securityRows + references + coveredRows).map { row ->
             dynamicTest(row.name) {
                 val changes = OpenApiComparison(document(row.baseline, row.baselineVersion), document(row.current)).compare()
 

@@ -10,7 +10,50 @@ internal class ChangeCollector(
     val after: DocumentSide,
 ) {
     private val changes = ArrayList<Change>()
-    private val followed = HashSet<String>()
+    private val followed = HashSet<Pair<String, ChangeSeverity>>()
+
+    /** Runs [comparison] and says whether it added a breaking change. */
+    fun breaks(comparison: () -> Unit): Boolean {
+        val from = changes.size
+        comparison()
+        return (from until changes.size).any { changes[it].severity == ChangeSeverity.BREAKING }
+    }
+
+    /**
+     * The targets of the two forms of one object, which may be references. A member beside a `$ref` that OpenAPI
+     * ignores is breaking when it differs, because a client may read it.
+     */
+    fun dereferenced(
+        old: JsonElement,
+        new: JsonElement,
+        pointer: String,
+    ): Pair<JsonObject, JsonObject> {
+        ignored(before.ignoredBeside(old, pointer), after.ignoredBeside(new, pointer), pointer)
+        return before.dereference(old, pointer) to after.dereference(new, pointer)
+    }
+
+    /** Reports that the members which OpenAPI ignores beside a `$ref` differ. */
+    fun ignored(
+        old: List<Map<String, JsonElement>>,
+        new: List<Map<String, JsonElement>>,
+        pointer: String,
+    ) {
+        if (old != new) breaking(pointer, "a member beside '\$ref' that OpenAPI ignores changed")
+    }
+
+    /** [dereferenced] for path items, which take the members beside their `$ref` too, as long as none conflicts. */
+    fun pathItems(
+        old: JsonElement,
+        new: JsonElement,
+        pointer: String,
+    ): Pair<JsonObject, JsonObject> {
+        val was = before.pathItem(old, pointer)
+        val now = after.pathItem(new, pointer)
+        if ((was.conflicting || now.conflicting) && was.parts != now.parts) {
+            breaking(pointer, "a path item and a member beside its '\$ref' conflict")
+        }
+        return was.merged to now.merged
+    }
 
     /** Ordered by place, so that equal documents give the same report whatever their key order is. */
     fun changes(): List<Change> {
@@ -37,14 +80,18 @@ internal class ChangeCollector(
         changes.add(Change(ChangeSeverity.COMPATIBLE, pointer, message))
     }
 
-    /** Reports that a part which is not compared differs, in itself or in what it refers to. */
+    /**
+     * Reports that a part which is not compared differs, in itself or in what it refers to, with [severity]:
+     * [ChangeSeverity.BREAKING] for a part whose change cannot be classified and must fail.
+     */
     fun uncompared(
         old: JsonElement?,
         new: JsonElement?,
         pointer: String,
+        severity: ChangeSeverity = ChangeSeverity.NOT_COMPARED,
     ) {
         if (old != new) {
-            notCompared(pointer)
+            notCompared(pointer, severity)
             return
         }
         val pending = ArrayDeque<Pair<JsonElement, DocumentMember>>()
@@ -64,10 +111,14 @@ internal class ChangeCollector(
                     // Each target is looked at once per comparison, which also ends recursion.
                     val oldRef = before.localRef(element)
                     val newRef = after.localRef(element)
-                    val ref = (oldRef ?: newRef)?.takeIf(followed::add) ?: continue
+                    val ref = (oldRef ?: newRef)?.takeIf { followed.add(it to severity) } ?: continue
                     // One of the documents may have no schema with the `$id` that the `$ref` names.
                     val target = if (oldRef == null || newRef == null) null else before.target(ref)
-                    if (target != null && target == after.target(ref)) pending.add(target to holder) else notCompared(ref)
+                    if (target != null && target == after.target(ref)) {
+                        pending.add(target to holder)
+                    } else {
+                        notCompared(ref, severity)
+                    }
                 }
 
                 else -> {}
@@ -88,7 +139,11 @@ internal class ChangeCollector(
         }
     }
 
-    private fun notCompared(pointer: String) {
-        changes.add(Change(ChangeSeverity.NOT_COMPARED, pointer, "changed, not compared"))
+    private fun notCompared(
+        pointer: String,
+        severity: ChangeSeverity,
+    ) {
+        val message = if (severity == ChangeSeverity.BREAKING) "changed and cannot be classified" else "changed, not compared"
+        changes.add(Change(severity, pointer, message))
     }
 }
