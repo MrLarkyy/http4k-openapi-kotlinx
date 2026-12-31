@@ -31,8 +31,8 @@ internal class OperationComparison(
             servers.compare(listOf(oldItem, before.root), listOf(newItem, after.root), pointer)
         }
         collector.otherMembers(oldItem, newItem, PATH_ITEM_MEMBERS, pointer)
-        val oldOperations = operations(before, oldItem, pointer)
-        val newOperations = operations(after, newItem, pointer)
+        val oldOperations = before.operations(oldItem, pointer)
+        val newOperations = after.operations(newItem, pointer)
         for (method in (oldOperations.keys + newOperations.keys).sorted()) {
             val at = "$pointer/$method"
             val oldOperation = oldOperations[method]
@@ -53,23 +53,6 @@ internal class OperationComparison(
                 collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at)
             }
         }
-    }
-
-    /** The operations of a path item by their pointer below it, those of OpenAPI 3.2 included. */
-    private fun operations(
-        side: DocumentSide,
-        item: JsonObject,
-        pointer: String,
-    ): Map<String, JsonObject> {
-        val operations = HashMap<String, JsonObject>()
-        for (method in METHODS) {
-            item[method]?.let { operations[method] = side.obj(it, "$pointer/$method") }
-        }
-        for ((method, operation) in side.child(item, "additionalOperations", pointer)) {
-            val at = "additionalOperations/${escaped(method)}"
-            operations[at] = side.obj(operation, "$pointer/$at")
-        }
-        return operations
     }
 
     /** Parameters by location and name; those of the operation replace those of the path. */
@@ -306,13 +289,12 @@ internal class OperationComparison(
     private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
 
     private companion object {
-        private val METHODS = listOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
         private val ENCODINGS = listOf("encoding", "itemEncoding", "prefixEncoding")
 
         // The members of each object that are compared, or that have no meaning for a client. Any other one that
         // differs is reported as not compared.
         private val PATH_ITEM_MEMBERS =
-            METHODS.toSet() + setOf("additionalOperations", "parameters", "servers", "summary", "description", "\$ref")
+            DocumentSide.METHODS.toSet() + setOf("additionalOperations", "parameters", "servers", "summary", "description", "\$ref")
         private val OPERATION_MEMBERS =
             setOf("parameters", "requestBody", "responses", "security", "servers") +
                 setOf("tags", "summary", "description", "externalDocs", "deprecated")

@@ -23,6 +23,13 @@ class SchemaComparisonTest {
         val currentSchemas: String = baselineSchemas,
     )
 
+    private data class Unfollowable(
+        val name: String,
+        val ref: String,
+        val schemas: String,
+        val reason: String,
+    )
+
     private val narrowed = listOf("B") to listOf("C")
     private val widened = listOf("C") to listOf("B")
     private val broken = listOf("B") to listOf("B")
@@ -255,6 +262,32 @@ class SchemaComparisonTest {
                 listOf("B s/oneOf/1", "C s/oneOf/1", "C s/discriminator/mapping/b"),
                 """{"A":{},"B":{},"C":{}}""",
             ),
+            Row(
+                "a changed target of an anchor reference",
+                """{"${'$'}ref":"#Address"}""",
+                """{"${'$'}ref":"#Address"}""",
+                listOf("B #Address/type"),
+                listOf("C #Address/type"),
+                """{"A":{"${'$'}anchor":"Address","type":"number"}}""",
+                """{"A":{"${'$'}anchor":"Address","type":"integer"}}""",
+            ),
+            Row(
+                "an unchanged recursive anchor",
+                """{"${'$'}ref":"#Node"}""",
+                """{"${'$'}ref":"#Node"}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"${'$'}anchor":"Node","type":"object","properties":{"next":{"${'$'}ref":"#Node"}}}}""",
+            ),
+            Row(
+                "an anchor added to a schema",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"type":"string"}}""",
+                """{"A":{"${'$'}anchor":"Name","type":"string"}}""",
+            ),
             row(
                 "an unchanged external reference",
                 """{"${'$'}ref":"https://schemas.invalid/a.json"}""",
@@ -287,16 +320,28 @@ class SchemaComparisonTest {
     @TestFactory
     fun `a reference that cannot be followed fails naming it`(): List<DynamicTest> =
         listOf(
-            Triple("a missing target", """{}""", "has no target"),
-            Triple("a loop", """{"A":{"${'$'}ref":"#/components/schemas/A"}}""", "leads back to itself"),
-        ).map { (name, schemas, reason) ->
+            Unfollowable("a missing target", "#/components/schemas/A", """{}""", "has no target"),
+            Unfollowable(
+                "a loop",
+                "#/components/schemas/A",
+                """{"A":{"${'$'}ref":"#/components/schemas/A"}}""",
+                "leads back to itself",
+            ),
+            Unfollowable("a missing anchor", "#Gone", """{}""", "has no target"),
+            Unfollowable(
+                "an anchor declared twice",
+                "#Two",
+                """{"A":{"${'$'}anchor":"Two"},"B":{"${'$'}anchor":"Two"}}""",
+                "has more than one target",
+            ),
+        ).map { (name, ref, schemas, reason) ->
             dynamicTest(name) {
-                val schema = """{"${'$'}ref":"#/components/schemas/A"}"""
+                val schema = """{"${'$'}ref":"$ref"}"""
 
                 val failure =
                     assertFailsWith<GradleException> { compare(schema, schema, Direction.REQUEST, schemas, schemas) }
 
-                assertContains(failure.message.orEmpty(), "'#/components/schemas/A' in the baseline document $reason")
+                assertContains(failure.message.orEmpty(), "'$ref' in the baseline document $reason")
             }
         }
 

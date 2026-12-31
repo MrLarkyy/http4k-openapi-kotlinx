@@ -68,6 +68,22 @@ internal class DocumentSide(
             ?: fail("$pointer/$key", "a boolean")
     }
 
+    /** The operations of a path item by their pointer below it, those of OpenAPI 3.2 included. */
+    fun operations(
+        item: JsonObject,
+        pointer: String,
+    ): Map<String, JsonObject> {
+        val operations = HashMap<String, JsonObject>()
+        for (method in METHODS) {
+            item[method]?.let { operations[method] = obj(it, "$pointer/$method") }
+        }
+        for ((method, operation) in child(item, "additionalOperations", pointer)) {
+            val at = "additionalOperations/${method.replace("~", "~0").replace("/", "~1")}"
+            operations[at] = obj(operation, "$pointer/$at")
+        }
+        return operations
+    }
+
     private fun follow(start: String): JsonObject {
         val chain = HashSet<String>()
         var ref = start
@@ -89,7 +105,10 @@ internal class DocumentSide(
             "Cannot compare the OpenAPI documents: '${pointer.take(MAX_QUOTED)}' in the $name document is not $expected",
         )
 
-    private companion object {
+    internal companion object {
+        /** The members of a path item that are operations. */
+        val METHODS: List<String> = listOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
+
         private const val MAX_QUOTED = 200
     }
 }

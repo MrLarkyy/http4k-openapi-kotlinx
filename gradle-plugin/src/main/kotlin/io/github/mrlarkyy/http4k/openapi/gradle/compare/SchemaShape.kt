@@ -75,8 +75,11 @@ internal data class SchemaShape(
         private val NULL_ONLY = SchemaShape(nullable = true, types = emptySet())
         private val COUNTS =
             setOf("minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties")
+
+        // `$anchor` only names a schema for a `$ref`, so it restricts nothing.
         private val ANNOTATIONS =
-            setOf("description", "example", "examples", "title", "default", "deprecated", "externalDocs", "xml", "\$comment")
+            setOf("description", "example", "examples", "title", "default", "deprecated", "externalDocs", "xml") +
+                setOf("\$comment", "\$anchor")
 
         fun of(schema: JsonElement?): SchemaShape =
             when {

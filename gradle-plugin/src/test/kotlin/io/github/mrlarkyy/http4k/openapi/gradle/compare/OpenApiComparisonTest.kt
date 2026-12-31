@@ -232,6 +232,15 @@ class OpenApiComparisonTest {
 
     private val bearer = """"security":[{"bearer":[]}]"""
 
+    private val keyScheme = """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"a"}}}"""
+    private val bearerScheme = """"components":{"securitySchemes":{"bearer":{"type":"http","scheme":"bearer"}}}"""
+
+    // The operation of the callback refers to the callback again.
+    private val recursiveWebhook =
+        """"webhooks":{"w":{"post":{"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C"}}}}}"""
+    private val callbacks =
+        """{"C":{"{url}":{"post":{$bearer,"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C"}}}}}}"""
+
     private val securityRows =
         listOf(
             Row("security added to an open operation", get("{}"), get("{$bearer}"), listOf("B $at/security")),
@@ -256,6 +265,25 @@ class OpenApiComparisonTest {
                 """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"b"}}}""",
                 listOf("B /components/securitySchemes/key/name"),
             ),
+            Row(
+                "a removed scheme the document still requires",
+                """"security":[{"key":[]}],$keyScheme""",
+                """"security":[{"key":[]}]""",
+                listOf("B /components/securitySchemes/key"),
+            ),
+            Row(
+                "a removed scheme an operation still requires",
+                get("{$bearer}") + ",$bearerScheme",
+                get("{$bearer}"),
+                listOf("B /components/securitySchemes/bearer"),
+            ),
+            Row(
+                "a removed scheme a callback of a webhook still requires",
+                """$recursiveWebhook,"components":{"callbacks":$callbacks,"securitySchemes":{"bearer":{}}}""",
+                """$recursiveWebhook,"components":{"callbacks":$callbacks}""",
+                listOf("B /components/securitySchemes/bearer"),
+            ),
+            Row("a removed scheme nothing requires", keyScheme, """"components":{}""", listOf("C /components/securitySchemes/key")),
         )
 
     private val node = """{"properties":{"next":{"${'$'}ref":"#/components/schemas/Node"}},"type":"object"}"""
