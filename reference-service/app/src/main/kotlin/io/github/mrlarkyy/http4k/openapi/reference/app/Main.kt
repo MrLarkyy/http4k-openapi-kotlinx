@@ -13,7 +13,9 @@ internal fun main() {
     try {
         val config = AppConfig.fromEnvironment(System.getenv())
         val telemetry = openTelemetrySdk()
-        val application = ReferenceApplication(config, telemetry)
+        val application =
+            // Closing flushes the spans of the failed start.
+            runCatching { ReferenceApplication(config, telemetry) }.onFailure { telemetry.close() }.getOrThrow()
         Runtime.getRuntime().addShutdownHook(
             Thread {
                 application.close()
