@@ -535,6 +535,9 @@ class OpenApiComparisonTest {
 
     private val overridden = get("""{"parameters":[{"${'$'}ref":"#/components/parameters/P","required":false}]}""")
 
+    /** A server whose URL is a variable with the default [value]. */
+    private fun defaulting(value: String): String = """{"url":"/{v}","variables":{"v":{"default":"$value"}}}"""
+
     private val coveredRows =
         listOf(
             Row(
@@ -566,6 +569,18 @@ class OpenApiComparisonTest {
                 answers(""""302":{}"""),
                 answers(""""200":{}"""),
                 listOf("C $at/responses/200", "B $at/responses/302"),
+            ),
+            Row(
+                "another schema in a range that now covers a removed error",
+                answers(""""404":${typed("string")}"""),
+                answers(""""4XX":${typed("integer")}"""),
+                listOf("B $at/responses/404/$media/schema/type", "C $at/responses/4XX"),
+            ),
+            Row(
+                "the same schema in a range that now covers a removed error",
+                answers(""""404":${typed("string")}"""),
+                answers(""""4XX":${typed("string")}"""),
+                listOf("C $at/responses/404", "C $at/responses/4XX"),
             ),
             Row(
                 "a changed parameter behind a reference with an ignored member",
@@ -623,6 +638,12 @@ class OpenApiComparisonTest {
                 "a changed list with a server URL listed twice",
                 """"servers":[{"url":"/x","description":"a"},{"url":"/x"}]""",
                 """"servers":[{"url":"/x","description":"b"},{"url":"/x"}]""",
+                listOf("B /servers"),
+            ),
+            Row(
+                "a changed variable of a server URL listed twice",
+                """"servers":[${defaulting("a")},${defaulting("z")}]""",
+                """"servers":[${defaulting("b")},${defaulting("z")}]""",
                 listOf("B /servers"),
             ),
             Row(
@@ -1055,17 +1076,158 @@ class OpenApiComparisonTest {
             },
         )
 
+    private val values = """"a"""" to """"a","b""""
+    private val added = """the enum value "b" was added"""
+    private val shared = "#/components/schemas/B"
+    private val original = "#/components/schemas/Item"
+    private val alias = "#/components/schemas/Alias"
+    private val returned = "$at/responses/200/$media/schema"
+
+    /** A request body of the schema [sent] and a response of the schema [answered], beside the component [schemas]. */
+    private fun exchanged(
+        sent: String,
+        answered: String,
+        schemas: String = "",
+    ): String =
+        get("""{"requestBody":{${json(sent)}},"responses":{"200":{${json(answered)}}}}""") +
+            ""","components":{"schemas":{$schemas}}"""
+
+    /** A report of nothing but a breaking [change] and the [parts] of it. */
+    private fun once(
+        change: String,
+        vararg parts: String,
+    ): List<String> =
+        listOf("Breaking (${1 + parts.size})", change) +
+            parts.map { "$it: part of the change at ${change.substringBefore(": ")}" } +
+            listOf("Not compared (0)", "Compatible (0)")
+
+    /**
+     * The comparison finds the change in two ways. Where they are two ways to one schema, a request that it widens and a
+     * response that it breaks, it is one change, which is breaking; two operations that use one parameter are two.
+     */
+    private val ways =
+        listOf(
+            changed("an enum value added to a schema with a reference that is percent-encoded", values, once("$shared/enum: $added")) {
+                exchanged(ref(shared), ref("#/components/schemas/%42"), """"B":{"enum":[$it]}""")
+            },
+            changed("an enum value added to a schema with a reference by its id", values, once("$shared/enum: $added")) {
+                exchanged(ref(shared), ref("https://a.invalid/b"), """"B":{"${'$'}id":"https://a.invalid/b","enum":[$it]}""")
+            },
+            changed("an enum value added to a schema with a reference by its anchor", values, once("$shared/enum: $added")) {
+                exchanged(ref(shared), ref("#Bee"), """"B":{"${'$'}anchor":"Bee","enum":[$it]}""")
+            },
+            changed("an enum value added to the schema of a request that a response refers to", values, once("#$requested/enum: $added")) {
+                exchanged("""{"enum":[$it]}""", ref("#$requested"))
+            },
+            changed("an enum value added to the schema of a response that a request refers to", values, once("$returned/enum: $added")) {
+                exchanged(ref("#$returned"), """{"enum":[$it]}""")
+            },
+            changed(
+                "a tightened schema that a request refers to through one that only refers on",
+                lengths,
+                once("$original: $tightened", "/components/schemas/Item/maxLength"),
+            ) { exchanged(ref(alias), ref(original), """"Item":{"maxLength":$it},"Alias":${ref(original)}""") },
+            changed(
+                "a tightened property of a schema that a request refers to through an allOf of it alone",
+                lengths,
+                once("$original/properties/p: $tightened", "/components/schemas/Item/properties/p/maxLength"),
+            ) {
+                val schemas = """"Item":{"properties":{"p":{"maxLength":$it}}},"Alias":{"allOf":[${ref(original)}]}"""
+                exchanged(ref(alias), ref(original), schemas)
+            },
+            changed(
+                "a parameter that two operations share made required",
+                "false" to "true",
+                listOf(
+                    "Breaking (2)",
+                    "$at/parameters/0/required: became required",
+                    "/paths/~1b/get/parameters/0/required: became required",
+                    "Not compared (1)",
+                    "/components/parameters/P/required: $unjudged",
+                    "Compatible (0)",
+                ),
+            ) {
+                val operation = """{"get":{"parameters":[${ref("#/components/parameters/P")}]}}"""
+                """"paths":{"/a":$operation,"/b":$operation},"components":{"parameters":{"P":{$query,"required":$it}}}"""
+            },
+        )
+
+    private val elsewhere = "https://api.invalid/o.json#/paths/~1x/get"
+    private val reached = "not compared, as a reference that the comparison does not read leads here"
+
+    /** An operation whose response has a link to the operation at [target], beside more [responses] and [paths]. */
+    private fun linked(
+        target: String,
+        responses: String = "",
+        paths: String = "",
+    ): String = """"paths":{"/a":{"get":{"responses":{"200":{"links":{"l":{"operationRef":"$target"}}}$responses}}}$paths}"""
+
+    /** The comparison calls the change compatible where it reads it, and something that it does not read leads there. */
+    private val beside =
+        listOf(
+            changed(
+                "an enum value added to a component schema that a callback uses too",
+                values,
+                listOf(
+                    "Breaking (0)",
+                    "Not compared (2)",
+                    "$shared: changed, not compared",
+                    "$shared/enum: $added; $reached",
+                    "Compatible (0)",
+                ),
+            ) {
+                val content = json(ref(shared))
+                get("""{"requestBody":{$content},"callbacks":{"c":{"/x":{"post":{"requestBody":{$content}}}}}}""") +
+                    ""","components":{"schemas":{"B":{"enum":[$it]}}}"""
+            },
+            changed(
+                "a parameter of an operation in an extension that a link refers to",
+                "false" to "true",
+                listOf("Breaking (0)", "Not compared (1)", "/x-ops/~1x/get/parameters/0/required: $unjudged", "Compatible (0)"),
+            ) { linked("#/x-ops/~1x/get") + ""","x-ops":{"/x":{"get":{"parameters":[{$query,"required":$it}]}}}""" },
+            Row(
+                "a response added to an operation that a link refers to",
+                linked("#$at"),
+                linked("#$at", responses = ""","404":{}"""),
+                listOf("Breaking (0)", "Not compared (1)", "$at/responses/404: response added; $reached", "Compatible (0)"),
+            ),
+            Row(
+                "a path added beside a link to an operation of another document",
+                linked(elsewhere),
+                linked(elsewhere, paths = ""","/b":{}"""),
+                listOf(
+                    "Breaking (0)",
+                    "Not compared (1)",
+                    "/paths/~1b: path added; not compared, as the reference to '$elsewhere' is not followed",
+                    "Compatible (0)",
+                ),
+            ),
+            Row(
+                "a path added beside a reference to another document",
+                """"paths":{},"components":{"schemas":{"A":${ref("x.json")}}}""",
+                path("{}") + ""","components":{"schemas":{"A":${ref("x.json")}}}""",
+                listOf(
+                    "Breaking (1)",
+                    "/components/schemas/A/${'$'}ref: $notFollowed, to 'x.json', so the change cannot be classified",
+                    "Not compared (1)",
+                    "/paths/~1a: path added; not compared, as the reference to 'x.json' is not followed",
+                    "Compatible (0)",
+                ),
+            ),
+        )
+
     @TestFactory
     fun `the report lists no difference as compatible that can fail the check`(
         @TempDir directory: File,
     ): List<DynamicTest> =
-        (reports + known + skipped + unread + twice).map { row ->
+        (reports + known + skipped + unread + twice + ways + beside).map { row ->
             dynamicTest(row.name) {
                 val baseline = document(row.baseline)
                 val current = document(row.current)
                 val report = directory.resolve("changes.txt")
+                val changes = ReportedChanges.of(OpenApiComparison(baseline, current).compare(), baseline, current)
 
-                ChangeReport.write(report, OpenApiComparison(baseline, current).compare(), baseline, current)
+                ChangeReport.write(report, changes, baseline, current)
 
                 assertEquals(row.expected, report.readLines().filter(String::isNotEmpty))
             }

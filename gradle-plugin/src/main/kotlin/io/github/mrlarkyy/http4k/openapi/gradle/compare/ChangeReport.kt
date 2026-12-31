@@ -4,12 +4,12 @@ import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.Writer
 import java.util.TreeMap
-import java.util.TreeSet
 
 /**
  * The report file: every change of the comparison and every other difference of the two documents, grouped by class.
  * A difference that no change is at is compatible only when that is known: the comparison skips it as one without a
- * meaning for a client, and no reference can lead to it, see [ReferenceReach]. Equal documents give equal bytes.
+ * meaning for a client, and no reference leads to it that the comparison does not read there as what it is by its place,
+ * see [ReferenceReach]. Equal documents give equal bytes.
  */
 internal object ChangeReport {
     /** Left for the headings and the last line below 64 MiB. */
@@ -70,6 +70,7 @@ internal object ChangeReport {
         var below: Change? = null
     }
 
+    /** Writes the [changes], which are the [ReportedChanges] of the comparison, and the other differences to [file]. */
     fun write(
         file: File,
         changes: List<Change>,
@@ -110,12 +111,8 @@ internal object ChangeReport {
             missing++
         }
 
-        // A line that the comparison gives in two classes, for a schema of a request and of a response, is listed in the
-        // stricter one. Not a hash set: any number of pointers can have one hash code.
-        val listed = TreeSet<Change>(compareBy(Change::pointer, Change::message))
         for ((severity, title) in SECTIONS) {
-            val changed = changes.filter { it.severity == severity && it !in listed }
-            listed.addAll(changed)
+            val changed = changes.filter { it.severity == severity }
             val other = differences.filter { it.severity == severity }
             if (severity != SECTIONS.first().first) writer.write("\n")
             writer.write("$title (${changed.size + other.size})\n")
@@ -138,8 +135,9 @@ internal object ChangeReport {
          * The class of a difference that no change is at. Nothing else calls one compatible, and this does so only when
          * that is known: the comparison skips the member [skipped] that the difference lies in as one without a meaning
          * for a client, it reported no change in that member, no reference of either document leads to that member, into
-         * it or to what is around it, and every reference is followed, unless the difference is one of the [InfoTexts].
-         * Any other difference is as strict as the change [around] it, or not compared.
+         * it or to what is around it, unless the comparison reads the target there as what it is by its place, and every
+         * reference is followed, unless the difference is one of the [InfoTexts]. Any other difference is as strict as
+         * the change [around] it, or not compared.
          */
         fun judged(
             place: DocumentDifferences.Place,

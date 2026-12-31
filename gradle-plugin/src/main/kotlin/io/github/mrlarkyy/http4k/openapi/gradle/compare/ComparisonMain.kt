@@ -56,8 +56,10 @@ internal object ComparisonMain {
         val generated = OpenApiDocument.read(document)
         return try {
             // Equal documents pass, also ones that the comparison itself would reject.
-            val changes =
+            val found =
                 if (approved.root == generated.root) emptyList() else OpenApiComparison(approved.root, generated.root).compare()
+            // Both reports list the same changes.
+            val changes = ReportedChanges.of(found, approved.root, generated.root)
             ChangeReport.write(File(CHANGES), changes, approved.root, generated.root)
             ComparisonReport.of(changes)
         } catch (failed: DocumentException) {

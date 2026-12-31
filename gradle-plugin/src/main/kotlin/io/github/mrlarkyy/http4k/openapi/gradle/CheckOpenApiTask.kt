@@ -24,9 +24,24 @@ import java.nio.file.Files
  * `Not compared`. It is written whether the task passes or fails, holds up to 64 MiB, and is removed when the documents
  * cannot be compared.
  *
+ * A change is listed once, in the log and in the report. One that the comparison finds in more than one way, for a
+ * request and a response that use one schema or through two references to it, is in the strictest class found for it.
+ * A change that is compatible where the comparison reads it is listed as not compared when a part that is not compared
+ * refers to its place, such as a callback, a response header or the `operationRef` of a link, and while a reference is
+ * not followed. The `operationRef` of a link to another document is such a reference, but does not fail the task.
+ *
  * A removed property is breaking in a request as well as in a response: a strict server rejects a request property it no
  * longer knows and a lenient one drops it. Accept the removal with `updateOpenApiBaseline`
  * ([UpdateOpenApiBaselineTask]).
+ *
+ * Schemas are read by the OpenAPI version of their document. These fail the task as well: a schema that no longer
+ * accepts null; `nullable` or a boolean exclusive bound left in a document that moves from 3.0 to 3.1; keywords beside a
+ * `$ref` that 3.0 ignores or that conflict with its target; a changed `xml` object; a property added where
+ * `additionalProperties`, `patternProperties`, `unevaluatedProperties` or a `not` around the schema gives it another
+ * meaning; a required response property without a schema becoming optional; a `oneOf` branch added to a request or
+ * removed from a response that may share values with another; a status, media type or path that contradicts the range,
+ * default or path template which covered it; a `3XX` or default response removed where the baseline declares no `2XX`;
+ * a changed `encoding`; and a changed list that holds a parameter or a server URL twice.
  *
  * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
  * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not
@@ -44,6 +59,9 @@ import java.nio.file.Files
  * It is a `$ref` to another document, to `#`, through `$self` or by an `$id` written in another way, any `$dynamicRef` or
  * `$recursiveRef`, a `security` that names a scheme by a URI, and a `discriminator` that has no `oneOf` or `anyOf` beside
  * it or whose `mapping` or `defaultMapping` names a schema that is not one of their `$ref`s.
+ *
+ * Limitation: a change inside a branch of a `oneOf` without a `discriminator` keeps its class, although it can alter
+ * which branch a value matches: a branch that is widened until it overlaps another one is listed as compatible.
  *
  * The comparison runs in a JVM of its own, limited to 2 GiB of heap and 2 minutes; the task fails at either limit.
  */

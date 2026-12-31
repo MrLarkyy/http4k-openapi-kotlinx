@@ -9,11 +9,17 @@ import java.util.IdentityHashMap
 
 /**
  * The references of one document: those where OpenAPI gives a reference a meaning, in the order of its keys, and after
- * them those in what a local reference leads to, which can be anywhere, also in an example or an extension.
+ * them those in what a local reference leads to, which can be anywhere, also in an example or an extension. The
+ * `operationRef` of a link is one of them, although nothing is compared through a link.
  */
 internal class DocumentReferences private constructor(
     /** The first reference that is not followed: what it leads to is not known. */
     val unfollowed: UnfollowedReference?,
+    /**
+     * The first `operationRef` that does not point into the document. Where it leads is as little known as for
+     * [unfollowed], but a link is not compared, so it fails no comparison and is never opened.
+     */
+    val outside: String?,
     /** Every reference into the document itself. */
     val local: List<Local>,
 ) {
@@ -68,6 +74,7 @@ internal class DocumentReferences private constructor(
             // By identity: the hash code of an object covers everything below it.
             val walked: MutableSet<JsonElement> = Collections.newSetFromMap(IdentityHashMap())
             var unfollowed: UnfollowedReference? = null
+            var outside: String? = null
             val local = ArrayList<Local>()
             while (true) {
                 val place = pending.removeLastOrNull() ?: nextTarget(targets, document) ?: break
@@ -80,6 +87,11 @@ internal class DocumentReferences private constructor(
 
                     is JsonObject -> {
                         unfollowed = unfollowed ?: UnfollowedReference.at(place, document)
+                        val operation = element[DocumentMember.OPERATION_REF].takeIf { place.holder == DocumentMember.LINK }
+                        RefResolver.string(operation)?.let { ref ->
+                            // Its target is an operation and no link, so it is not looked into as one from here.
+                            if (document.isLocal(ref)) local.add(Local(ref, place)) else outside = outside ?: ref
+                        }
                         document.localRef(element)?.let { ref ->
                             local.add(Local(ref, place))
                             (ref to place.holder).takeIf(met::add)?.let(targets::add)
@@ -92,7 +104,7 @@ internal class DocumentReferences private constructor(
                     else -> {}
                 }
             }
-            return DocumentReferences(unfollowed, local)
+            return DocumentReferences(unfollowed, outside, local)
         }
 
         /** The next of the [targets] that exists, with the reference as the start of its pointers. */

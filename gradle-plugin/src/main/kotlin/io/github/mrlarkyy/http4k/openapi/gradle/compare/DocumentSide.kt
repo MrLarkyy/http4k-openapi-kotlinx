@@ -33,6 +33,12 @@ internal class DocumentSide(
 
     fun target(ref: String): JsonElement = resolver.target(ref)
 
+    /** Whether [ref] points into this document. */
+    fun isLocal(ref: String): Boolean = resolver.isLocal(ref)
+
+    /** Where the [pointer] of a change points in this document; `null` when that is not known. */
+    fun place(pointer: String): RefResolver.Reached? = resolver.place(pointer)
+
     /** The components of one kind, such as `responses`, by their names. */
     fun components(section: String): JsonObject = child(child(root, "components", ""), section, "/components")
 

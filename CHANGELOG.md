@@ -72,6 +72,8 @@ and Security. Entries are written for users of the library and name every breaki
   template which covered it before; a `3XX` or default response removed where the baseline declares no `2XX`; a changed
   member that OpenAPI ignores beside a `$ref`, or a conflict between a path item and the members beside its `$ref`; a
   changed `encoding`, also behind a `$ref`; and a changed list that holds a parameter or a server URL twice.
+  Limitation: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it can alter
+  which branch a value matches, so a branch widened until it overlaps another one can be listed as compatible.
   Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
   or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document
@@ -80,7 +82,13 @@ and Security. Entries are written for users of the library and name every breaki
   or oversized baseline, or one that needs more than that, fails the task; nothing is read from the network. Every
   difference from the baseline, with its JSON pointer and whether it is breaking, not compared or compatible, is written
   to `build/reports/openapi/changes.txt` (`http4kOpenApi.reportFile`); a difference is listed as compatible only where
-  the comparison knows that no reference leads to it.
+  the comparison knows that no reference leads to it that the comparison does not read there as what it is by its place.
+  A change is listed once, in the log and in the report: one that is found in more than one way, for a request and a
+  response that use one schema or through two references to it (by a pointer, also percent-encoded, an `$id`, an anchor
+  or a schema that only refers on), is in the strictest class found for it. A change that is compatible where the
+  comparison reads it is listed as not compared when a part that is not compared refers to its place, such as a
+  callback, a response header or the `operationRef` of a link, and while a reference is not followed. The
+  `operationRef` of a link to another document counts as such a reference in the lists but does not fail the task.
 - The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
   for, never as part of `check`.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,

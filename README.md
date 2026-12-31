@@ -344,8 +344,18 @@ http4k's `Jackson` writes null members that OpenAPI does not allow; the
 [example contract](samples/gradle-plugin/src/main/kotlin/com/example/Api.kt) configures Jackson to leave them out.
 
 The report lists every difference from the baseline with its JSON pointer, in the sections `Breaking`, `Not compared`
-and `Compatible`. It is written whether the check passes or fails. See the [changelog](CHANGELOG.md) for what the
-comparison does not follow.
+and `Compatible`. It is written whether the check passes or fails. Each change is listed once, in the strictest class
+that the comparison finds for it; a change that is compatible where the comparison reads it is under `Not compared` when
+a part that is not compared refers to its place, such as a callback, a response header or the `operationRef` of a link.
+
+Besides removals, the check fails on changes that only look harmless: a schema that no longer accepts null, 3.0 keywords
+left in a document that moves to 3.1, keywords beside a `$ref` that conflict with its target, a changed `xml` object, a
+property added where `additionalProperties`, `patternProperties` or a `not` gives it another meaning, a `oneOf` branch
+added to a request or removed from a response that may share values with another, a status, media type or path that
+contradicts the range, default or template which covered it, a changed `encoding`, and a changed list that holds a
+parameter or a server URL twice. See the [changelog](CHANGELOG.md) for all of them and for what the comparison does not
+follow. One limit to know: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it
+can alter which branch a value matches.
 
 The plugin needs Gradle 9.0 or newer (tested with 9.0.0 and 9.9.2) and JVM 21. The supported http4k and
 kotlinx.serialization versions are those of [Supported versions](#supported-versions).

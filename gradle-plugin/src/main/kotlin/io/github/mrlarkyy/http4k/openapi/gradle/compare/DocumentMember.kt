@@ -23,7 +23,7 @@ internal enum class DocumentMember {
     /** The links by their names. */
     LINKS,
 
-    /** A link, whose `parameters` and `requestBody` are values. */
+    /** A link, whose `parameters` and `requestBody` are values and whose `operationRef` refers to an operation. */
     LINK,
 
     /** The security requirements, whose elements name schemes. */
@@ -38,7 +38,7 @@ internal enum class DocumentMember {
             OBJECT, COMPONENTS -> key == "links" || !RefResolver.holdsData(key)
             NAMES, CALLBACKS, LINKS, SECURITY -> true
             EXTENSIBLE_NAMES -> !key.startsWith("x-")
-            LINK -> key == "\$ref"
+            LINK -> key == "\$ref" || key == OPERATION_REF
             VALUE -> false
         }
 
@@ -73,4 +73,9 @@ internal enum class DocumentMember {
             "variables", "mapping", "scopes", "dependentRequired", in RefResolver.NAME_MAPS -> NAMES
             else -> OBJECT
         }
+
+    internal companion object {
+        /** The reference of a [LINK] to an operation, in this document or in another one. */
+        const val OPERATION_REF: String = "operationRef"
+    }
 }

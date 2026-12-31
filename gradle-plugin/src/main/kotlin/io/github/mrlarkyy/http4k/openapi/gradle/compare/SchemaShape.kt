@@ -339,7 +339,8 @@ internal data class SchemaShape(
         /** Writes 100 as `100` instead of `1E+2`, but does not write out the zeros of a huge exponent. */
         private fun readable(number: BigDecimal): BigDecimal = if (number.scale() in -MAX_WRITTEN_ZEROS..-1) number.setScale(0) else number
 
-        private fun isAnnotation(keyword: String): Boolean = keyword in ANNOTATIONS || keyword.startsWith("x-")
+        /** Whether the [keyword] restricts no value. */
+        fun isAnnotation(keyword: String): Boolean = keyword in ANNOTATIONS || keyword.startsWith("x-")
 
         private fun branches(
             value: JsonElement,

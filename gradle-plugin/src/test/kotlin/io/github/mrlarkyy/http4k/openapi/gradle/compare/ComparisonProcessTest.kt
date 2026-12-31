@@ -109,6 +109,28 @@ class ComparisonProcessTest {
     }
 
     @Test
+    fun `a change of a schema that a request and a response use is in both reports once, as breaking`() {
+        fun exchanging(
+            name: String,
+            schema: String,
+        ): File {
+            val content = """"content":{"application/json":{"schema":{"${'$'}ref":"#/components/schemas/I"}}}"""
+            val paths = """{"/a":{"post":{"requestBody":{$content},"responses":{"200":{$content}}}}}"""
+            val text = """{"openapi":"3.1.0","paths":$paths,"components":{"schemas":{"I":$schema}}}"""
+            return directory.resolve(name).apply { writeText(text) }
+        }
+        val work = work()
+        val baseline = exchanging("approved.json", """{"properties":{"a":{}}}""")
+        val changed = "#/components/schemas/I/properties/b: a required property was added"
+
+        val report =
+            ComparisonProcess(work).compare(baseline, exchanging("new.json", """{"properties":{"a":{},"b":{}},"required":["b"]}"""))
+
+        assertEquals(listOf("BREAKING $changed"), report.lines)
+        assertEquals(listOf("Breaking (1)", changed, ""), work.resolve(ComparisonMain.CHANGES).readLines().take(3))
+    }
+
+    @Test
     fun `endless names and control characters of a document are cut from the report`() {
         val baseline = document("approved.json", """"/\n${"a".repeat(100_000)}":{}""")
 

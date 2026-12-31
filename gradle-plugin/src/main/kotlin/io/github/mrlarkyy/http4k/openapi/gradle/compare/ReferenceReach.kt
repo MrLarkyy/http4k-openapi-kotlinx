@@ -17,12 +17,22 @@ import java.util.TreeMap
  * from the document opens all of it.
  *
  * Nothing at, in or around an open target is known to be without a meaning for a client.
+ *
+ * A target is unread when a reference leads to it through which the comparison does not read it at all: one where the
+ * comparison follows none, such as in a callback, a header, a link or a webhook, and the `operationRef` of a link. What
+ * a reference at or below an unread target leads to is unread too, to any depth. Where a reference of another form than
+ * a pointer from the document leads is not looked for, so with one of them all of the document is unread as soon as the
+ * comparison does not follow some reference.
+ *
+ * A change at, in or around an unread target that the comparison calls compatible is that only for what it read.
  */
 internal class ReferenceReach private constructor(
     /** The target of the first reference that is not followed at all, and so can lead anywhere. */
     val unfollowed: String?,
     /** The open targets by their names from the document; `null` when all of it is open. */
     private val targets: Node<Unit>?,
+    /** The unread targets by their names from the document; `null` when all of it is unread. */
+    private val unread: Node<Unit>?,
 ) {
     /** The places of the documents by their names, down to those with a [mark]. */
     private class Node<T> {
@@ -42,57 +52,23 @@ internal class ReferenceReach private constructor(
         val part: ComparedPart?,
     )
 
-    private class Collector {
-        val targets = Node<Unit>()
-        var everywhere = false
+    /** A reference that gives its target no mark by itself: the [place] that holds it, and the names of its [target]. */
+    private class Held(
+        val place: DocumentReferences.Place,
+        val target: List<String>,
+    )
 
-        /** The targets that are open and not looked at yet. */
+    /** Targets with a mark, which those below them share. */
+    private class Marks {
+        val targets = Node<Unit>()
+
+        /** The targets that have the mark and are not looked at yet. */
         private val pending = ArrayDeque<List<String>>()
 
-        /** The references whose target is known, as long as nothing above them is open. */
-        private val known = ArrayList<Pair<DocumentReferences.Place, List<String>>>()
-
-        fun add(
-            root: JsonObject,
-            references: List<DocumentReferences.Local>,
-        ) {
-            for (reference in references) {
-                val target = target(reference.target, root)
-                val part = reference.place.part
-                when {
-                    target == null -> everywhere = true
-                    part in FOLLOWED && part == target.part -> known.add(reference.place to target.names)
-                    else -> open(target.names)
-                }
-            }
-        }
-
-        /** Opens what the references at or below an open target lead to. */
-        fun spread() {
-            if (pending.isEmpty()) return
-            val held = Node<MutableList<List<String>>>()
-            for ((place, target) in known) {
-                val node = held.at(place.names().drop(1))
-                node.mark = (node.mark ?: ArrayList()).apply { add(target) }
-            }
-            while (true) {
-                val names = pending.removeLastOrNull() ?: break
-                var holder: Node<MutableList<List<String>>>? = held
-                for (name in names.dropLast(1)) holder = holder?.members?.get(name)
-                // Taken out, so that it is looked at once, however many targets are open around it.
-                val below = ArrayDeque(listOfNotNull(holder?.members?.remove(names.last())))
-                while (true) {
-                    val node = below.removeLastOrNull() ?: break
-                    node.mark?.forEach(::open)
-                    below.addAll(node.members.values)
-                }
-            }
-        }
-
-        private fun open(names: List<String>) {
+        fun add(names: List<String>) {
             var node = targets
             for (name in names) {
-                // What is below an open target is open with it.
+                // What is below a target with the mark has it too.
                 if (node.mark != null) return
                 node = node.members.getOrPut(name, ::Node)
             }
@@ -100,6 +76,75 @@ internal class ReferenceReach private constructor(
                 node.mark = Unit
                 pending.add(names)
             }
+        }
+
+        /** Marks what the [references] at or below a target with the mark lead to. */
+        fun spread(references: List<Held>) {
+            if (pending.isEmpty()) return
+            val held = Node<MutableList<List<String>>>()
+            for (reference in references) {
+                val node = held.at(reference.place.names().drop(1))
+                node.mark = (node.mark ?: ArrayList()).apply { add(reference.target) }
+            }
+            while (true) {
+                val names = pending.removeLastOrNull() ?: break
+                var holder: Node<MutableList<List<String>>>? = held
+                for (name in names.dropLast(1)) holder = holder?.members?.get(name)
+                // Taken out, so that it is looked at once, however many targets with the mark are around it.
+                val below = ArrayDeque(listOfNotNull(holder?.members?.remove(names.last())))
+                while (true) {
+                    val node = below.removeLastOrNull() ?: break
+                    node.mark?.forEach(::add)
+                    below.addAll(node.members.values)
+                }
+            }
+        }
+    }
+
+    private class Collector {
+        val open = Marks()
+        val unread = Marks()
+
+        /** Whether where one of the references leads is not looked for. */
+        var everywhere = false
+
+        /** Whether the comparison does not follow one of the references. */
+        private var skips = false
+
+        /** The references whose target is known, as long as nothing above them is open. */
+        private val known = ArrayList<Held>()
+
+        /** The references that the comparison follows, whose target is read as long as nothing above them is unread. */
+        private val read = ArrayList<Held>()
+
+        /** Whether a reference that is not followed, or one below its target, can lead anywhere. */
+        val unreadEverywhere: Boolean get() = everywhere && skips
+
+        fun add(
+            root: JsonObject,
+            references: List<DocumentReferences.Local>,
+        ) {
+            for (reference in references) {
+                val target = target(reference.target, root)
+                // In what only a reference led to no part is known, so nothing there counts as followed.
+                val part = reference.place.part
+                val followed = part in FOLLOWED
+                if (!followed) skips = true
+                when {
+                    target == null -> everywhere = true
+                    followed && part == target.part -> known.add(Held(reference.place, target.names))
+                    else -> open.add(target.names)
+                }
+                if (target != null) {
+                    if (followed) read.add(Held(reference.place, target.names)) else unread.add(target.names)
+                }
+            }
+        }
+
+        /** Marks what the references at or below a target with a mark lead to. */
+        fun spread() {
+            open.spread(known)
+            unread.spread(read)
         }
 
         /** `null` for a reference of another form than a pointer from the document: where it leads is not looked for. */
@@ -144,13 +189,25 @@ internal class ReferenceReach private constructor(
     }
 
     /** Whether an open target is the member at [names], in it or around it. */
-    fun opens(names: List<String>): Boolean {
-        var node = targets ?: return true
+    fun opens(names: List<String>): Boolean = marked(targets, names)
+
+    /**
+     * Whether an unread target is the member at [names], in it or around it; for a member whose place is not known,
+     * whether anything is unread.
+     */
+    fun unread(names: List<String>?): Boolean = marked(unread, names ?: emptyList())
+
+    private fun marked(
+        marks: Node<Unit>?,
+        names: List<String>,
+    ): Boolean {
+        var node = marks ?: return true
         for (name in names) {
             if (node.mark != null) return true
             node = node.members[name] ?: return false
         }
-        return true
+        // Every node but the first one is a target or has one below it.
+        return node.mark != null || node.members.isNotEmpty()
     }
 
     companion object {
@@ -170,19 +227,27 @@ internal class ReferenceReach private constructor(
         fun of(
             baseline: JsonObject,
             current: JsonObject,
+        ): ReferenceReach =
+            of(
+                DocumentSide(ReferenceScopes.qualified(baseline, "baseline"), "baseline"),
+                DocumentSide(ReferenceScopes.qualified(current, "current"), "current"),
+            )
+
+        /** [of] two documents in which [ReferenceScopes] wrote the references out. */
+        fun of(
+            baseline: DocumentSide,
+            current: DocumentSide,
         ): ReferenceReach {
-            val sides =
-                listOf(
-                    DocumentSide(ReferenceScopes.qualified(baseline, "baseline"), "baseline"),
-                    DocumentSide(ReferenceScopes.qualified(current, "current"), "current"),
-                )
+            val sides = listOf(baseline, current)
             val references = sides.map(DocumentReferences::of)
             val collector = Collector()
             sides.zip(references).forEach { (side, found) -> collector.add(side.root, found.local) }
             collector.spread()
             return ReferenceReach(
-                references.firstNotNullOfOrNull { it.unfollowed }?.target,
-                collector.targets.takeUnless { collector.everywhere },
+                // An `operationRef` to another document is no more followed than a `$ref` to one.
+                references.firstNotNullOfOrNull { it.unfollowed }?.target ?: references.firstNotNullOfOrNull { it.outside },
+                collector.open.targets.takeUnless { collector.everywhere },
+                collector.unread.targets.takeUnless { collector.unreadEverywhere },
             )
         }
     }
