@@ -20,8 +20,9 @@ import java.nio.file.Files
  *
  * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
  * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not
- * compared and do not fail the task. Descriptions, examples, defaults, tags, `deprecated` and `x-` extensions are
- * ignored.
+ * compared and do not fail the task. Removing a security scheme does fail it while a `security` of the generated document
+ * still names the scheme, also one of a callback or webhook. Descriptions, examples, defaults, tags, `deprecated` and
+ * `x-` extensions are ignored.
  */
 @DisableCachingByDefault(because = "It has no output")
 public abstract class CheckOpenApiTask : DefaultTask() {
