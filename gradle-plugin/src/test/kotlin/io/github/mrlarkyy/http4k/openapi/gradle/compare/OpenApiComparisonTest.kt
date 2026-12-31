@@ -450,6 +450,24 @@ class OpenApiComparisonTest {
                 ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
                 emptyList(),
             ),
+            Row(
+                "an unchanged unknown member with a reference as an example",
+                get("""{"other":{"example":{"${'$'}ref":"#/nowhere"}}}"""),
+                get("""{"other":{"example":{"${'$'}ref":"#/nowhere"}}}"""),
+                emptyList(),
+            ),
+            Row(
+                "an unchanged link with a reference as a parameter value",
+                ok("""{"links":{"l":{"parameters":{"p":{"${'$'}ref":"#/nowhere"}}}}}"""),
+                ok("""{"links":{"l":{"parameters":{"p":{"${'$'}ref":"#/nowhere"}}}}}"""),
+                emptyList(),
+            ),
+            Row(
+                "an unchanged unknown keyword with a reference as an example",
+                ok("""{${json("""{"not":{"example":{"${'$'}ref":"#/nowhere"}}}""")}}"""),
+                ok("""{${json("""{"not":{"example":{"${'$'}ref":"#/nowhere"}}}""")}}"""),
+                emptyList(),
+            ),
         )
 
     @TestFactory

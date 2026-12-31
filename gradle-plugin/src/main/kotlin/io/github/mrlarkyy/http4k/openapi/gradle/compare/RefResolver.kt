@@ -208,6 +208,10 @@ internal class RefResolver(
                 "webhooks",
                 "content",
                 "encoding",
+                "securitySchemes",
+                "additionalOperations",
+                "mediaTypes",
+                "dependencies",
             )
     }
 }

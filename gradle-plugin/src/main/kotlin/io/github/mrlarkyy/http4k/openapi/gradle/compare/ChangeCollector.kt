@@ -47,23 +47,28 @@ internal class ChangeCollector(
             notCompared(pointer)
             return
         }
-        val pending = ArrayDeque<JsonElement>()
-        old?.let(pending::add)
+        val pending = ArrayDeque<Pair<JsonElement, ReferenceHolder>>()
+        val name = pointer.substringAfterLast('/')
+        if (old != null && ReferenceHolder.OBJECT.holds(name)) pending.add(old to ReferenceHolder.OBJECT.member(name))
         while (pending.isNotEmpty()) {
-            when (val element = pending.removeLast()) {
+            val (element, holder) = pending.removeLast()
+            when (element) {
                 is JsonArray -> {
-                    pending.addAll(element)
+                    element.forEach { pending.add(it to ReferenceHolder.OBJECT) }
                 }
 
                 is JsonObject -> {
-                    pending.addAll(element.values)
+                    for ((key, value) in element) {
+                        if (holder.holds(key)) pending.add(value to holder.member(key))
+                    }
+                    if (!holder.holds("\$ref")) continue
                     // Each target is looked at once per comparison, which also ends recursion.
                     val oldRef = before.localRef(element)
                     val newRef = after.localRef(element)
                     val ref = (oldRef ?: newRef)?.takeIf(followed::add) ?: continue
                     // One of the documents may have no schema with the `$id` that the `$ref` names.
                     val target = if (oldRef == null || newRef == null) null else before.target(ref)
-                    if (target != null && target == after.target(ref)) pending.add(target) else notCompared(ref)
+                    if (target != null && target == after.target(ref)) pending.add(target to holder) else notCompared(ref)
                 }
 
                 else -> {}

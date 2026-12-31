@@ -1,26 +1,31 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /** A reference to [target] at the [pointer] of a document that is not followed: what it leads to is not known. */
 internal data class UnfollowedReference(
     val pointer: String,
     val target: String,
 ) {
-    /** An [element] by its [key] in what is at [parent]. Pointers are only written out for the one that is reported. */
+    /**
+     * An [element] by its [key] in what is at [parent]; the key of one without a parent is where its pointers start.
+     * Pointers are only written out for the one that is reported.
+     */
     private class Place(
         val parent: Place?,
         val key: String,
         val element: JsonElement,
+        val holder: ReferenceHolder,
     ) {
-        fun pointer(): String =
-            generateSequence(this, Place::parent)
-                .toList()
-                .dropLast(1)
-                .reversed()
-                .joinToString("") { "/" + it.key.replace("~", "~0").replace("/", "~1") }
+        fun pointer(): String {
+            val path = generateSequence(this, Place::parent).toList().asReversed()
+            return path.first().key + path.drop(1).joinToString("") { "/" + it.key.replace("~", "~0").replace("/", "~1") }
+        }
     }
 
     companion object {
@@ -34,27 +39,60 @@ internal data class UnfollowedReference(
         private val DYNAMIC = listOf("\$dynamicRef", "\$recursiveRef")
 
         /**
-         * The first one in [document], in the order of its keys. Looks at every member, also at examples and extensions:
-         * a schema can be anywhere that some reference points at.
+         * The first one in [document] where OpenAPI gives a reference a meaning, in the order of its keys, and after
+         * those the first one in what a local reference leads to, which can be anywhere, also in an example or an
+         * extension.
          */
         fun first(document: DocumentSide): UnfollowedReference? {
             val pending = ArrayDeque<Place>()
-            pending.add(Place(null, "", document.root))
-            while (pending.isNotEmpty()) {
-                val place = pending.removeLast()
+            pending.add(Place(null, "", document.root, ReferenceHolder.OBJECT))
+            val targets = ArrayDeque<Pair<String, ReferenceHolder>>()
+            val met = HashSet<Pair<String, ReferenceHolder>>()
+            // By identity: the hash code of an object covers everything below it.
+            val walked: MutableSet<JsonElement> = Collections.newSetFromMap(IdentityHashMap())
+            while (true) {
+                val place = pending.removeLastOrNull() ?: nextTarget(targets, document) ?: return null
+                // A link is only looked at in part, so what else leads to it looks again.
+                if (place.holder != ReferenceHolder.LINK && !walked.add(place.element)) continue
                 when (val element = place.element) {
                     is JsonArray -> {
-                        for (index in element.indices.reversed()) pending.add(Place(place, "$index", element[index]))
+                        for (index in element.indices.reversed()) {
+                            pending.add(Place(place, "$index", element[index], ReferenceHolder.OBJECT))
+                        }
                     }
 
                     is JsonObject -> {
                         val found = of(element, document) ?: scheme(place, element, document)
                         found?.let { (key, target) -> return UnfollowedReference("${place.pointer()}/$key", target) }
-                        for (key in element.keys.sortedDescending()) pending.add(Place(place, key, element.getValue(key)))
+                        val local = document.localRef(element)?.takeIf { place.holder.holds("\$ref") }
+                        local?.let { it to place.holder }?.takeIf(met::add)?.let(targets::add)
+                        for (key in element.keys.sortedDescending()) {
+                            if (place.holder.holds(key)) {
+                                pending.add(Place(place, key, element.getValue(key), place.holder.member(key)))
+                            }
+                        }
                     }
 
                     else -> {}
                 }
+            }
+        }
+
+        /** The next of the [targets] that exists, with the reference as the start of its pointers. */
+        private fun nextTarget(
+            targets: ArrayDeque<Pair<String, ReferenceHolder>>,
+            document: DocumentSide,
+        ): Place? {
+            while (targets.isNotEmpty()) {
+                val (ref, holder) = targets.removeFirst()
+                val element =
+                    try {
+                        document.target(ref)
+                    } catch (_: DocumentException) {
+                        // Without a target there is nothing to look at; where it is compared, the comparison fails.
+                        continue
+                    }
+                return Place(null, if (ref.startsWith("#/")) ref.substring(1) else ref, element, holder)
             }
             return null
         }
@@ -77,7 +115,7 @@ internal data class UnfollowedReference(
             document: DocumentSide,
         ): Pair<String, String>? {
             val inOperation = place.key in DocumentSide.METHODS || place.parent?.key == "additionalOperations"
-            if (place.parent != null && !inOperation) return null
+            if (place.element !== document.root && !inOperation) return null
             val names = (node["security"] as? JsonArray).orEmpty().flatMap { (it as? JsonObject).orEmpty().keys }
             val uri = names.firstOrNull { !COMPONENT_NAME.matches(it) && it !in document.components("securitySchemes") }
             return uri?.let { "security" to it }
