@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 
 class GenerateOpenApiTest {
@@ -58,6 +59,19 @@ class GenerateOpenApiTest {
             build.build("generateOpenApi")
 
             assertEquals(setOf("/added"), build.keys("paths"))
+        }
+    }
+
+    @Test
+    fun `a failed run removes the document of the earlier one`() {
+        TestBuild().use { build ->
+            build.sample("sample.SampleContractsKt.api")
+            build.build("generateOpenApi")
+            build.sample("sample.SampleContractsKt.broken")
+
+            build.buildAndFail("generateOpenApi")
+
+            assertFalse(build.exists("build/openapi/openapi.json"))
         }
     }
 

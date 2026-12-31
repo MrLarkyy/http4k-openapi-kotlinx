@@ -14,6 +14,7 @@ import kotlin.system.exitProcess
  */
 internal object RunnerMain {
     private const val MAX_FAILURE_LENGTH = 2000
+    private const val MAX_TRACE_LENGTH = 20_000
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -44,7 +45,7 @@ internal object RunnerMain {
     }
 
     private fun report(failure: Throwable) {
-        failure.printStackTrace()
+        File("stacktrace.txt").writeText(failure.stackTraceToString().take(MAX_TRACE_LENGTH))
         File("failure.txt").writeText(failure.toString().take(MAX_FAILURE_LENGTH))
     }
 

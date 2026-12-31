@@ -19,10 +19,16 @@ public abstract class Http4kOpenApiExtension {
      * Fully qualified name of a public function without parameters that returns the contract's `HttpHandler`: a top
      * level function (`com.example.ApiKt.api` for `api()` in `Api.kt`), a member of an `object` or a `@JvmStatic`
      * function. It runs in a separate JVM.
+     *
+     * What it reads beyond its classpath, such as environment variables or project files, is not an input of
+     * `generateOpenApi`; see [GenerateOpenApiTask].
      */
     public abstract val contractProvider: Property<String>
 
-    /** The contract's `descriptionPath`, `/openapi.json` by default. */
+    /**
+     * The path the returned handler serves the document at: the contract's `descriptionPath`, `/openapi.json` by
+     * default. For a contract mounted under a prefix it is the full path, such as `/api/openapi.json`.
+     */
     public abstract val documentPath: Property<String>
 
     /** Classpath of the contract. Holds the runtime classpath of the main source set once `java` is applied. */
@@ -31,6 +37,9 @@ public abstract class Http4kOpenApiExtension {
     /** The generated document, `build/openapi/openapi.json` by default. */
     public abstract val outputFile: RegularFileProperty
 
-    /** The approved document to compare against, `openapi/baseline.json` by default. */
+    /**
+     * The approved document to compare against, `openapi/baseline.json` by default; not the [outputFile]. See
+     * [CheckOpenApiTask] for what is not compared.
+     */
     public abstract val baselineFile: RegularFileProperty
 }

@@ -22,6 +22,10 @@ import javax.inject.Inject
 /**
  * Writes the OpenAPI document of an http4k contract. The contract code runs in a JVM of its own, never in the Gradle
  * daemon. Registered as `generateOpenApi`; see [Http4kOpenApiExtension] for the meaning of the properties.
+ *
+ * The task's inputs are its properties. Environment variables, system properties and project files that the contract
+ * reads are not among them, so a change of one alone leaves the task up to date or takes an earlier document from the
+ * build cache. Declare each with `inputs.property` or `inputs.file` on the task.
  */
 @CacheableTask
 public abstract class GenerateOpenApiTask : DefaultTask() {
@@ -56,11 +60,13 @@ public abstract class GenerateOpenApiTask : DefaultTask() {
         val output = outputFile.get().asFile
         val document = temporaryDir.resolve("document.json")
         val failure = temporaryDir.resolve("failure.txt")
+        val trace = temporaryDir.resolve("stacktrace.txt")
         // Nothing of an earlier run may pass for the result of this one.
-        listOf(output, document, failure).forEach { Files.deleteIfExists(it.toPath()) }
+        listOf(output, document, failure, trace).forEach { Files.deleteIfExists(it.toPath()) }
 
         val exitCode = run(provider, copyRunner())
 
+        if (trace.isFile) logger.error(trace.readText())
         if (failure.isFile) throw failed(provider, failure.readText())
         if (exitCode != 0 || !document.isFile) {
             throw failed(provider, "the forked JVM exited with code $exitCode without writing a document")

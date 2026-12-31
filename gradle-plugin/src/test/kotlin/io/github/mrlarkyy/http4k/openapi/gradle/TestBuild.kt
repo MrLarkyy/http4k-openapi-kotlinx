@@ -95,6 +95,8 @@ internal class TestBuild(
 
     fun delete(path: String) = Files.delete(directory.resolve(path).toPath())
 
+    fun exists(path: String): Boolean = directory.resolve(path).exists()
+
     private fun read(document: String): JsonObject = Json.parseToJsonElement(directory.resolve(document).readText()).jsonObject
 
     private fun runner(arguments: Array<out String>): GradleRunner {
