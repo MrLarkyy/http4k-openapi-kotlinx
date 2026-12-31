@@ -180,13 +180,16 @@ internal class ExampleSamples(
         /** Bounds the decodings for one place, as polymorphic types inside each other multiply their subclasses. */
         const val MAX_CHOICES = 256
 
-        /** A plain text and one of each common type that is written as a checked text. */
+        /**
+         * A plain text and one of each common type that is written as a checked text, in the form that the type itself
+         * writes: the times have a second because some leave out zero seconds.
+         */
         val TEXTS =
             listOf(
                 "x",
                 "2000-01-01",
-                "2000-01-01T00:00:00",
-                "2000-01-01T00:00:00Z",
+                "2000-01-01T00:00:01",
+                "2000-01-01T00:00:01Z",
                 "00000000-0000-0000-0000-000000000001",
             )
     }

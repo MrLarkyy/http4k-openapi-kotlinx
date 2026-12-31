@@ -8,6 +8,8 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -15,9 +17,11 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
@@ -2165,6 +2169,140 @@ class DefaultValuesTest {
         }
     }
 
+    /** Puts [replacement] in place of each item that is rejected. */
+    abstract class LenientListSerializer<T>(
+        private val item: KSerializer<T>,
+        private val replacement: List<T>,
+    ) : KSerializer<List<T>> {
+        private val items = ListSerializer(item)
+        override val descriptor: SerialDescriptor = items.descriptor
+
+        override fun serialize(
+            encoder: Encoder,
+            value: List<T>,
+        ) = items.serialize(encoder, value)
+
+        override fun deserialize(decoder: Decoder): List<T> {
+            val input = decoder as JsonDecoder
+            return input.decodeJsonElement().jsonArray.flatMap { element ->
+                runCatching { listOf(input.json.decodeFromJsonElement(item, element)) }.getOrDefault(replacement)
+            }
+        }
+    }
+
+    @Serializable
+    data class Weight(
+        val n: Int,
+    )
+
+    @Serializable
+    data class Freight(
+        val country: String,
+        val checked: Boolean = false,
+        val weight: Weight? = null,
+        val fixed: Int = if (country == "CZ") weight?.n ?: 7 else 7,
+    ) {
+        init {
+            require(country != "CZ" || checked)
+        }
+    }
+
+    object SkippingFreights : LenientListSerializer<Freight>(Freight.serializer(), emptyList())
+
+    object NullingFreights : LenientListSerializer<Freight?>(Freight.serializer().nullable, listOf(null))
+
+    @Serializable
+    data class SkippedFreights(
+        @Serializable(with = SkippingFreights::class)
+        val freights: List<Freight>,
+    )
+
+    @Serializable
+    data class NulledFreights(
+        @Serializable(with = NullingFreights::class)
+        val freights: List<Freight?>,
+    )
+
+    @Serializable
+    data class Permit(
+        val country: String,
+        val id: Long = 0,
+        val weight: Weight? = null,
+        val fixed: Int = if (country == "CZ") weight?.n ?: 7 else 7,
+    ) {
+        override fun equals(other: Any?): Boolean = other is Permit && other.id == id
+
+        override fun hashCode(): Int = id.hashCode()
+    }
+
+    @Serializable
+    data class Permits(
+        val permits: Set<Permit>,
+    )
+
+    @Serializable
+    data class Duty(
+        val country: String,
+        val fixed: Int = if (country == "CZ") 9 else 7,
+    ) {
+        init {
+            require(country != "CZ" || fixed < 5)
+        }
+    }
+
+    object SkippingDuties : LenientListSerializer<Duty>(Duty.serializer(), emptyList())
+
+    object ReplacingDuties : LenientListSerializer<Duty>(Duty.serializer(), listOf(Duty("US")))
+
+    @Serializable
+    data class SkippedDuties(
+        @Serializable(with = SkippingDuties::class)
+        val duties: List<Duty>,
+    )
+
+    @Serializable
+    data class ReplacedDuties(
+        @Serializable(with = ReplacingDuties::class)
+        val duties: List<Duty>,
+    )
+
+    @Serializable
+    data class Toll(
+        val country: String = "US",
+        val business: Boolean = false,
+        val fixed: Int = if (country == "CZ" && business) 9 else 7,
+    ) {
+        init {
+            require(country != "CZ" || !business || fixed < 5)
+        }
+    }
+
+    object SkippingTolls : LenientListSerializer<Toll>(Toll.serializer(), emptyList())
+
+    @Serializable
+    data class SkippedTolls(
+        @Serializable(with = SkippingTolls::class)
+        val tolls: List<Toll>,
+    )
+
+    @Serializable
+    data class Stop(
+        val name: String,
+        val order: Int = 0,
+        val weight: Weight? = null,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Stops(
+        val stops: Set<Stop>,
+    )
+
+    @Serializable
+    data class HashedStops(
+        val stops: HashSet<Stop>,
+    )
+
     private class Case(
         val name: String,
         val expected: String,
@@ -2972,6 +3110,48 @@ class DefaultValuesTest {
                 Hub("CZ", free = 21, inner = Hub(rate = 10)),
                 "Hub",
             ),
+        )
+    }
+
+    @TestFactory
+    fun `a default that an object lost in the decoding does not show is left out`(): List<DynamicTest> {
+        val freights = listOf(Freight("US"), Freight("CZ", checked = true))
+
+        return tests(
+            Case("skipped by its list", "{}", SkippedFreights(freights), "Freight"),
+            Case("replaced by an ordinary one", "{}", ReplacedDuties(listOf(Duty("US"), Duty("CZ", 3))), "Duty"),
+            Case("replaced by a null", "{}", NulledFreights(freights), "Freight"),
+            // The others are constant, which the objects show when each is decoded without the other one.
+            Case(
+                "merged with a different one",
+                """{"id":0,"weight":null}""",
+                Permits(linkedSetOf(Permit("US", 1), Permit("CZ", 2))),
+                "Permit",
+            ),
+            Case("skipped without its given value", "{}", SkippedDuties(listOf(Duty("US"), Duty("CZ", 3))), "Duty"),
+            Case(
+                "skipped with and without the default",
+                """{"country":"US","business":false}""",
+                SkippedTolls(listOf(Toll(), Toll("CZ", business = true, fixed = 3))),
+                "Toll",
+            ),
+        )
+    }
+
+    @TestFactory
+    fun `constant defaults of objects that all come back are found`(): List<DynamicTest> {
+        val stops = """{"order":0,"weight":null,"fixed":7}"""
+
+        return tests(
+            Case(
+                "in a list that skips none of them",
+                """{"country":"US","business":false,"fixed":7}""",
+                SkippedTolls(listOf(Toll(), Toll("DE", business = true))),
+                "Toll",
+            ),
+            Case("in a set that merges two of three", stops, Stops(linkedSetOf(Stop("a", 1), Stop("a", 2), Stop("b"))), "Stop"),
+            // More than are decoded one by one.
+            Case("in a set without an order", stops, HashedStops((1..40).mapTo(HashSet()) { Stop("s$it", it * 37) }), "Stop"),
         )
     }
 

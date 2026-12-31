@@ -249,7 +249,7 @@ internal class DefaultValues(
                         leaves,
                         equivalence,
                         budget,
-                    ) { decode(layer.occurrences, it) }.find()
+                    ) { decodeAny(layer.occurrences, it) }.find()
             }
             return kept
         }
@@ -321,7 +321,10 @@ internal class DefaultValues(
             return byDepth.toSortedMap().values.toList()
         }
 
-        /** Whether the [holders] without the property [name] become what they are with [value] in it, or null when rejected. */
+        /**
+         * Whether the [holders] without the property [name] become what they are with [value] in it, or null when one is
+         * rejected or does not come out as itself, because one that is lost both ways would look the same.
+         */
         private fun isShown(
             holders: List<Occurrence>,
             name: String,
@@ -329,24 +332,54 @@ internal class DefaultValues(
         ): Boolean? {
             fun with(change: (JsonObject) -> JsonObject): JsonObject = changedAll(root, holders.map { it.path to change }, 0) as JsonObject
 
-            val decoded = recode(with { JsonObject(it - name) }) ?: return null
+            val without = with { JsonObject(it - name) }
+            val decoded = recode(without) ?: return null
             val expected = with { JsonObject(it + (name to value)) }
+            if (decoded == expected) return true
+            objectsAt(holders, without, decoded) ?: return null
             // Decoded as well, as a set merges items that become equal.
-            return decoded == expected || decoded == recode(expected)
+            val recoded = recode(expected) ?: return false
+            objectsAt(holders, expected, recoded) ?: return null
+            return decoded == recoded
         }
 
         /**
-         * The objects at the paths of the [occurrences] after the example went through its class with [values] in those
-         * places, or null when it is rejected or the budget is spent. Fewer when a set merged some.
+         * What each of the [occurrences] becomes when the example goes through its class with [values] in their places, or
+         * null when one is rejected or does not come out as itself, or the budget is spent.
          */
         fun decode(
             occurrences: List<Occurrence>,
             values: List<JsonObject>,
-        ): List<JsonObject>? {
-            val input = changedAll(root, occurrences.zip(values) { occurrence, value -> occurrence.path to { value } }, 0)
-            val output = recode(input as JsonObject) ?: return null
-            val inOrder = occurrences.mapNotNull { objectAt(it, output, input) }
-            return if (inOrder.size == occurrences.size) inOrder else objectsAnywhere(occurrences, output, input)
+        ): List<JsonObject>? = decodeAny(occurrences, values)?.takeIf { it.isComplete }?.output?.map { it as JsonObject }
+
+        /**
+         * Like [decode], but with the objects that are left when one does not come out as itself. A set may have dropped
+         * it because its class calls it equal to one that was given otherwise, so each of a few values is then decoded
+         * without the others, in all of the places.
+         */
+        private fun decodeAny(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): DecodedObjects? {
+            val together = decodeTogether(occurrences, values) ?: return null
+            val different = values.distinct()
+            if (together.isComplete || different.size !in 2..MAX_ALONE) return together
+            val alone =
+                different.associateWith { value ->
+                    decodeTogether(occurrences, values.map { value })?.takeIf { it.isComplete }?.output?.first() ?: return together
+                }
+            return DecodedObjects(together.input, JsonArray(values.map(alone::getValue)))
+        }
+
+        private fun decodeTogether(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): DecodedObjects? {
+            val input = changedAll(root, occurrences.zip(values) { occurrence, value -> occurrence.path to { value } }, 0) as JsonObject
+            val output = recode(input) ?: return null
+            val shown = objectsAt(occurrences, input, output)
+            val left = shown ?: objectsAnywhere(occurrences, output, input)
+            return DecodedObjects(JsonArray(values), JsonArray(left), isComplete = shown != null)
         }
 
         /** The JSON of what [input] is decoded to, or null when it is rejected or the budget is spent. */
@@ -355,35 +388,22 @@ internal class DefaultValues(
             return attemptChanged { json.encodeToJsonElement(serializer, json.decodeFromJsonElement(serializer, input)) }
         }
 
-        /** The object at the path of [occurrence], unless a collection on the way has another size than in [input]. */
-        private fun objectAt(
-            occurrence: Occurrence,
-            output: JsonElement,
+        /** What each of the [occurrences] in [input] is in [output], or null when one did not come out as itself. */
+        private fun objectsAt(
+            occurrences: List<Occurrence>,
             input: JsonElement,
-        ): JsonObject? {
-            var result = output
-            var source = input
-            for (key in occurrence.path) {
-                val from = source
-                val to = result
-                if (from is JsonArray) {
-                    if (to !is JsonArray || to.size != from.size) return null
-                    source = from[key.toInt()]
-                    result = to[key.toInt()]
-                } else {
-                    source = (from as JsonObject).getValue(key)
-                    result = (to as? JsonObject)?.get(key) ?: return null
-                }
-            }
-            return (result as? JsonObject)?.takeIf(occurrence::isSameClass)
+            output: JsonElement,
+        ): List<JsonObject>? {
+            val found = RoundTrip(input, output).objectsAt(occurrences.map { it.path })
+            return occurrences.map { found[it.path]?.takeIf(it::isSameClass) ?: return null }
         }
 
-        /** All objects of the class where the [occurrences] are, in whatever order and number a set left them, if any. */
+        /** All objects of the class where the [occurrences] are, in whatever order and number they are left. */
         private fun objectsAnywhere(
             occurrences: List<Occurrence>,
             output: JsonElement,
             input: JsonElement,
-        ): List<JsonObject>? =
+        ): List<JsonObject> =
             occurrences
                 .groupBy { withoutIndices(it.path, input) to it.subclass }
                 .flatMap { (place, found) ->
@@ -391,7 +411,7 @@ internal class DefaultValues(
                         .fold(listOf(output)) { values, key -> values.flatMap { childrenAt(it, key) } }
                         .filterIsInstance<JsonObject>()
                         .filter(found.first()::isSameClass)
-                }.ifEmpty { null }
+                }
 
         /** The keys of [path], with null for each index of an array in [input]. */
         private fun withoutIndices(
@@ -497,5 +517,8 @@ internal class DefaultValues(
     internal companion object {
         /** Longest JSON of a default value that is written into a document. */
         const val MAX_DEFAULT_LENGTH = 4096
+
+        /** Bounds the decodings of the objects of a set one by one. */
+        private const val MAX_ALONE = 16
     }
 }

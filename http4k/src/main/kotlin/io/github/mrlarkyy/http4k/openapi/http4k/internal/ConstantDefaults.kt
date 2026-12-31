@@ -20,7 +20,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * subclass, by a sample or by the example, because a default may fall back to what that value happens to have, and
  * inside every value that is put in such a value in turn. Whatever is put in is looked into, or no default is kept:
  * when a place would be filled inside more than [FillSearch.MAX_NESTED] such values, when no sample of some group is
- * accepted, when a set merges only some of the filled objects, and when the budget ends.
+ * accepted, and when the budget ends. A decoding in which an object does not come out as itself counts as rejected, but
+ * the objects that are left still tell which defaults differ.
  *
  * Not seen is what no value shows: a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type
  * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, such as
@@ -30,7 +31,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * @param descriptor the class of the objects.
  * @param examples the objects as the example has them, none inside another one.
  * @param stripped the [examples] without their optional properties.
- * @param first what [stripped] is decoded to; fewer when a set merged some.
+ * @param first what each of the [stripped] is decoded to.
  * @param candidates the defaults to judge, by property.
  * @param equivalence tells whether a value is put inside one of its own type.
  * @param decode decodes other JSON of the objects, or returns null when that is rejected or the budget is spent.
@@ -40,15 +41,14 @@ internal class ConstantDefaults(
     private val descriptor: SerialDescriptor,
     private val examples: List<JsonObject>,
     private val stripped: List<JsonObject>,
-    first: List<JsonObject>,
+    private val first: List<JsonObject>,
     candidates: Map<String, JsonElement>,
     private val leaves: ExampleLeaves,
     private val equivalence: DescriptorEquivalence,
     private val budget: DecodingBudget,
-    private val decode: (List<JsonObject>) -> List<JsonObject>?,
+    private val decode: (List<JsonObject>) -> DecodedObjects?,
 ) {
     private val kept = LinkedHashMap(candidates)
-    private val first = DecodedObjects(JsonArray(stripped), JsonArray(first)).let { objectsIn(it.aligned ?: it.output) }
 
     // What each object has in an element with all its leaves changed at once.
     private val changed = LinkedHashMap<String, List<JsonElement?>>()
@@ -64,7 +64,10 @@ internal class ConstantDefaults(
         return kept
     }
 
-    /** Decodes [input], in which the optional properties [supplied] have a value, and drops the defaults that differ. */
+    /**
+     * Decodes [input], in which the optional properties [supplied] have a value, and drops the defaults that differ. Null
+     * when an object is rejected or lost.
+     */
     private fun run(
         input: JsonArray,
         supplied: Set<String>,
@@ -72,8 +75,9 @@ internal class ConstantDefaults(
         val result = decode(objectsIn(input))
         if (budget.isSpent) kept.clear()
         if (result == null) return null
-        kept.entries.removeIf { (name, value) -> name !in supplied && result.any { it[name] != value } }
-        return DecodedObjects(input, JsonArray(result))
+        val shown = objectsIn(result.output)
+        kept.entries.removeIf { (name, value) -> name !in supplied && shown.any { it[name] != value } }
+        return result.takeIf { it.isComplete }
     }
 
     private fun objectsIn(array: JsonArray): List<JsonObject> = array.map { it as JsonObject }
@@ -88,9 +92,9 @@ internal class ConstantDefaults(
         val optional = descriptor.isElementOptional(index)
         val supplied = if (optional) setOf(name) else emptySet()
 
-        fun valueIn(value: JsonObject?): Map<String, JsonElement> = value?.get(name)?.let { mapOf(name to it) }.orEmpty()
+        fun valueIn(value: JsonObject): Map<String, JsonElement> = value[name]?.let { mapOf(name to it) }.orEmpty()
 
-        fun defaultAt(at: Int): Map<String, JsonElement> = valueIn(first.getOrNull(at))
+        fun defaultAt(at: Int): Map<String, JsonElement> = valueIn(first[at])
 
         val base = if (optional) strippedWith(::defaultAt) else JsonArray(stripped)
         val asGiven = if (optional) strippedWith { at -> valueIn(examples[at]).ifEmpty { defaultAt(at) } } else base
@@ -124,7 +128,7 @@ internal class ConstantDefaults(
     private fun varyWithOthers(index: Int) {
         val given =
             examples.mapIndexed { at, example ->
-                example.filter { (name, value) -> name !in stripped[at] && value != first.getOrNull(at)?.get(name) }
+                example.filter { (name, value) -> name !in stripped[at] && value != first[at][name] }
             }
         val names = given.flatMapTo(LinkedHashSet()) { it.keys }
         varyAsGiven(index, given, kept.keys - names)
@@ -251,12 +255,8 @@ internal class ConstantDefaults(
         val supplied = search.supplied
         if (isDecided(supplied)) return
         val name = descriptor.getElementName(search.index)
-        val written =
-            filled.aligned?.let { output ->
-                val shown = objectsIn(output)
-                val input = JsonArray(objectsIn(filled.input).mapIndexed { at, given -> writtenOut(name, given, shown[at]) })
-                if (input == filled.input) filled else run(input, supplied)
-            }
+        val input = JsonArray(objectsIn(filled.input).zip(objectsIn(filled.output)) { given, shown -> writtenOut(name, given, shown) })
+        val written = if (input == filled.input) filled else run(input, supplied)
         if (written == null) {
             kept.keys.retainAll(supplied)
         } else {
