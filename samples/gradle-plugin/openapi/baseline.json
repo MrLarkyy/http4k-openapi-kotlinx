@@ -1,16 +1,12 @@
 {
   "info": {
     "title": "Items API",
-    "version": "1.0.0",
-    "description": null,
-    "summary": null,
-    "license": null
+    "version": "1.0.0"
   },
   "tags": [],
   "servers": [
     {
-      "url": "/",
-      "description": null
+      "url": "/"
     }
   ],
   "paths": {
@@ -24,18 +20,15 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "The items.",
-            "content": null
+            "description": "The items."
           }
         },
         "security": [],
         "operationId": "getItems",
-        "deprecated": false,
-        "callbacks": null
+        "deprecated": false
       }
     }
   },
-  "webhooks": null,
   "components": {
     "schemas": {},
     "securitySchemes": {}

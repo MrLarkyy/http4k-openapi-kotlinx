@@ -1,5 +1,10 @@
 package io.github.mrlarkyy.http4k.openapi.gradle
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -41,9 +46,22 @@ class PublishedPluginTest {
             assertEquals(TaskOutcome.SUCCESS, checked.task(":checkOpenApi")?.outcome)
             assertEquals(TaskOutcome.SUCCESS, updated.task(":updateOpenApiBaseline")?.outcome)
             assertEquals(committed, build.text(BASELINE))
+            assertEquals(emptyList(), nullMembers(Json.parseToJsonElement(build.text("build/openapi/openapi.json")), ""))
             assertContains(environment.output, "io.github.mrlarkyy:http4k-openapi-gradle-plugin:")
         }
     }
+
+    /** The pointers of the null values in [element], which is at [pointer]. */
+    private fun nullMembers(
+        element: JsonElement,
+        pointer: String,
+    ): List<String> =
+        when (element) {
+            is JsonNull -> listOf(pointer)
+            is JsonObject -> element.flatMap { (name, value) -> nullMembers(value, "$pointer/$name") }
+            is JsonArray -> element.flatMapIndexed { index, value -> nullMembers(value, "$pointer/$index") }
+            else -> emptyList()
+        }
 
     private fun property(name: String): String = requireNotNull(System.getProperty(name)) { "$name is not set" }
 

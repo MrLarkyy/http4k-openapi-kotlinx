@@ -340,6 +340,9 @@ http4kOpenApi {
 - `updateOpenApiBaseline` replaces the baseline with the generated document, only when you ask for it. Run it once to
   create the baseline and again to accept a change, then commit the file.
 
+http4k's `Jackson` writes null members that OpenAPI does not allow; the
+[example contract](samples/gradle-plugin/src/main/kotlin/com/example/Api.kt) configures Jackson to leave them out.
+
 The report lists every difference from the baseline with its JSON pointer, in the sections `Breaking`, `Not compared`
 and `Compatible`. It is written whether the check passes or fails. See the [changelog](CHANGELOG.md) for what the
 comparison does not follow.
