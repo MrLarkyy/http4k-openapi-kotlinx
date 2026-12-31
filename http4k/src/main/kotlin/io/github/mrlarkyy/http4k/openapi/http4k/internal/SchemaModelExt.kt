@@ -70,6 +70,50 @@ internal fun JsonElement.withRenamedRefs(
         }
     }
 
+/** Adds to [names] the component names that the schemas in the paths and webhooks of this document refer to. */
+internal fun JsonObject.collectOperationSchemaNames(names: MutableList<String>) {
+    for (section in listOf("paths", "webhooks")) {
+        (this[section] as? JsonObject)?.values?.forEach { it.collectSchemaNames(names) }
+    }
+}
+
+/**
+ * Adds to [names] the component names that this node refers to under a `schema` key, or anywhere when it is a schema
+ * itself ([inSchema]). Examples are data, but a property may be called like the keyword.
+ */
+internal fun JsonElement.collectSchemaNames(
+    names: MutableList<String>,
+    inSchema: Boolean = false,
+) {
+    when (this) {
+        is JsonObject -> {
+            forEach { (key, value) ->
+                when {
+                    inSchema && key == "properties" && value is JsonObject -> {
+                        value.values.forEach { it.collectSchemaNames(names, true) }
+                    }
+
+                    key == "example" || key == "examples" -> {}
+
+                    inSchema && key == "\$ref" && value is JsonPrimitive -> {
+                        if (value.content.startsWith(SCHEMA_REF_PREFIX)) names.add(value.content.removePrefix(SCHEMA_REF_PREFIX))
+                    }
+
+                    else -> {
+                        value.collectSchemaNames(names, inSchema || key == "schema")
+                    }
+                }
+            }
+        }
+
+        is JsonArray -> {
+            forEach { it.collectSchemaNames(names, inSchema) }
+        }
+
+        else -> {}
+    }
+}
+
 /**
  * Renders this model as a JSON schema node of [form]. [refName] maps the model's definition names to the names used in
  * the document and [defaults] holds the default values of an object's properties. An empty `required` list is left

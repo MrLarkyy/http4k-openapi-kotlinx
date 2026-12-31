@@ -12,6 +12,8 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.collectOperationSchemaNames
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.collectSchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
@@ -70,17 +72,19 @@ import java.util.concurrent.ConcurrentHashMap
  * has `explicitNulls` off. A nullable property is written with `nullable` in OpenAPI 3.0 and with a `null` type from
  * 3.1 on.
  *
- * Default values come from the example, whatever `encodeDefaults` says: it is encoded, decoded again without the
- * optional properties of one object, and the values that the constructor filled in are written as `default`. This runs
- * the constructors and serializers of your classes. A property gets no `default` (and stays optional) when its class
- * does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON, or when it
- * differs between two decodings, such as a random number, the clock or a copy of another property, or differs between
- * two examples or two schemas of one serial name. It gets none either when it is equal to, or part of, a required
- * value that the constructor does not let change. A class with more than 256 different examples has no defaults.
+ * Default values come from the example of the body: it is encoded and decoded again without the optional properties
+ * and with changed values, whatever `encodeDefaults` says, so the constructors and serializers of your classes run
+ * several times, also with values that are not in your example. A property gets no `default` (and stays optional) when
+ * its class does not occur in any example, when decoding fails, when the example is too large to be read that often,
+ * when the value is longer than 4096 characters of JSON or is no finite number, or when it is not constant: random,
+ * clock, copied from another property, or different in two examples or two classes with one serial name. It is also
+ * left out while another value of the object accepts no change, such as a checked plan name, because the default may
+ * be computed from it. A class with more than 256 different examples has no defaults.
  *
- * What the examples cannot show passes as constant: a condition on a value that no example has, random values with few
- * outcomes, a coarse clock such as the current date, or the environment. Such a default ends up in the document as it
- * was at that moment.
+ * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
+ * `if (country == "CZ")` without a Czech example, random values with few outcomes, a coarse clock such as the current
+ * date, and anything read from the environment. The document then shows the value of that moment, so keep secrets out
+ * of default arguments.
  *
  * Everything else fails with an [IllegalArgumentException] that names
  * the path to the property: maps with other keys, `JsonElement` types, value classes (as
@@ -139,7 +143,8 @@ public class KotlinxApiRenderer
         /**
          * Renders [api] as http4k does for any kotlinx.serialization format, then writes the schemas of this renderer
          * in the form of the document's OpenAPI version, names the instantiations of generic classes after their
-         * element types, and sorts `components/schemas` by name.
+         * element types, and sorts `components/schemas` by name. A schema that an operation or webhook refers to and
+         * that http4k left out, as 6.0.0.0 does for webhook bodies, is added.
          */
         override fun api(api: Api<JsonElement>): JsonElement = inForm(openApi3.api(api), SchemaForm.of(api.openapi))
 
@@ -187,7 +192,8 @@ public class KotlinxApiRenderer
         ): JsonElement {
             val root = document as? JsonObject ?: return document
             val components = root["components"] as? JsonObject ?: return document
-            val schemas = components["schemas"] as? JsonObject ?: return document
+            val rendered = components["schemas"] as? JsonObject ?: return document
+            val schemas = completed(root, rendered)
             val owners = registry.ownersOf(schemas.keys)
             val names = DocumentNames(owners).resolve()
             val written = sortedMapOf<String, JsonElement>()
@@ -207,6 +213,31 @@ public class KotlinxApiRenderer
             return JsonObject(renamed + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))))
         }
 
+        // http4k 6.0.0.0 leaves the schemas of webhook bodies out of the components, so they come from the registry.
+        private fun completed(
+            document: JsonObject,
+            rendered: JsonObject,
+        ): Map<String, JsonElement> {
+            val schemas = LinkedHashMap<String, JsonElement>(rendered)
+            val open = ArrayList<String>()
+            document.collectOperationSchemaNames(open)
+            while (open.isNotEmpty()) {
+                val name = open.removeAt(open.lastIndex)
+                if (name in schemas) continue
+                val model = registry.ownersOf(setOf(name))[name]?.model?.get()
+                if (model != null) {
+                    // Only a place for the name: the schema is written from the model like all of this renderer.
+                    schemas[name] = JsonObject(emptyMap())
+                    model.renamed { it.also(open::add) }
+                } else {
+                    val delegated = registry.delegatedSchema(name) ?: continue
+                    schemas[name] = delegated
+                    delegated.collectSchemaNames(open, inSchema = true)
+                }
+            }
+            return schemas
+        }
+
         private fun objectSerializerOf(obj: Any): KSerializer<Any>? {
             if (obj is JsonElement) return null
             val serializer = json.json.serializersModule.serializerOrNull(obj.javaClass) ?: return null
@@ -220,7 +251,7 @@ public class KotlinxApiRenderer
             refModelNamePrefix: String?,
         ): JsonSchema<JsonElement> {
             val schema = openApi3.toSchema(obj, overrideDefinitionId, refModelNamePrefix)
-            JsonSchemaAccess.definitions(schema).keys.forEach(registry::registerDelegated)
+            JsonSchemaAccess.definitions(schema).forEach(registry::registerDelegated)
             return schema
         }
 

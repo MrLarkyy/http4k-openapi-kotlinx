@@ -15,13 +15,16 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.http4k.contract.ContractRoute
+import org.http4k.contract.bindWebhook
 import org.http4k.contract.contract
 import org.http4k.contract.jsonschema.JsonSchema
 import org.http4k.contract.meta
@@ -30,6 +33,7 @@ import org.http4k.contract.openapi.OpenApiVersion
 import org.http4k.contract.openapi.v3.Api
 import org.http4k.contract.openapi.v3.OpenApi3
 import org.http4k.contract.openapi.v3.OpenApi3ApiRenderer
+import org.http4k.contract.webhook
 import org.http4k.core.Body
 import org.http4k.core.HttpHandler
 import org.http4k.core.Method.GET
@@ -805,6 +809,51 @@ class KotlinxApiRendererTest {
 
         assertEquals(2, schemas(document).keys.count { it.startsWith("Box") })
     }
+
+    @Test
+    fun `every reference of a webhook body resolves to a component schema`() {
+        val till = Body.auto<Till>().toLens()
+        val json = Body.auto<JsonElement>().toLens()
+        val handler =
+            contract {
+                renderer =
+                    OpenApi3(
+                        TestApiInfo.create("kotlinx", "v1"),
+                        KotlinxSerialization,
+                        apiRenderer = KotlinxApiRenderer(),
+                        version = OpenApiVersion._3_1_0,
+                    )
+                descriptionPath = "/openapi.json"
+                webhook("paid") { "/paid" meta { receiving(till to Till(Cash(1))) } bindWebhook POST }
+                webhook("raw") { "/raw" meta { receiving(json to parse("""{"inner":{"id":1}}""")) } bindWebhook POST }
+            }
+
+        val document = described(handler)
+
+        val paid = child(child(child(document, "webhooks"), "paid"), "post")
+        val raw = child(child(child(document, "webhooks"), "raw"), "post")
+        assertEquals(ref("Till"), content(paid.getValue("requestBody")))
+        assertTrue(references(raw).isNotEmpty())
+        assertEquals(emptySet(), references(document) - schemas(document).keys)
+    }
+
+    // The component names that any $ref below element points to.
+    private fun references(element: JsonElement): Set<String> =
+        when (element) {
+            is JsonObject -> {
+                element.entries.flatMapTo(mutableSetOf()) { (key, value) ->
+                    if (key == "\$ref") setOf(value.jsonPrimitive.content.substringAfterLast('/')) else references(value)
+                }
+            }
+
+            is JsonArray -> {
+                element.flatMapTo(mutableSetOf(), ::references)
+            }
+
+            else -> {
+                emptySet()
+            }
+        }
 
     // The item reference of the only property, an array, of the schema called name.
     private fun items(

@@ -19,6 +19,9 @@ internal class DefinitionRegistry(
 ) {
     private val owners = ConcurrentHashMap<String, SchemaOwner>()
 
+    // Bounded by the owners, which every name is claimed among first.
+    private val delegated = ConcurrentHashMap<String, JsonElement>()
+
     // By source, the defaults that all owners of that serial name agree on.
     private val agreed = ConcurrentHashMap<String, Map<String, JsonElement>>()
 
@@ -96,10 +99,17 @@ internal class DefinitionRegistry(
         return reaching
     }
 
-    /** Registers that http4k rendered the schema called [name]; fails like [register]. */
-    fun registerDelegated(name: String) {
+    /** Registers that http4k rendered [schema] under [name], the last one as http4k keeps it; fails like [register]. */
+    fun registerDelegated(
+        name: String,
+        schema: JsonElement,
+    ) {
         claim(SchemaOwner(DELEGATED, name), numbered = false, name)
+        delegated[name] = schema
     }
+
+    /** The schema that http4k rendered under [name], or null when it did not. */
+    fun delegatedSchema(name: String): JsonElement? = delegated[name]
 
     /** The owners of those [names] that this renderer built. */
     fun ownersOf(names: Set<String>): Map<String, SchemaOwner> {

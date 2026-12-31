@@ -93,6 +93,32 @@ class DefaultValuesTest {
     )
 
     @Serializable
+    data class Dated(
+        val id: String,
+        val year: Int = LocalDate.now().year,
+    )
+
+    object Region {
+        var current = "eu"
+    }
+
+    @Serializable
+    data class Deployed(
+        val name: String,
+        val region: String = Region.current,
+    )
+
+    @Serializable
+    data class Subscription(
+        val plan: String,
+        val seats: Int = 1,
+    ) {
+        init {
+            require(plan == "basic" || plan == "premium")
+        }
+    }
+
+    @Serializable
     data class Taxed(
         val country: String,
         val rate: Int = if (country == "CZ") 21 else 0,
@@ -854,6 +880,32 @@ class DefaultValuesTest {
 
         assertEquals(parse("""{"mode":"auto"}"""), defaults(atTheLimit, "Child"))
         assertEquals(parse("{}"), defaults(beyond, "Child"))
+    }
+
+    @Test
+    fun `a condition that no tried value meets passes as constant`() {
+        assertEquals(parse("""{"rate":0}"""), defaults(Taxed("US"), "Taxed"))
+    }
+
+    @Test
+    fun `a default read from a coarse clock is written`() {
+        assertEquals(setOf("year"), defaults(Dated("a"), "Dated").keys)
+    }
+
+    @Test
+    fun `a default read from global state is written as it is when rendered`() {
+        Region.current = "eu"
+        val first = defaults(Deployed("a"), "Deployed")
+        Region.current = "us"
+        val second = defaults(Deployed("a"), "Deployed")
+
+        assertEquals(parse("""{"region":"eu"}"""), first)
+        assertEquals(parse("""{"region":"us"}"""), second)
+    }
+
+    @Test
+    fun `a constant default is left out next to a value that accepts no change`() {
+        assertEquals(parse("{}"), defaults(Subscription("basic"), "Subscription"))
     }
 
     /** The defaults in the schema called [type] of a document with [example], by property. */
