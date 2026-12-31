@@ -25,7 +25,7 @@ object BodyValidation {
         val registry =
             when (spec) {
                 OpenApiSpec.V3_0 -> SchemaRegistry.withDialect(Dialects.getOpenApi30())
-                OpenApiSpec.V3_1 -> SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+                OpenApiSpec.V3_1, OpenApiSpec.V3_2 -> SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
             }
         return registry
             .getSchema(root.toString(), InputFormat.JSON)

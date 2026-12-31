@@ -38,7 +38,7 @@ Every change needs tests. Run `./gradlew build` before opening a pull request.
 
 Generated OpenAPI documents are checked against approved JSON files in `tests/src/test/resources/golden`. A
 golden test renders a real http4k `contract { }`, validates the document against the bundled official OpenAPI
-3.0 or 3.1 schema (nothing is fetched from the network), and compares its canonical form (sorted keys, 2-space
+3.0, 3.1 or 3.2 schema (nothing is fetched from the network), and compares its canonical form (sorted keys, 2-space
 indent, LF) with the approved file.
 
 If a document changes on purpose, rewrite the approved files locally and review the diff like code:
@@ -50,8 +50,8 @@ If a document changes on purpose, rewrite the approved files locally and review 
 Approving is refused when the `CI` environment variable is set, and it never writes a document that is invalid
 or renders differently on a second run. Never edit an approved file by hand. A failing run writes the actual
 output to `tests/build/golden-received`. When a version entry legitimately renders differently, approval
-writes `<name>.current.json` or `<name>.newest.json` next to the shared file; such a file exists only while
-that entry differs.
+writes `<name>.current.json` or `<name>.newest.json` next to the shared file, only while that entry differs.
+If the lowest version cannot render a document (OpenAPI 3.2), `<name>.current.json` has no shared file.
 
 ### Known http4k rendering defects
 
@@ -62,13 +62,13 @@ this list changes with it.
 | --- | --- | --- | --- | --- |
 | Object schemas built by http4k carry `"required": []` | 6.0.0.0 | 3.0 | invalid document | `KotlinxApiRenderer`, or a body without an example |
 | A route without `description` renders `"description": null` | 6.0.0.0 | 3.0, 3.1 | invalid document | set `description` |
-| A route without `returning` renders `"responses": {}` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | invalid document | declare a response |
-| One tag name with two descriptions is listed twice | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | tag names must be unique; the schema does not check it | one description per tag name |
-| An example holding an empty list fails with `Cannot use an empty list to generate a schema!` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | no document | non-empty lists in examples |
-| Several examples for one status, or for the request body, render a `oneOf` with one branch per example; http4k's branches require nothing, so they can accept the same value, for one type or different types | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | `oneOf` needs exactly one match, so the examples can fail their own schema; the OpenAPI schema does not check it | one example per status and per request body |
-| The example of a number property is rendered as a string (`"1.5"`) | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | example contradicts its schema | `KotlinxApiRenderer`, or a body without an example |
+| A route without `returning` renders `"responses": {}` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | invalid document | declare a response |
+| One tag name with two descriptions is listed twice | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | tag names must be unique; the schema does not check it | one description per tag name |
+| An example holding an empty list fails with `Cannot use an empty list to generate a schema!` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | no document | non-empty lists in examples |
+| Several examples for one status, or for the request body, render a `oneOf` with one branch per example; http4k's branches require nothing, so they can accept the same value, for one type or different types | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | `oneOf` needs exactly one match, so the examples can fail their own schema; the OpenAPI schema does not check it | one example per status and per request body |
+| The example of a number property is rendered as a string (`"1.5"`) | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | example contradicts its schema | `KotlinxApiRenderer`, or a body without an example |
 
-The OpenAPI column lists every affected version.
+The OpenAPI column lists every affected version; only 6.61.0.0 renders 3.2.
 
 `KotlinxApiRenderer` inherits the `oneOf`: two examples of one type reference the same schema twice. Two types are
 told apart when each example lacks a property the other type requires, but not when the required properties of one

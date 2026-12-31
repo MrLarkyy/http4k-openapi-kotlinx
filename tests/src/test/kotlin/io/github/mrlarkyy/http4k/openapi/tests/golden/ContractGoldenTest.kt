@@ -19,6 +19,7 @@ import org.http4k.lens.Path
 import org.http4k.lens.Query
 import org.http4k.lens.int
 import org.http4k.lens.string
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty
 import kotlin.test.Test
 
 class ContractGoldenTest {
@@ -40,6 +41,19 @@ class ContractGoldenTest {
     @Test
     fun `serializable contract as openapi 3_1`() {
         verifySerializable("contract-serializable-3.1", OpenApiSpec.V3_1)
+    }
+
+    // http4k 6.0.0.0, the lowest matrix entry, has no OpenAPI 3.2.
+    @Test
+    @EnabledIfSystemProperty(named = "h4oa.matrix.entry", matches = "current|newest")
+    fun `basic contract as openapi 3_2`() {
+        GoldenOpenApi.verify("contract-basic-3.2", OpenApiSpec.V3_2, { ContractFixtures.render(OpenApiSpec.V3_2, basicContract()) })
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "h4oa.matrix.entry", matches = "current|newest")
+    fun `serializable contract as openapi 3_2`() {
+        verifySerializable("contract-serializable-3.2", OpenApiSpec.V3_2)
     }
 
     private fun verifySerializable(

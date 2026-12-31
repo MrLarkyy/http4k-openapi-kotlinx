@@ -20,7 +20,7 @@ data class GoldenSettings(
             GoldenSettings(
                 dir = Paths.get(System.getProperty(DIR_PROPERTY) ?: "src/test/resources/golden").toAbsolutePath(),
                 receivedDir = Paths.get("build/golden-received").toAbsolutePath(),
-                entry = MatrixEntry.fromProperty(System.getProperty(MatrixEntry.PROPERTY)),
+                entry = MatrixEntry.running(),
                 mode = ApprovalMode.resolve(System.getProperty(ApprovalMode.PROPERTY), System.getenv("CI")),
             )
     }
