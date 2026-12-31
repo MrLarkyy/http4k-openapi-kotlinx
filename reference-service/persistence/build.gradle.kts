@@ -12,6 +12,8 @@ dependencies {
     implementation(libs.jooq)
     implementation(libs.flyway.core)
     implementation(libs.kotlinx.serialization.json)
+    implementation(platform(libs.opentelemetry.bom))
+    implementation(libs.opentelemetry.api)
     runtimeOnly(libs.flyway.database.postgresql)
     runtimeOnly(libs.postgresql)
 

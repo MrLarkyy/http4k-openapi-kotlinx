@@ -12,6 +12,6 @@ class MigrationTest {
         val first = migrator.migrate()
         val second = migrator.migrate()
 
-        assertEquals(listOf(3, 0), listOf(first, second))
+        assertEquals(listOf(4, 0), listOf(first, second))
     }
 }

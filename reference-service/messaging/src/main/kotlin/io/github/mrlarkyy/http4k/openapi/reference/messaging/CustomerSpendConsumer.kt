@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.reference.messaging
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.CustomerSpendStore
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.DeadLetterStore
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.event.EventCodec
+import io.opentelemetry.api.OpenTelemetry
 import org.apache.kafka.clients.consumer.CommitFailedException
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -27,6 +28,9 @@ private val IGNORED_TYPES = setOf(EventCodec.ORDER_PLACED, EventCodec.ORDER_CANC
  * however often it is delivered. A record that can never be processed goes to [deadLetters].
  *
  * The offsets of a record are committed only after its effect is stored.
+ *
+ * Each record of a type that is not ignored is processed in a consumer span of [openTelemetry], a child of the
+ * record's `traceparent` header if that is valid.
  */
 public class CustomerSpendConsumer(
     bootstrapServers: String,
@@ -36,8 +40,10 @@ public class CustomerSpendConsumer(
     private val deadLetters: DeadLetterStore,
     private val consumerName: String = "customer-spend",
     private val pause: Duration = Duration.ofSeconds(1),
+    openTelemetry: OpenTelemetry = OpenTelemetry.noop(),
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(CustomerSpendConsumer::class.java)
+    private val tracing = KafkaTracing(openTelemetry, topic)
     private val closed = CountDownLatch(1)
 
     // A Kafka consumer must not be used by two threads at once; only wakeup() is exempt.
@@ -132,6 +138,15 @@ public class CustomerSpendConsumer(
     private fun handle(record: ConsumerRecord<ByteArray?, ByteArray?>) {
         val type = record.header("event-type")
         if (type in IGNORED_TYPES) return
+        tracing.process(record.headers(), record.partition(), type?.takeIf { it == EventCodec.ORDER_PAID }) {
+            apply(record, type)
+        }
+    }
+
+    private fun apply(
+        record: ConsumerRecord<ByteArray?, ByteArray?>,
+        type: String?,
+    ) {
         if (type != EventCodec.ORDER_PAID) return setAside(record, "header event-type is missing or unknown")
         val eventId =
             record.header("event-id")?.let(::uuidOrNull)

@@ -48,7 +48,7 @@ public class OutboxStore(
             .orderBy(OUTBOX_EVENT.ID)
             .limit(limit)
             .fetch()
-            .map { PendingEvent(it.id, it.eventId, it.aggregateId, it.eventType, it.payload) }
+            .map { PendingEvent(it.id, it.eventId, it.aggregateId, it.eventType, it.payload, it.traceParent) }
 
     private fun DSLContext.markPublished(ids: Collection<Long>): Int {
         if (ids.isEmpty()) return 0
