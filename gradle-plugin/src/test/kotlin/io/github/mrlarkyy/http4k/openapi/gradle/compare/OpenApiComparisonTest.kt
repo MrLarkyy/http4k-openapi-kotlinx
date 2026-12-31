@@ -1,0 +1,260 @@
+package io.github.mrlarkyy.http4k.openapi.gradle.compare
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.gradle.api.GradleException
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class OpenApiComparisonTest {
+    /** [expected] lists the changes as `<B, C or N> <pointer>`. */
+    private data class Row(
+        val name: String,
+        val baseline: String,
+        val current: String,
+        val expected: List<String>,
+    )
+
+    private fun document(members: String): JsonObject = Json.parseToJsonElement("""{"openapi":"3.1.0",$members}""") as JsonObject
+
+    private fun path(item: String): String = """"paths":{"/a":$item}"""
+
+    private fun get(operation: String): String = path("""{"get":$operation}""")
+
+    private fun parameter(members: String): String = get("""{"parameters":[{$members}]}""")
+
+    private fun body(members: String): String = get("""{"requestBody":{$members}}""")
+
+    private fun ok(response: String): String = get("""{"responses":{"200":$response}}""")
+
+    private fun json(schema: String): String = """"content":{"application/json":{"schema":$schema}}"""
+
+    private val at = "/paths/~1a/get"
+    private val media = "content/application~1json"
+    private val query = """"name":"q","in":"query""""
+
+    private val structure =
+        listOf(
+            Row("a removed path", path("{}"), """"paths":{}""", listOf("B /paths/~1a")),
+            Row("an added path", """"paths":{}""", path("{}"), listOf("C /paths/~1a")),
+            Row(
+                "a renamed template",
+                """"paths":{"/a/{x}":{}}""",
+                """"paths":{"/a/{y}":{}}""",
+                listOf("B /paths/~1a~1{x}", "C /paths/~1a~1{y}"),
+            ),
+            Row("a removed operation", path("""{"get":{},"put":{}}"""), get("{}"), listOf("B /paths/~1a/put")),
+            Row("an added operation", get("{}"), path("""{"get":{},"put":{}}"""), listOf("C /paths/~1a/put")),
+            Row("a removed query operation", path("""{"query":{}}"""), path("{}"), listOf("B /paths/~1a/query")),
+            Row(
+                "a removed additional operation",
+                path("""{"additionalOperations":{"COPY":{}}}"""),
+                path("{}"),
+                listOf("B /paths/~1a/additionalOperations/COPY"),
+            ),
+        )
+
+    private val parameters =
+        listOf(
+            Row("a removed parameter", parameter(query), get("{}"), listOf("B $at/parameters/0")),
+            Row("an added optional parameter", get("{}"), parameter(query), listOf("C $at/parameters/0")),
+            Row("an added required parameter", get("{}"), parameter("""$query,"required":true"""), listOf("B $at/parameters/0")),
+            Row(
+                "a parameter made required",
+                parameter(query),
+                parameter("""$query,"required":true"""),
+                listOf("B $at/parameters/0/required"),
+            ),
+            Row(
+                "a parameter made optional",
+                parameter("""$query,"required":true"""),
+                parameter(query),
+                listOf("C $at/parameters/0/required"),
+            ),
+            Row(
+                "a narrowed parameter type",
+                parameter("""$query,"schema":{"type":"number"}"""),
+                parameter("""$query,"schema":{"type":"integer"}"""),
+                listOf("B $at/parameters/0/schema/type"),
+            ),
+            Row(
+                "another style",
+                parameter(query),
+                parameter("""$query,"style":"spaceDelimited""""),
+                listOf("B $at/parameters/0/explode", "B $at/parameters/0/style"),
+            ),
+            Row(
+                "a parameter moved to the path",
+                parameter(query),
+                path("""{"parameters":[{$query}],"get":{}}"""),
+                emptyList(),
+            ),
+            Row(
+                "a header written in another case",
+                parameter(""""name":"X-Id","in":"header""""),
+                parameter(""""name":"x-id","in":"header""""),
+                emptyList(),
+            ),
+            Row(
+                "a narrowed querystring parameter",
+                parameter(""""name":"all","in":"querystring",${json("""{"type":"number"}""")}"""),
+                parameter(""""name":"all","in":"querystring",${json("""{"type":"integer"}""")}"""),
+                listOf("B $at/parameters/0/$media/schema/type"),
+            ),
+        )
+
+    private val bodies =
+        listOf(
+            Row("a removed request body", body(json("{}")), get("{}"), listOf("B $at/requestBody")),
+            Row("an added optional request body", get("{}"), body(json("{}")), listOf("C $at/requestBody")),
+            Row("an added required request body", get("{}"), body(""""required":true"""), listOf("B $at/requestBody")),
+            Row(
+                "a request body made required",
+                body(""""required":false"""),
+                body(""""required":true"""),
+                listOf("B $at/requestBody/required"),
+            ),
+            Row(
+                "a removed request media type",
+                body(""""content":{"application/json":{},"text/plain":{}}"""),
+                body(""""content":{"application/json":{}}"""),
+                listOf("B $at/requestBody/content/text~1plain"),
+            ),
+            Row(
+                "an added request media type",
+                body(""""content":{"application/json":{}}"""),
+                body(""""content":{"application/json":{},"text/plain":{}}"""),
+                listOf("C $at/requestBody/content/text~1plain"),
+            ),
+            Row(
+                "a narrowed item schema",
+                body(""""content":{"application/jsonl":{"itemSchema":{"type":"number"}}}"""),
+                body(""""content":{"application/jsonl":{"itemSchema":{"type":"integer"}}}"""),
+                listOf("B $at/requestBody/content/application~1jsonl/itemSchema/type"),
+            ),
+        )
+
+    private val responses =
+        listOf(
+            Row("a removed success response", ok("{}"), get("{}"), listOf("B $at/responses/200")),
+            Row("a removed error response", get("""{"responses":{"404":{}}}"""), get("{}"), listOf("C $at/responses/404")),
+            Row("an added response", get("{}"), ok("{}"), listOf("C $at/responses/200")),
+            Row(
+                "a removed response property",
+                ok("""{${json("""{"properties":{"p":{}}}""")}}"""),
+                ok("""{${json("""{"properties":{}}""")}}"""),
+                listOf("B $at/responses/200/$media/schema/properties/p"),
+            ),
+            Row(
+                "a widened response type",
+                ok("""{${json("""{"type":"integer"}""")}}"""),
+                ok("""{${json("""{"type":"number"}""")}}"""),
+                listOf("B $at/responses/200/$media/schema/type"),
+            ),
+            Row(
+                "changed headers and links",
+                ok("""{"headers":{"a":{}},"links":{"b":{}}}"""),
+                ok("{}"),
+                listOf("N $at/responses/200/headers", "N $at/responses/200/links"),
+            ),
+            Row(
+                "a changed target of an unchanged header",
+                ok("""{"headers":{"a":{"${'$'}ref":"#/components/headers/H"}}}""") +
+                    ""","components":{"headers":{"H":{"required":true}}}""",
+                ok("""{"headers":{"a":{"${'$'}ref":"#/components/headers/H"}}}""") +
+                    ""","components":{"headers":{"H":{}}}""",
+                listOf("N #/components/headers/H"),
+            ),
+            Row("changed callbacks", get("""{"callbacks":{"a":{}}}"""), get("{}"), listOf("N $at/callbacks")),
+            Row("changed webhooks", """"webhooks":{"a":{}}""", """"webhooks":{}""", listOf("N /webhooks")),
+        )
+
+    private val bearer = """"security":[{"bearer":[]}]"""
+
+    private val securityRows =
+        listOf(
+            Row("security added to an open operation", get("{}"), get("{$bearer}"), listOf("B $at/security")),
+            Row("security removed", get("{$bearer}"), get("""{"security":[]}"""), listOf("C $at/security")),
+            Row("security inherited from the document", get("{}"), get("{}") + ",$bearer", listOf("B $at/security")),
+            Row("the same security declared on the operation", get("{}") + ",$bearer", get("{$bearer}"), emptyList()),
+            Row(
+                "another accepted alternative",
+                get("{$bearer}"),
+                get("""{"security":[{"bearer":[]},{"key":[]}]}"""),
+                listOf("C $at/security"),
+            ),
+            Row(
+                "an additional scope",
+                get("""{"security":[{"oauth":["read"]}]}"""),
+                get("""{"security":[{"oauth":["read","write"]}]}"""),
+                listOf("B $at/security"),
+            ),
+            Row(
+                "a renamed key header",
+                """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"a"}}}""",
+                """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"b"}}}""",
+                listOf("B /components/securitySchemes/key/name"),
+            ),
+        )
+
+    private val node = """{"properties":{"next":{"${'$'}ref":"#/components/schemas/Node"}},"type":"object"}"""
+
+    private val references =
+        listOf(
+            Row(
+                "a referenced response",
+                ok("""{"${'$'}ref":"#/components/responses/R"}""") +
+                    ""","components":{"responses":{"R":{${json("{}")}}}}""",
+                ok("""{${json("{}")}}"""),
+                emptyList(),
+            ),
+            Row(
+                "an unchanged recursive schema",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/Node"}""")}}""") + ""","components":{"schemas":{"Node":$node}}""",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/Node"}""")}}""") + ""","components":{"schemas":{"Node":$node}}""",
+                emptyList(),
+            ),
+            Row(
+                "a nullable type written as 3.0 and as 3.1",
+                ok("""{${json("""{"type":"string","nullable":true}""")}}"""),
+                ok("""{${json("""{"type":["string","null"]}""")}}"""),
+                emptyList(),
+            ),
+            Row(
+                "another external parameter",
+                get("""{"parameters":[{"${'$'}ref":"https://api.invalid/p.json"}]}"""),
+                get("""{"parameters":[{"${'$'}ref":"https://api.invalid/q.json"}]}"""),
+                listOf("B $at/parameters/0", "B $at/parameters/0"),
+            ),
+            Row(
+                "an unchanged external response",
+                ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
+                ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
+                emptyList(),
+            ),
+        )
+
+    @TestFactory
+    fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
+        (structure + parameters + bodies + responses + securityRows + references).map { row ->
+            dynamicTest(row.name) {
+                val changes = OpenApiComparison(document(row.baseline), document(row.current)).compare()
+
+                assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
+            }
+        }
+
+    @Test
+    fun `a part of the wrong shape fails instead of reading as absent`() {
+        val comparison = OpenApiComparison(document(""""paths":[]"""), document(""""paths":{}"""))
+
+        val failure = assertFailsWith<GradleException> { comparison.compare() }
+
+        assertContains(failure.message.orEmpty(), "'/paths' in the baseline document is not an object")
+    }
+}

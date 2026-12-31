@@ -1,3 +1,10 @@
+public abstract class io/github/mrlarkyy/http4k/openapi/gradle/CheckOpenApiTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	protected final fun check ()V
+	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDocumentFile ()Lorg/gradle/api/file/RegularFileProperty;
+}
+
 public abstract class io/github/mrlarkyy/http4k/openapi/gradle/GenerateOpenApiTask : org/gradle/api/DefaultTask {
 	public fun <init> ()V
 	protected final fun generate ()V

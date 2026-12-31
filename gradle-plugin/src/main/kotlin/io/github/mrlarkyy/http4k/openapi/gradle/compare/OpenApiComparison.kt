@@ -1,0 +1,34 @@
+package io.github.mrlarkyy.http4k.openapi.gradle.compare
+
+import kotlinx.serialization.json.JsonObject
+
+/** Compares a baseline and a current OpenAPI document, from the view of a client written against the baseline. */
+internal class OpenApiComparison(
+    private val baseline: JsonObject,
+    private val current: JsonObject,
+) {
+    /** The changes, ordered by their place in the documents. Paths are matched by their exact template. */
+    fun compare(): List<Change> {
+        val collector = ChangeCollector(DocumentSide(baseline, "baseline"), DocumentSide(current, "current"))
+        val security = SecurityComparison(collector)
+        val operations = OperationComparison(collector, SchemaComparison(baseline, current), security)
+
+        val old = collector.before.child(baseline, "paths", "")
+        val new = collector.after.child(current, "paths", "")
+        for (path in (old.keys + new.keys).filterNot { it.startsWith("x-") }.sorted()) {
+            val pointer = "/paths/${path.replace("~", "~0").replace("/", "~1")}"
+            val oldItem = old[path]
+            val newItem = new[path]
+            if (newItem == null) {
+                collector.breaking(pointer, "path removed")
+            } else if (oldItem == null) {
+                collector.compatible(pointer, "path added")
+            } else {
+                operations.pathItem(oldItem, newItem, pointer)
+            }
+        }
+        security.schemes()
+        collector.uncompared(baseline["webhooks"], current["webhooks"], "/webhooks")
+        return collector.changes()
+    }
+}

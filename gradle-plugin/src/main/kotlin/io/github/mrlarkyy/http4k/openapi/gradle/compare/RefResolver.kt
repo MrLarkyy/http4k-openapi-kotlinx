@@ -41,7 +41,7 @@ internal class RefResolver(
         return shape
     }
 
-    private fun target(ref: String): JsonElement {
+    fun target(ref: String): JsonElement {
         var element: JsonElement = root
         for (token in ref.substring(2).split('/')) {
             val name = token.replace("~1", "/").replace("~0", "~")

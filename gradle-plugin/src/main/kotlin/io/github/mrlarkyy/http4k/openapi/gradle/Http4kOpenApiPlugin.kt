@@ -6,10 +6,12 @@ import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.jvm.toolchain.JavaToolchainService
+import org.gradle.language.base.plugins.LifecycleBasePlugin
 
 /**
- * The `io.github.mrlarkyy.http4k-openapi` plugin: adds the `http4kOpenApi` extension ([Http4kOpenApiExtension]) and
- * the `generateOpenApi` task ([GenerateOpenApiTask]).
+ * The `io.github.mrlarkyy.http4k-openapi` plugin: adds the `http4kOpenApi` extension ([Http4kOpenApiExtension]), the
+ * `generateOpenApi` task ([GenerateOpenApiTask]) and the `checkOpenApi` task ([CheckOpenApiTask]), which `check`
+ * runs once the `base` plugin, or one that applies it such as `java`, is there.
  */
 public class Http4kOpenApiPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -30,6 +32,17 @@ public class Http4kOpenApiPlugin : Plugin<Project> {
                 task.outputFile.set(extension.outputFile)
                 task.javaLauncher.convention(toolchains.launcherFor { })
             }
+
+        val check =
+            target.tasks.register("checkOpenApi", CheckOpenApiTask::class.java) { task ->
+                task.group = "verification"
+                task.description = "Fails on breaking changes of the OpenAPI document against the baseline."
+                task.baselineFile.set(extension.baselineFile)
+                task.documentFile.set(generate.flatMap { it.outputFile })
+            }
+        target.pluginManager.withPlugin("base") {
+            target.tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { it.dependsOn(check) }
+        }
 
         target.pluginManager.withPlugin("java") {
             val sourceSets = target.extensions.getByType(SourceSetContainer::class.java)

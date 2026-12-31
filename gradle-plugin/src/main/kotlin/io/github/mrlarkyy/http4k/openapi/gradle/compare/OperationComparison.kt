@@ -1,0 +1,296 @@
+package io.github.mrlarkyy.http4k.openapi.gradle.compare
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Compares the operations of one path: parameters, request body and responses. */
+internal class OperationComparison(
+    private val collector: ChangeCollector,
+    private val schemas: SchemaComparison,
+    private val security: SecurityComparison,
+) {
+    private val before = collector.before
+    private val after = collector.after
+
+    private data class Parameter(
+        val node: JsonObject,
+        val pointer: String,
+    )
+
+    fun pathItem(
+        old: JsonElement,
+        new: JsonElement,
+        pointer: String,
+    ) {
+        val oldItem = before.dereference(old, pointer)
+        val newItem = after.dereference(new, pointer)
+        if (external(oldItem, newItem, pointer)) return
+        val oldOperations = operations(before, oldItem, pointer)
+        val newOperations = operations(after, newItem, pointer)
+        for (method in (oldOperations.keys + newOperations.keys).sorted()) {
+            val at = "$pointer/$method"
+            val oldOperation = oldOperations[method]
+            val newOperation = newOperations[method]
+            if (newOperation == null) {
+                collector.breaking(at, "operation removed")
+            } else if (oldOperation == null) {
+                collector.compatible(at, "operation added")
+            } else {
+                parameters(parameters(before, oldItem, oldOperation, pointer, at), parameters(after, newItem, newOperation, pointer, at))
+                requestBody(oldOperation["requestBody"], newOperation["requestBody"], "$at/requestBody")
+                responses(oldOperation, newOperation, at)
+                collector.uncompared(oldOperation["callbacks"], newOperation["callbacks"], "$at/callbacks")
+                security.requirements(oldOperation, newOperation, at)
+            }
+        }
+    }
+
+    /** The operations of a path item by their pointer below it, those of OpenAPI 3.2 included. */
+    private fun operations(
+        side: DocumentSide,
+        item: JsonObject,
+        pointer: String,
+    ): Map<String, JsonObject> {
+        val operations = HashMap<String, JsonObject>()
+        for (method in METHODS) {
+            item[method]?.let { operations[method] = side.obj(it, "$pointer/$method") }
+        }
+        for ((method, operation) in side.child(item, "additionalOperations", pointer)) {
+            val at = "additionalOperations/${escaped(method)}"
+            operations[at] = side.obj(operation, "$pointer/$at")
+        }
+        return operations
+    }
+
+    /** Parameters by location and name; those of the operation replace those of the path. */
+    private fun parameters(
+        side: DocumentSide,
+        item: JsonObject,
+        operation: JsonObject,
+        itemPointer: String,
+        operationPointer: String,
+    ): Map<String, Parameter> {
+        val parameters = HashMap<String, Parameter>()
+        for ((holder, pointer) in listOf(item to itemPointer, operation to operationPointer)) {
+            val list = holder["parameters"] ?: continue
+            side.array(list, "$pointer/parameters").forEachIndexed { index, element ->
+                val at = "$pointer/parameters/$index"
+                val node = side.dereference(element, at)
+                val key =
+                    if ("\$ref" in node) {
+                        "referenced by ${node["\$ref"]}"
+                    } else {
+                        val location = side.string(node["in"], "$at/in")
+                        val name = side.string(node["name"], "$at/name")
+                        // Header names are case insensitive.
+                        "'${if (location == "header") name.lowercase() else name}' in $location"
+                    }
+                parameters[key] = Parameter(node, at)
+            }
+        }
+        return parameters
+    }
+
+    private fun parameters(
+        old: Map<String, Parameter>,
+        new: Map<String, Parameter>,
+    ) {
+        for (key in (old.keys + new.keys).sorted()) {
+            val oldParameter = old[key]
+            val newParameter = new[key]
+            if (newParameter == null) {
+                if (oldParameter != null) collector.breaking(oldParameter.pointer, "parameter $key removed")
+            } else if (oldParameter == null) {
+                val pointer = newParameter.pointer
+                if ("\$ref" in newParameter.node || after.flag(newParameter.node, "required", pointer) == true) {
+                    collector.breaking(pointer, "required parameter $key added")
+                } else {
+                    collector.compatible(pointer, "optional parameter $key added")
+                }
+            } else {
+                parameter(oldParameter, newParameter)
+            }
+        }
+    }
+
+    private fun parameter(
+        old: Parameter,
+        new: Parameter,
+    ) {
+        val pointer = new.pointer
+        if (external(old.node, new.node, pointer)) return
+        requiredness(
+            before.flag(old.node, "required", old.pointer) == true,
+            after.flag(new.node, "required", pointer) == true,
+            "$pointer/required",
+        )
+        if (style(before, old) != style(after, new)) collector.breaking("$pointer/style", "serialization style changed")
+        if (explode(before, old) != explode(after, new)) collector.breaking("$pointer/explode", "explode changed")
+        if (before.flag(old.node, "allowEmptyValue", old.pointer) == true &&
+            after.flag(new.node, "allowEmptyValue", pointer) != true
+        ) {
+            collector.breaking("$pointer/allowEmptyValue", "an empty value is no longer allowed")
+        }
+        if (("content" in old.node) != ("content" in new.node)) {
+            collector.breaking(pointer, "changed between 'schema' and 'content'")
+            return
+        }
+        schema(old.node, new.node, "schema", Direction.REQUEST, pointer)
+        content(old.node, new.node, Direction.REQUEST, pointer)
+    }
+
+    private fun style(
+        side: DocumentSide,
+        parameter: Parameter,
+    ): String {
+        parameter.node["style"]?.let { return side.string(it, "${parameter.pointer}/style") }
+        val location = parameter.node["in"]?.let { side.string(it, "${parameter.pointer}/in") }
+        return if (location == "query" || location == "cookie") "form" else "simple"
+    }
+
+    private fun explode(
+        side: DocumentSide,
+        parameter: Parameter,
+    ): Boolean = side.flag(parameter.node, "explode", parameter.pointer) ?: (style(side, parameter) == "form")
+
+    private fun requestBody(
+        old: JsonElement?,
+        new: JsonElement?,
+        pointer: String,
+    ) {
+        val oldBody = old?.let { before.dereference(it, pointer) }
+        val newBody = new?.let { after.dereference(it, pointer) }
+        if (newBody == null) {
+            if (oldBody != null) collector.breaking(pointer, "request body removed")
+        } else if (oldBody == null) {
+            if ("\$ref" in newBody || after.flag(newBody, "required", pointer) == true) {
+                collector.breaking(pointer, "required request body added")
+            } else {
+                collector.compatible(pointer, "optional request body added")
+            }
+        } else if (!external(oldBody, newBody, pointer)) {
+            requiredness(
+                before.flag(oldBody, "required", pointer) == true,
+                after.flag(newBody, "required", pointer) == true,
+                "$pointer/required",
+            )
+            content(oldBody, newBody, Direction.REQUEST, pointer)
+        }
+    }
+
+    private fun requiredness(
+        old: Boolean,
+        new: Boolean,
+        pointer: String,
+    ) {
+        if (new && !old) collector.breaking(pointer, "became required")
+        if (old && !new) collector.compatible(pointer, "became optional")
+    }
+
+    private fun responses(
+        oldOperation: JsonObject,
+        newOperation: JsonObject,
+        pointer: String,
+    ) {
+        val old = before.child(oldOperation, "responses", pointer)
+        val new = after.child(newOperation, "responses", pointer)
+        for (status in (old.keys + new.keys).filterNot { it.startsWith("x-") }.sorted()) {
+            val at = "$pointer/responses/${escaped(status)}"
+            val oldResponse = old[status]
+            val newResponse = new[status]
+            if (newResponse == null) {
+                if (status.startsWith("2")) {
+                    collector.breaking(at, "successful response removed")
+                } else {
+                    collector.compatible(at, "response removed")
+                }
+            } else if (oldResponse == null) {
+                collector.compatible(at, "response added")
+            } else {
+                response(before.dereference(oldResponse, at), after.dereference(newResponse, at), at)
+            }
+        }
+    }
+
+    private fun response(
+        old: JsonObject,
+        new: JsonObject,
+        pointer: String,
+    ) {
+        if (external(old, new, pointer)) return
+        content(old, new, Direction.RESPONSE, pointer)
+        collector.uncompared(old["headers"], new["headers"], "$pointer/headers")
+        collector.uncompared(old["links"], new["links"], "$pointer/links")
+    }
+
+    private fun content(
+        oldHolder: JsonObject,
+        newHolder: JsonObject,
+        direction: Direction,
+        pointer: String,
+    ) {
+        val old = before.child(oldHolder, "content", pointer)
+        val new = after.child(newHolder, "content", pointer)
+        for (type in (old.keys + new.keys).sorted()) {
+            val at = "$pointer/content/${escaped(type)}"
+            val oldMedia = old[type]
+            val newMedia = new[type]
+            if (newMedia == null) {
+                collector.breaking(at, "media type removed")
+            } else if (oldMedia == null) {
+                collector.compatible(at, "media type added")
+            } else {
+                mediaType(before.dereference(oldMedia, at), after.dereference(newMedia, at), direction, at)
+            }
+        }
+    }
+
+    private fun mediaType(
+        old: JsonObject,
+        new: JsonObject,
+        direction: Direction,
+        pointer: String,
+    ) {
+        if (external(old, new, pointer)) return
+        schema(old, new, "schema", direction, pointer)
+        // OpenAPI 3.2: the schema of each item of a sequential media type.
+        schema(old, new, "itemSchema", direction, pointer)
+        for (keyword in ENCODINGS) {
+            if (old[keyword] != new[keyword]) {
+                collector.breaking("$pointer/$keyword", "'$keyword' changed and cannot be classified")
+            } else {
+                collector.uncompared(old[keyword], new[keyword], "$pointer/$keyword")
+            }
+        }
+    }
+
+    private fun schema(
+        old: JsonObject,
+        new: JsonObject,
+        keyword: String,
+        direction: Direction,
+        pointer: String,
+    ) {
+        if (keyword !in old && keyword !in new) return
+        collector.add(schemas.compare(old[keyword], new[keyword], direction, "$pointer/$keyword"))
+    }
+
+    /** A part that another document defines is never opened, so any difference around it counts as breaking. */
+    private fun external(
+        old: JsonObject,
+        new: JsonObject,
+        pointer: String,
+    ): Boolean {
+        val refers = listOf(old, new).any { (it["\$ref"] as? JsonPrimitive)?.isString == true }
+        if (refers && old != new) collector.breaking(pointer, "refers outside the document and cannot be compared")
+        return refers
+    }
+
+    private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
+
+    private companion object {
+        private val METHODS = listOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
+        private val ENCODINGS = listOf("encoding", "itemEncoding", "prefixEncoding")
+    }
+}
