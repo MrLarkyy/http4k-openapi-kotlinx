@@ -169,9 +169,13 @@ defined once. `required` lists the properties in declaration order.
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.
 - `withoutDefault` names the concrete class; an unknown serial name, or that of a sealed or open base, has no effect.
-  It also leaves out every `default` that holds an object of that class, such as that of `val item: Item = Item()`,
-  also inside a list, a map or a subclass of a sealed or open hierarchy. The contents of an overridden type are not
-  read, so its default is written as it is. The example of a body is published as given, with every value in it.
+  It also leaves out every `default` that holds a value of that class, such as that of `val item: Item = Item()`,
+  also inside a list, a map, a value class or a subclass of a sealed or open hierarchy.
+- Once `withoutDefault` is used, a `default` whose contents the descriptors do not tell is left out as well: one with a
+  value of a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, or
+  of a type argument that the compiler drops, or with JSON that differs from its descriptor. A serializer that writes
+  the value into a string of its own is not recognised. The example of a body is published as given, with every value
+  in it.
 - A contextual serializer always needs a [schema override](#schema-overrides). A custom serializer needs none when its
   descriptor says what it writes, such as `PrimitiveKind.STRING` for a string.
 - The JSON that an example is written as must have the JSON types of its schema. A serializer that writes, say, a string
@@ -195,10 +199,11 @@ defined once. `required` lists the properties in declaration order.
 - Limitation: a type argument that the Kotlin compiler drops is the schema `{}`, which accepts any JSON. Some versions
   (2.4.21, but not 2.5.0) describe `T` as `kotlin.Unit` in a `Result<T>` inside another generic class, such as
   `Envelope<T>(val result: Result<T>)`, and below the first level of a recursive `Tree<T>`. The schemas of
-  `Envelope<Int>` and `Envelope<String>` are then one. An example with such a value has no `default`s, as
-  kotlinx.serialization cannot read it back. A property that really is a `Unit` is `{}` too. On Kotlin 2.2.0, a
-  `List`, `Map` or generic class of `Result<T>` inside a generic class, and a recursive `Tree<T>`, do not work:
-  kotlinx.serialization itself fails to encode them.
+  `Envelope<Int>` and `Envelope<String>` are then one. kotlinx.serialization cannot read such a
+  value back, so an example that contains one has `default`s only for a class whose optional properties hold every such
+  value in it. A property that really is a `Unit` is `{}` too. On Kotlin 2.2.0, a `List`, `Map` or generic class of
+  `Result<T>` inside a generic class, and a recursive `Tree<T>`, do not work: kotlinx.serialization itself fails to
+  encode them.
 - A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
   called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
   keep their names. An id that equals the name of another schema, such as a serial name that several classes share,

@@ -102,10 +102,12 @@ import java.util.concurrent.ConcurrentHashMap
  * out with [SchemaOverrides.Builder.withoutDefault] or [SchemaOverrides.Builder.withoutDefaults].
  *
  * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
- * base, has no effect. It also leaves out every `default` that holds an object of that class, such as that of a
- * property `val item: Item = Item()`, also inside a list, a map or a subclass of a sealed or open hierarchy. The
- * contents of an overridden type are not read, so its default is written as it is. The example of a body is published
- * as given, with every value in it.
+ * base, has no effect. It also leaves out every `default` that holds a value of that class, such as that of a
+ * property `val item: Item = Item()`, also inside a list, a map, a value class or a subclass of a sealed or open
+ * hierarchy. Where the descriptors do not tell what a `default` holds, it is left out as well: one with a value of a
+ * contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
+ * argument described as `kotlin.Unit`, or with JSON that differs from its descriptor. A serializer that writes such a
+ * value into a string of its own is not recognised. The example of a body is published as given, with every value in it.
  *
  * The JSON that the example is written as must have the JSON types of its schema, such as a string where the schema
  * says `string`; otherwise rendering fails with an [IllegalArgumentException] naming the path, as a serializer that
@@ -166,7 +168,7 @@ public class KotlinxApiRenderer
             )
         private val defaultValues = DefaultValues(json.json, limits.maxDepth, overrides)
         private val resolver = ElementResolver(limits.maxDepth, overrides)
-        private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json))
+        private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json), resolver)
         private val exampleCheck = ExampleCheck(limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
@@ -363,7 +365,7 @@ public class KotlinxApiRenderer
                     // A class over its limits has no defaults at all, so it does not matter which example came first.
                     ?: schema.definitions.keys.associateWith { emptyMap() }
             defaults.forEach { (name, values) ->
-                registry.registerDefaults(documentName(name), omittedDefaults.without(schema, name, values))
+                registry.registerDefaults(documentName(name), omittedDefaults.without(schema.definitions.getValue(name), values))
             }
         }
     }
