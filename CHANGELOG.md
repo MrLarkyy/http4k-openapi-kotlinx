@@ -26,8 +26,8 @@ and Security. Entries are written for users of the library and name every breaki
 - In `filters` (not published yet): `ConditionalRequestFilter` answers `If-None-Match` and `If-Match` preconditions
   (RFC 9110) with 304 or 412; a write with a precondition that does not hold does not reach the handler.
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
-- Both artifacts come with a sources jar and a Javadoc jar. The Javadoc jar holds the README; the KDoc is in the
-  sources jar.
+- `http4k-openapi-kotlinx` and `http4k-openapi-kotlinx-core` come with a sources jar and a Javadoc jar. The Javadoc
+  jar holds the README; the KDoc is in the sources jar.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. Use one renderer per contract.
   - Classes and objects with primitive (with `format`), enum, nested class (as `$ref`) and sealed or open polymorphic
@@ -50,7 +50,7 @@ and Security. Entries are written for users of the library and name every breaki
   - Two different schemas with one name fail with an `IllegalStateException` when at least one of them comes from this
     renderer. Examples without a class or object descriptor, such as JSON elements, are rendered by http4k.
 - Gradle build skeleton with the `core` and `http4k` library modules and a `tests` module, published as
-  `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx` (0.1.0-SNAPSHOT).
+  `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx`.
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
   tested against the lowest, current and newest versions.
 - Gradle plugin `io.github.mrlarkyy.http4k-openapi` (Gradle 9.0 and newer, not published yet): the `generateOpenApi`

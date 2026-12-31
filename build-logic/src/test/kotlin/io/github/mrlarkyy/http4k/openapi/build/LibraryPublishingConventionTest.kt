@@ -78,10 +78,43 @@ class LibraryPublishingConventionTest {
 
     @Test
     fun `publishing with an unusable key in the environment fails`() {
-        val failure = publisher(environment = mapOf("SIGNING_KEY" to "not a key")).buildAndFail()
+        val failure = publisher(environment = signing("not a key")).buildAndFail()
 
         assertContains(failure.output, "signMavenPublication")
-        assertContains(failure.output, "PGP")
+        assertContains(failure.output, "Could not read PGP secret key")
+    }
+
+    @Test
+    fun `publishing with an empty key in the environment fails`() {
+        val failure = publisher(environment = signing("")).buildAndFail()
+
+        assertContains(failure.output, "signMavenPublication")
+        assertContains(failure.output, "Could not read PGP secret key")
+    }
+
+    @Test
+    fun `a project that applies only the publishing convention publishes a complete publication`() {
+        applyPublishingOnly()
+
+        publisher().build()
+
+        val published = File(root, "build/release-repository/probe/group/probe/1.0.0")
+        assertContains(entries(File(published, "probe-1.0.0-sources.jar")), "Probe.kt")
+        assertContains(entries(File(published, "probe-1.0.0-javadoc.jar")), "README.md")
+        assertEquals(
+            "https://github.com/MrLarkyy/http4k-openapi-kotlinx",
+            text(File(published, "probe-1.0.0.pom"), "/project/url"),
+        )
+    }
+
+    @Test
+    fun `a project that applies only the publishing convention signs the publication it declares`() {
+        applyPublishingOnly()
+
+        val failure = publisher(environment = signing("not a key")).buildAndFail()
+
+        assertContains(failure.output, "signMavenPublication")
+        assertContains(failure.output, "Could not read PGP secret key")
     }
 
     @Test
@@ -92,6 +125,19 @@ class LibraryPublishingConventionTest {
         assertContains(published.toList(), "probe-1.0.0.pom")
         assertEquals(emptyList(), published.filter { it.endsWith(".asc") })
     }
+
+    private fun applyPublishingOnly() {
+        File(root, "build.gradle").writeText(
+            """
+            plugins { id 'h4oa.publishing' }
+            group = 'probe.group'
+            version = '1.0.0'
+            publishing.publications.create('maven', MavenPublication) { from components.java }
+            """.trimIndent(),
+        )
+    }
+
+    private fun signing(key: String) = mapOf("SIGNING_KEY" to key, "SIGNING_PASSWORD" to "secret")
 
     private fun publisher(
         vararg arguments: String,

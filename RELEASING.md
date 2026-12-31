@@ -9,14 +9,20 @@ Maven Central, and nothing else. `http4k-api-extras` (module `filters`) joins on
 
 - The `io.github.mrlarkyy` namespace is verified in the [Central Portal](https://central.sonatype.com/).
 - A PGP key whose public part is on a key server that Central reads, such as `keyserver.ubuntu.com`.
+- Before the first publish, the content of the `core` artifact is settled. The module has no classes yet, so it would
+  ship as an empty jar, and a published version cannot be replaced.
 
 ## Steps
 
-1. Open the release pull request and set `version` in `gradle.properties` to `0.1.0`. Find the other places with
-   `git grep -nF 0.1.0-SNAPSHOT` (the status and install text of the README, `samples/kotlin`, `release-check` and
-   the changelog) and set them too. Remove the README paragraph about `publishToMavenLocal`.
-2. In the same pull request, turn Unreleased in `CHANGELOG.md` into `## [0.1.0] - <date of publishing>`, add a new
-   empty Unreleased section above it and update the links at the end:
+1. Open the release pull request and set `version` in `gradle.properties` to `0.1.0`. The status and install text of
+   the README, `samples/kotlin` and `release-check` still name the previous version: `0.1.0-SNAPSHOT` before the first
+   release, afterwards the version of the last `v*` tag. Find these places with
+   `git grep -nF <previous version> -- README.md samples release-check` and set them to `0.1.0` too. For the first
+   release, also remove from the README that no artifact is on Maven Central and the paragraph about
+   `publishToMavenLocal`.
+2. In the same pull request, turn Unreleased in `CHANGELOG.md` into `## [0.1.0] - <date of publishing>` and add a new
+   Unreleased section above it. Entries about modules that are not published (`filters` and the Gradle plugin, marked
+   "not published yet") stay in the new Unreleased section. Update the links at the end:
 
    ```markdown
    [Unreleased]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/compare/v0.1.0...HEAD
@@ -40,11 +46,12 @@ Maven Central, and nothing else. `http4k-api-extras` (module `filters`) joins on
    read -rs SIGNING_PASSWORD && export SIGNING_PASSWORD
    ```
 
-6. Publish both libraries to `build/release-repository`. Name the two modules, so that no other module is published:
+6. Publish both libraries to `build/release-repository`. Name the two modules, so that no other module is published;
+   `--no-daemon` keeps the key out of a Gradle process that outlives the command:
 
    ```bash
    rm -rf build/release-repository
-   ./gradlew --no-configuration-cache \
+   ./gradlew --no-daemon --no-configuration-cache \
        :core:publishAllPublicationsToReleaseRepository \
        :http4k:publishAllPublicationsToReleaseRepository
    unset SIGNING_KEY SIGNING_PASSWORD
@@ -69,4 +76,6 @@ Maven Central, and nothing else. `http4k-api-extras` (module `filters`) joins on
 9. Upload `build/release-bundle.zip` in the Central Portal and wait for the state `VALIDATED`. Then, in this order:
    tag the commit `v0.1.0` and push the tag, press Publish in the Portal, and create the GitHub release from the
    changelog entry. A published version cannot be replaced or removed; a mistake needs a new version.
-10. Open a follow-up pull request that sets the next `-SNAPSHOT` version in the places of step 1.
+10. Open a follow-up pull request that sets `version` in `gradle.properties` to the next `-SNAPSHOT`, and change
+    nothing else: the README, `samples/kotlin` and `release-check` keep naming the released version. The samples in
+    this build use the working tree whatever version they name.
