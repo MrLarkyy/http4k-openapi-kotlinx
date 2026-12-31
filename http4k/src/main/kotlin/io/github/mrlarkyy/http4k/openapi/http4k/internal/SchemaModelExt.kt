@@ -70,9 +70,17 @@ internal fun JsonElement.withRenamedRefs(
                             JsonObject(value.mapValues { (_, property) -> property.withRenamedRefs(refs, true) })
                         }
 
-                        isData(key, inSchema) -> value
-                        inSchema && key == "\$ref" && value is JsonPrimitive -> refs[value.content]?.let(::JsonPrimitive) ?: value
-                        else -> value.withRenamedRefs(refs, inSchema || key == "schema")
+                        isData(key, inSchema) -> {
+                            value
+                        }
+
+                        inSchema && key == "\$ref" && value is JsonPrimitive -> {
+                            refs[value.content]?.let(::JsonPrimitive) ?: value
+                        }
+
+                        else -> {
+                            value.withRenamedRefs(refs, inSchema || key == "schema")
+                        }
                     }
                 },
             )
