@@ -82,6 +82,8 @@ and Security. Entries are written for users of the library and name every breaki
   changed `encoding`, also behind a `$ref`; and a changed list that holds a parameter or a server URL twice.
   Limitation: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it can alter
   which branch a value matches, so a branch widened until it overlaps another one can be listed as compatible.
+  Limitation: in a union of several schemas, any change of what a branch without a `$ref` accepts or declares fails,
+  also a harmless one such as an added optional property, because it is read as one branch removed and another added.
   Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
   or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document

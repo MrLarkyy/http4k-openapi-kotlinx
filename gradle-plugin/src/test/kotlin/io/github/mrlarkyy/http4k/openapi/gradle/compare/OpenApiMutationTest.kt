@@ -364,7 +364,11 @@ class OpenApiMutationTest {
     ): Set<String> =
         when {
             direction == Direction.REQUEST -> {
-                setOf("add a required property and remove required")
+                setOf(
+                    "add a required property and remove required",
+                    // The type is the one that a member of the removed allOf had.
+                    "add type and remove allOf",
+                )
             }
 
             version == "3.1" -> {
@@ -373,12 +377,15 @@ class OpenApiMutationTest {
                     "accept null in the type and add const",
                     "accept null in the type and add enum",
                     "remove \$ref and add type",
+                    "remove \$ref and add allOf",
+                    "remove type and add allOf",
                     "remove const and add enum",
                 )
             }
 
             else -> {
-                setOf("remove \$ref and add type")
+                // The added allOf has a member with the removed type, or with the one that the reference led to.
+                setOf("remove \$ref and add type", "remove \$ref and add allOf", "remove type and add allOf")
             }
         }
 

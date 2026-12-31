@@ -61,6 +61,18 @@ internal data class SchemaShape(
     val saysNothing: Boolean get() = this == ANY && !written.anyProperties
 
     /**
+     * This schema as an `allOf` when [other] has one to compare with its members: the one that it was written as, or one
+     * of itself when it is a member that [other], which consists of nothing else, has too.
+     */
+    fun alongside(other: SchemaShape): SchemaShape =
+        when {
+            allOf.isNotEmpty() || other.allOf.isEmpty() -> this
+            written.onlyMemberOf != null -> written.onlyMemberOf
+            other.copy(allOf = emptyList()) == ANY && this in other.allOf -> SchemaShape(allOf = listOf(this))
+            else -> this
+        }
+
+    /**
      * This schema, whose keywords stand next to a `$ref`, joined with the [target] of that reference. Both apply, so a
      * keyword that both sides set differently is not reduced to one of them but listed in [conflicts]. Whether the result
      * accepts null is not set, because it depends on every reference on the way, see [NullAcceptance].
@@ -380,7 +392,12 @@ internal data class SchemaShape(
                     ?.besideNull(
                         orNull = shape.written.orNull || shape.written.anyOfNull,
                         eitherNull = shape.written.oneOfNulls == 1 && !shape.written.orNull,
-                    )?.let { it.copy(anyProperties = it.anyProperties || shape.written.anyProperties) }
+                    )?.let {
+                        it.copy(
+                            anyProperties = it.anyProperties || shape.written.anyProperties,
+                            onlyMemberOf = shape.takeIf { shape.allOf.isNotEmpty() },
+                        )
+                    }
                     ?: shape.written
             return result.copy(nullable = (accepted || result.nullable) && result.restrictsNull, written = written)
         }

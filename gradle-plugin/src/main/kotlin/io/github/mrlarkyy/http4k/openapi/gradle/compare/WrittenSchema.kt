@@ -23,6 +23,8 @@ internal data class WrittenSchema(
     val anyItems: Boolean = false,
     /** Whether `additionalProperties` accepts everything, which the shape leaves out. */
     val anyProperties: Boolean = false,
+    /** The `allOf` of one member that the schema stands for; `null` when it was not written as one. */
+    val onlyMemberOf: SchemaShape? = null,
 ) {
     /**
      * This schema as the only other branch of a union with null: of an `anyOf` when [orNull], of a `oneOf` around that

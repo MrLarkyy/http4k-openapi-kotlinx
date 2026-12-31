@@ -98,8 +98,14 @@ internal class SchemaParts(
                 ofProperties = ofProperties > if (part.ofProperties) 1 else 0,
                 hasItems = withItems > if (part.hasItems) 1 else 0,
             )
-        } || unions.any { (before, current) -> movedInUnion(before, current, after) }
+        } || (!isSelected(old, new) && unions.any { (before, current) -> movedInUnion(before, current, after) })
     }
+
+    /** Whether a `discriminator` tells which branch a value is for, so that one branch says nothing of another's values. */
+    private fun isSelected(
+        old: SchemaShape,
+        new: SchemaShape,
+    ): Boolean = old.discriminator != null && new.discriminator != null
 
     /** Whether a branch of a union now speaks of what a removed one did; that two of them do so at once is common. */
     private fun movedInUnion(

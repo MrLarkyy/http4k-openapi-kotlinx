@@ -120,6 +120,11 @@ internal class SchemaComparison(
         fun compare(
             old: SchemaShape,
             new: SchemaShape,
+        ) = aligned(old.alongside(new), new.alongside(old))
+
+        private fun aligned(
+            old: SchemaShape,
+            new: SchemaShape,
         ) {
             if (!strict && isEntangled(old, new)) {
                 Comparison(verdict, direction, pointer, depth, open, strict = true).compare(old, new)
