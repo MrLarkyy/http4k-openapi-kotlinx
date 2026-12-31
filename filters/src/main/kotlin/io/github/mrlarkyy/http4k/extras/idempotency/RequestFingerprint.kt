@@ -13,6 +13,11 @@ internal object RequestFingerprint {
     ): String =
         sha256(
             request.method.name.toByteArray(),
+            // An absolute request target wins over the Host header.
+            request.uri.authority
+                .ifEmpty { request.header("host").orEmpty() }
+                .lowercase()
+                .toByteArray(),
             request.uri.path.toByteArray(),
             request.uri.query.toByteArray(),
             request.header("content-type").orEmpty().toByteArray(),

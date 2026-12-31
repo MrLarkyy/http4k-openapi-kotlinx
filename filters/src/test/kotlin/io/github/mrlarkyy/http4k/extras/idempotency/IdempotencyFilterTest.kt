@@ -82,6 +82,32 @@ class IdempotencyFilterTest {
     }
 
     @Test
+    fun `a key used on another host is unprocessable`() {
+        val byHeader = app { Response(Status.OK) }
+        val byUri = app { Response(Status.OK) }
+        byHeader(post().header("host", "a.example"))
+        byUri(post(path = "http://a.example/items").header("host", "proxy"))
+
+        val otherHeader = byHeader(post().header("host", "b.example"))
+        val otherUri = byUri(post(path = "http://b.example/items").header("host", "proxy"))
+
+        assertEquals(Status.UNPROCESSABLE_ENTITY, otherHeader.status)
+        assertEquals(Status.UNPROCESSABLE_ENTITY, otherUri.status)
+        assertEquals(2, runs.get())
+    }
+
+    @Test
+    fun `a host written in another case gets the stored response`() {
+        val app = app { Response(Status.OK).body("item ${runs.get()}") }
+        app(post().header("host", "a.example"))
+
+        val repeat = app(post().header("host", "A.Example"))
+
+        assertEquals("item 1", repeat.bodyString())
+        assertEquals(1, runs.get())
+    }
+
+    @Test
     fun `an invalid or repeated key is rejected without being echoed`() {
         val app = app { Response(Status.OK) }
         val invalid = listOf("", "\"\"", "x".repeat(256), "with space", "kľúč", "a\"b", "a\\b")

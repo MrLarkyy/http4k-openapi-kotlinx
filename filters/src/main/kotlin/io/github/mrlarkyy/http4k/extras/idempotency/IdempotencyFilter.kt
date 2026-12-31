@@ -18,7 +18,7 @@ import java.nio.ByteBuffer
  *
  * - 400 for an invalid or repeated header, or a missing one if [IdempotencyOptions.required]
  * - 413 for a request body above [IdempotencyOptions.maxRequestBytes]
- * - 422 when the key was used for another method, path, query, content type or body
+ * - 422 when the key was used for another method, host, path, query, content type or body
  * - 409 with `Retry-After` while the first request is running
  * - 409 without `Retry-After` when the first response was too large to keep
  * - 503 when the store is full of running requests
@@ -30,6 +30,9 @@ import java.nio.ByteBuffer
  *     .then(IdempotencyFilter(clientOf = { principal(it) }))
  *     .then(handler)
  * ```
+ *
+ * Anything else the response depends on belongs into `clientOf`, such as a tenant header, or the
+ * `X-Forwarded-Host` of a proxy that rewrites `Host`.
  *
  * Place it after authentication and rate limiting; it works inside and outside a `ProblemDetailsFilter`. A handler
  * that throws or returns a response that is not storable frees the key, so effects it had before can happen again on a
