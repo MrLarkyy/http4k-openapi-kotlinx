@@ -21,10 +21,10 @@ public data class Order(
 ) {
     init {
         require(lines.size in 1..MAX_LINES) {
-            "Order ${id.value} must have 1 to $MAX_LINES lines, had ${lines.size}"
+            "An order must have 1 to $MAX_LINES lines, had ${lines.size}"
         }
         require(lines.all { it.unitPrice.currency == lines.first().unitPrice.currency }) {
-            "Order ${id.value} must use one currency"
+            "An order must use one currency"
         }
     }
 

@@ -12,6 +12,13 @@ public interface OrderRepository {
      */
     public fun load(id: OrderId): Order?
 
+    /**
+     * The order [id] for reading, or `null` if there is none.
+     *
+     * Takes no lock and so does not wait for a transaction that holds one. Use [load] to change the order.
+     */
+    public fun find(id: OrderId): Order?
+
     /** Stores a new order. */
     public fun add(order: Order)
 

@@ -9,6 +9,7 @@ import io.github.mrlarkyy.http4k.openapi.reference.domain.order.OrderStatus
 import io.github.mrlarkyy.http4k.openapi.reference.domain.port.OrderRepository
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.Tables.ORDERS
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.Tables.ORDER_LINE
+import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.tables.records.OrdersRecord
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import java.util.Currency
@@ -16,22 +17,22 @@ import java.util.Currency
 internal class JooqOrderRepository(
     private val context: DSLContext,
 ) : OrderRepository {
-    override fun load(id: OrderId): Order? {
-        val order =
-            context
-                .selectFrom(ORDERS)
-                .where(ORDERS.ID.eq(id.value))
-                .forUpdate()
-                .fetchOne() ?: return null
-        val currency = Currency.getInstance(order.currency)
+    override fun load(id: OrderId): Order? = select(id).forUpdate().fetchOne()?.let(::toOrder)
+
+    override fun find(id: OrderId): Order? = select(id).fetchOne()?.let(::toOrder)
+
+    private fun select(id: OrderId) = context.selectFrom(ORDERS).where(ORDERS.ID.eq(id.value))
+
+    private fun toOrder(row: OrdersRecord): Order {
+        val currency = Currency.getInstance(row.currency)
         val lines =
             context
                 .selectFrom(ORDER_LINE)
-                .where(ORDER_LINE.ORDER_ID.eq(id.value))
+                .where(ORDER_LINE.ORDER_ID.eq(row.id))
                 .orderBy(ORDER_LINE.POSITION)
                 .fetch()
                 .map { OrderLine(it.sku, it.quantity, Money(it.unitPriceMinor, currency)) }
-        return Order(id, CustomerId(order.customerId), lines, OrderStatus.valueOf(order.status))
+        return Order(OrderId(row.id), CustomerId(row.customerId), lines, OrderStatus.valueOf(row.status))
     }
 
     override fun add(order: Order) {
