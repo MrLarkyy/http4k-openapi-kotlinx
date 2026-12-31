@@ -18,10 +18,7 @@ import io.github.mrlarkyy.http4k.openapi.reference.persistence.JooqTransactor
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.OutboxStore
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.instrumentation.jdbc.datasource.JdbcTelemetry
-import org.eclipse.jetty.server.ServerConnector
 import org.http4k.server.Http4kServer
-import org.http4k.server.Jetty
-import org.http4k.server.asServer
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -126,15 +123,7 @@ public class ReferenceApplication(
                 FindPayment(transactor),
                 openTelemetry = openTelemetry,
             )
-        val server =
-            api.asServer(
-                Jetty(config.httpPort, { jetty ->
-                    ServerConnector(jetty).apply {
-                        host = config.httpHost
-                        port = config.httpPort
-                    }
-                }),
-            )
+        val server = jettyServer(api, config.httpHost, config.httpPort)
         shutdown.add("HTTP server") { server.stop() }
         return server.start()
     }
