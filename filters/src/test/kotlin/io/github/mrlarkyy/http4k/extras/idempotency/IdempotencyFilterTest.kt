@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.extras.idempotency
 
+import io.github.mrlarkyy.http4k.extras.problem.ProblemDetailsFilter
 import org.http4k.core.Body
 import org.http4k.core.HttpHandler
 import org.http4k.core.Method
@@ -8,6 +9,8 @@ import org.http4k.core.Response
 import org.http4k.core.Status
 import org.http4k.core.then
 import java.io.BufferedInputStream
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -18,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class IdempotencyFilterTest {
@@ -221,6 +225,115 @@ class IdempotencyFilterTest {
         assertEquals(0, runs.get())
     }
 
+    @Test
+    fun `a request stream that breaks partway fails instead of reaching the handler truncated`() {
+        val app = app { Response(Status.OK) }
+
+        val failure = assertFailsWith<IOException> { app(post().body(Body(breakingStream()))) }
+
+        assertEquals("broken", failure.message)
+        assertEquals(0, runs.get())
+    }
+
+    @Test
+    fun `a response stream that breaks partway fails instead of being stored truncated`() {
+        val app = app { Response(Status.OK).body(Body(breakingStream())) }
+
+        assertFailsWith<IOException> { app(post()) }
+        assertFailsWith<IOException> { app(post()) }
+
+        assertEquals(2, runs.get())
+    }
+
+    @Test
+    fun `a stream read to its end is closed`() {
+        val requestStream = CloseRecordingStream("payload")
+        val responseStream = CloseRecordingStream("answer")
+        val app = app { Response(Status.OK).body(Body(responseStream)) }
+
+        app(post().body(Body(requestStream)))
+
+        assertEquals(listOf(true, true), listOf(requestStream.closed, responseStream.closed))
+    }
+
+    @Test
+    fun `a store full of running requests is unavailable`() {
+        val store = InMemoryIdempotencyStore(maxEntries = 1)
+        store.claim("other", "f", Duration.ofMinutes(1))
+
+        val response = app(store = store) { Response(Status.OK) }(post())
+
+        assertEquals(Status.SERVICE_UNAVAILABLE, response.status)
+        assertEquals(0, runs.get())
+    }
+
+    @Test
+    fun `a store that fails to complete leaves the key claimed`() {
+        val store =
+            object : IdempotencyStore by InMemoryIdempotencyStore() {
+                override fun complete(
+                    key: String,
+                    claimId: String,
+                    response: StoredResponse,
+                    keepFor: Duration,
+                ): Unit = throw IOException("store down")
+            }
+        val app = app(store = store) { Response(Status.OK) }
+
+        assertFailsWith<IOException> { app(post()) }
+
+        assertEquals(Status.CONFLICT, app(post()).status)
+        assertEquals(1, runs.get())
+    }
+
+    @Test
+    fun `a failing release is added to the failure of the handler`() {
+        val releaseFailure = IOException("store down")
+        val store =
+            object : IdempotencyStore by InMemoryIdempotencyStore() {
+                override fun release(
+                    key: String,
+                    claimId: String,
+                ): Unit = throw releaseFailure
+            }
+        val app = app(store = store) { error("handler") }
+
+        val failure = assertFailsWith<IllegalStateException> { app(post()) }
+
+        assertContentEquals(arrayOf<Throwable>(releaseFailure), failure.suppressed)
+    }
+
+    @Test
+    fun `an error in the handler propagates through problem details and frees the key`() {
+        val app =
+            ProblemDetailsFilter().then(
+                app {
+                    if (runs.get() == 1) throw AssertionError("broken")
+                    Response(Status.OK)
+                },
+            )
+
+        assertFailsWith<AssertionError> { app(post()) }
+
+        assertEquals(Status.OK, app(post()).status)
+    }
+
+    @Test
+    fun `an option out of range is rejected`() {
+        val invalid =
+            listOf<() -> Any>(
+                { IdempotencyOptions(maxKeyLength = 0) },
+                { IdempotencyOptions(maxRequestBytes = Int.MAX_VALUE) },
+                { IdempotencyOptions(maxResponseBytes = 0) },
+                { IdempotencyOptions(claimFor = Duration.ZERO) },
+                { IdempotencyOptions(keepFor = Duration.ofSeconds(-1)) },
+                { InMemoryIdempotencyStore(maxEntries = 0) },
+                { InMemoryIdempotencyStore(maxBytes = 0) },
+            )
+
+        invalid.map { assertFailsWith<IllegalArgumentException> { it() } }
+    }
+
     // Real threads on purpose; the latch holds the handler until every other caller has been answered.
     @Test
     fun `parallel callers run the handler once`() {
@@ -258,4 +371,35 @@ class IdempotencyFilterTest {
 
     // Like a server stream: reading it again after it was closed fails.
     private fun closingStream(content: String): InputStream = BufferedInputStream(content.byteInputStream())
+
+    // Delivers one chunk, fails once and then carries on, so that the lost chunk would go unnoticed.
+    private fun breakingStream(): InputStream =
+        object : InputStream() {
+            private var reads = 0
+
+            override fun read(): Int = throw UnsupportedOperationException()
+
+            override fun read(
+                buffer: ByteArray,
+                offset: Int,
+                length: Int,
+            ): Int =
+                when (++reads) {
+                    1 -> "first-".toByteArray().also { it.copyInto(buffer, offset) }.size
+                    2 -> throw IOException("broken")
+                    3 -> "second".toByteArray().also { it.copyInto(buffer, offset) }.size
+                    else -> -1
+                }
+        }
+
+    private class CloseRecordingStream(
+        content: String,
+    ) : FilterInputStream(content.byteInputStream()) {
+        var closed = false
+
+        override fun close() {
+            closed = true
+            super.close()
+        }
+    }
 }

@@ -69,6 +69,18 @@ class InMemoryIdempotencyStoreTest {
         assertEquals("second", assertIs<ClaimResult.InProgress>(store.claim("a", "third", minute)).fingerprint)
     }
 
+    @Test
+    fun `a duration beyond the end of time never expires`() {
+        val store = InMemoryIdempotencyStore(clock = MutableClock())
+        val forever = Duration.ofSeconds(Long.MAX_VALUE)
+        val claim = assertIs<ClaimResult.Claimed>(store.claim("a", "f", forever))
+        assertIs<ClaimResult.InProgress>(store.claim("a", "f", minute))
+
+        store.complete("a", claim.claimId, response("kept"), forever)
+
+        assertEquals("kept", store.storedBody("a"))
+    }
+
     private fun response(
         body: String,
         headers: List<Pair<String, String?>> = emptyList(),

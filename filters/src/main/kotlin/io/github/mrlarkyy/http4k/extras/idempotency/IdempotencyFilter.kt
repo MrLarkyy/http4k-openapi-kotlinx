@@ -24,7 +24,11 @@ import java.nio.ByteBuffer
  * - 503 when the store is full of running requests
  *
  * ```kotlin
- * val app = IdempotencyFilter(clientOf = { it.header("x-client-id").orEmpty() }).then(handler)
+ * // `principal` reads what your authentication filter established and fails when there is none. A header the caller
+ * // chooses is not an identity: it would let one client read the stored responses of another.
+ * val app = authentication
+ *     .then(IdempotencyFilter(clientOf = { principal(it) }))
+ *     .then(handler)
  * ```
  *
  * Place it after authentication and rate limiting; it works inside and outside a `ProblemDetailsFilter`. A handler

@@ -30,6 +30,10 @@ public interface IdempotencyStore {
     /**
      * Stores [response] for [keepFor], if [claimId] is still the current claim of [key]; does nothing otherwise.
      * A store may keep a response without its body and headers (`body = null`) when it is too large.
+     *
+     * If this throws, [IdempotencyFilter] does not release the claim, because the handler has already run: the caller
+     * gets the error instead of the response, and repeats are answered as still running until the claim expires. After
+     * that a repeat runs the handler again.
      */
     public fun complete(
         key: String,

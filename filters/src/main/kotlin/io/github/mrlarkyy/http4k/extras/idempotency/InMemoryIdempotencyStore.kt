@@ -113,7 +113,8 @@ public class InMemoryIdempotencyStore(
         now: Instant,
         duration: Duration,
     ): Instant {
-        val expiresAt = now.plus(duration)
+        // A duration that reaches past the last instant means "never expires".
+        val expiresAt = if (duration < Duration.between(now, Instant.MAX)) now.plus(duration) else Instant.MAX
         if (expiresAt < earliestExpiry) earliestExpiry = expiresAt
         return expiresAt
     }
