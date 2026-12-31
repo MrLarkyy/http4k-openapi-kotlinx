@@ -65,7 +65,14 @@ public class SchemaOverrides private constructor(
             return this
         }
 
-        /** Leaves out the `default` of the property [property] of the class with the serial name [serialName]. */
+        /**
+         * Leaves out the `default` of the property [property] of the class with the serial name [serialName], and every
+         * `default` that holds an object of that class, also inside a list, a map or a subclass of a sealed or open
+         * hierarchy. The contents of an overridden type are not read. The example of a body is published as given.
+         *
+         * [serialName] is that of the concrete class; an unknown one, or that of a sealed or open base, has no effect.
+         * A class of that serial name without the property fails the rendering.
+         */
         public fun withoutDefault(
             serialName: String,
             property: String,

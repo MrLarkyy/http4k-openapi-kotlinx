@@ -168,6 +168,10 @@ defined once. `required` lists the properties in declaration order.
 - `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.
+- `withoutDefault` names the concrete class; an unknown serial name, or that of a sealed or open base, has no effect.
+  It also leaves out every `default` that holds an object of that class, such as that of `val item: Item = Item()`,
+  also inside a list, a map or a subclass of a sealed or open hierarchy. The contents of an overridden type are not
+  read, so its default is written as it is. The example of a body is published as given, with every value in it.
 - A contextual serializer always needs a [schema override](#schema-overrides). A custom serializer needs none when its
   descriptor says what it writes, such as `PrimitiveKind.STRING` for a string.
 - The JSON that an example is written as must have the JSON types of its schema. A serializer that writes, say, a string

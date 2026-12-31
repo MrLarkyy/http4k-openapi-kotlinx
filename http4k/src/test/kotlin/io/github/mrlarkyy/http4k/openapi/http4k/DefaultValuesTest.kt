@@ -159,6 +159,32 @@ class DefaultValuesTest {
     )
 
     @Serializable
+    @SerialName("Deployment")
+    data class Deployment(
+        val region: String = "eu-internal",
+        val zone: Int = 1,
+    )
+
+    @Serializable
+    sealed interface Target {
+        @Serializable
+        data class Cloud(
+            val on: Deployment = Deployment(),
+        ) : Target
+    }
+
+    @Serializable
+    @SerialName("Stack")
+    data class Stack(
+        val main: Deployment = Deployment(),
+        val all: List<Deployment> = listOf(Deployment()),
+        val named: Map<String, Deployment> = mapOf("a" to Deployment()),
+        val choice: Target = Target.Cloud(),
+        val none: List<Deployment> = emptyList(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
     data class Subscription(
         val plan: String,
         val seats: Int = 1,
@@ -1012,6 +1038,14 @@ class DefaultValuesTest {
         val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(FirstTwin(), null, null) }
 
         assertEquals("Twin: Twin has no property 'smae' whose default withoutDefault could leave out", failure.message)
+    }
+
+    @Test
+    fun `withoutDefault leaves out every default that holds an object of that class`() {
+        val overrides = SchemaOverrides.Builder().withoutDefault("Deployment", "region").build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        assertEquals(parse("""{"none":[],"fixed":7}"""), defaults(Stack(), "Stack", renderer))
     }
 
     /** The defaults in the schema called [type] of a document with [example], by property. */

@@ -9,6 +9,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.ElementResolver
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.ExampleCheck
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.OmittedDefaults
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.ProbedExamples
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
@@ -100,6 +101,12 @@ import java.util.concurrent.ConcurrentHashMap
  * document then shows the value of that moment, so keep secrets out of default arguments, or leave their `default`
  * out with [SchemaOverrides.Builder.withoutDefault] or [SchemaOverrides.Builder.withoutDefaults].
  *
+ * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
+ * base, has no effect. It also leaves out every `default` that holds an object of that class, such as that of a
+ * property `val item: Item = Item()`, also inside a list, a map or a subclass of a sealed or open hierarchy. The
+ * contents of an overridden type are not read, so its default is written as it is. The example of a body is published
+ * as given, with every value in it.
+ *
  * The JSON that the example is written as must have the JSON types of its schema, such as a string where the schema
  * says `string`; otherwise rendering fails with an [IllegalArgumentException] naming the path, as a serializer that
  * writes something else than its descriptor says would give a wrong schema.
@@ -159,6 +166,7 @@ public class KotlinxApiRenderer
             )
         private val defaultValues = DefaultValues(json.json, limits.maxDepth, overrides)
         private val resolver = ElementResolver(limits.maxDepth, overrides)
+        private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json))
         private val exampleCheck = ExampleCheck(limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
@@ -355,12 +363,7 @@ public class KotlinxApiRenderer
                     // A class over its limits has no defaults at all, so it does not matter which example came first.
                     ?: schema.definitions.keys.associateWith { emptyMap() }
             defaults.forEach { (name, values) ->
-                val serialName =
-                    schema.definitions
-                        .getValue(name)
-                        .descriptor.serialName
-                val omitted = overrides.omittedDefaults[serialName].orEmpty()
-                registry.registerDefaults(documentName(name), values - omitted)
+                registry.registerDefaults(documentName(name), omittedDefaults.without(schema, name, values))
             }
         }
     }
