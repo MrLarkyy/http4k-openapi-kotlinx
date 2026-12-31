@@ -1,5 +1,8 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaFixtures
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -9,9 +12,15 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import org.http4k.format.KotlinxSerialization
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -110,6 +119,41 @@ class SchemaLimitsTest {
         val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(SchemaFixtures.Marker, null, null) }
 
         assertContains(failure.message.orEmpty(), "Marker: more than 2 schema definitions")
+    }
+
+    // Real threads, as the defect is a race; repeated because one round rarely meets it.
+    @Test
+    fun `concurrent registrations never exceed the schema limit`() {
+        val threads = Executors.newFixedThreadPool(8)
+
+        val accepted =
+            try {
+                List(2000) { acceptedAtOnce(threads, names = 8, limit = 4) }
+            } finally {
+                threads.shutdown()
+            }
+
+        assertEquals(List(2000) { 4 }, accepted)
+    }
+
+    /** How many of [names] distinct registrations, started together, a registry with [limit] accepts. */
+    private fun acceptedAtOnce(
+        threads: ExecutorService,
+        names: Int,
+        limit: Int,
+    ): Int {
+        val equivalence = DescriptorEquivalence(PolymorphicDescriptors(Json), maxDepth = 32, maxDefinitions = limit)
+        val registry = DefinitionRegistry(limit, equivalence)
+        val start = CountDownLatch(1)
+        val registrations =
+            List(names) { index ->
+                threads.submit<Boolean> {
+                    start.await()
+                    runCatching { registry.registerDelegated("Name$index", JsonNull) }.isSuccess
+                }
+            }
+        start.countDown()
+        return registrations.count { it.get() }
     }
 
     @Test

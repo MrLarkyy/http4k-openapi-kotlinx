@@ -67,7 +67,7 @@ internal class ExampleLeaves(
         }
         if (present.isEmpty()) return leaves
         if (descriptor.isNullable) {
-            leaves += ExampleLeaf(path, listOf({ _ -> JsonNull }), finite = true, combines = false) { it is JsonNull }
+            leaves += ExampleLeaf(path, listOf({ _ -> JsonNull }), combines = false) { it is JsonNull }
         }
         leaves +=
             when (type.kind) {

@@ -57,7 +57,9 @@ import java.util.concurrent.ConcurrentHashMap
  * discriminator and subclasses, and are called after the element types of their subclasses, such as `Result_Int`.
  * A generic base of open polymorphism carries no type argument, so it is one schema. Inside another generic class, or
  * below the first level of a recursive type, some Kotlin versions drop the type argument of a generic sealed type and
- * describe it as `kotlin.Unit`; its values, like those of any `Unit` property, accept any JSON.
+ * describe it as `kotlin.Unit`; its values, like those of any `Unit` property, accept any JSON. On Kotlin 2.2.0, a
+ * list, map or generic class of such a type inside a generic class, and a recursive generic sealed type, do not work:
+ * kotlinx.serialization itself fails to encode them.
  *
  * A name given by `overrideDefinitionId` is never changed. When it renames a type that others refer back to, those
  * types refer to that name and are called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping`

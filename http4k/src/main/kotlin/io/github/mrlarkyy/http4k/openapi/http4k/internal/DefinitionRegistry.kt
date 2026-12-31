@@ -10,8 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
  * its descriptor reaches. Instantiations of one generic class get the names `Box`, `Box-2` and so on, in the order they
  * arrive; [DocumentNames] replaces those in the document.
  *
- * Safe for concurrent use without locking: the first schema registered under a name wins and every other thread
- * compares against it.
+ * Safe for concurrent use: the first schema registered under a name wins and every other thread compares against it.
+ * Only the registration of a new name takes a lock, so there are never more than [maxDefinitions] names.
  */
 internal class DefinitionRegistry(
     private val maxDefinitions: Int,
@@ -202,13 +202,18 @@ internal class DefinitionRegistry(
         name: String,
         candidate: SchemaOwner,
         root: String,
-    ): SchemaOwner? {
-        require(owners.size < maxDefinitions) {
-            "${SchemaNames.shorten(root)}: more than $maxDefinitions schema definitions are not supported, at " +
-                "'${SchemaNames.shorten(candidate.source)}'"
+    ): SchemaOwner? =
+        // Only new names come here; the count and the insert are one step, so the limit cannot be passed.
+        synchronized(owners) {
+            owners[name] ?: run {
+                require(owners.size < maxDefinitions) {
+                    "${SchemaNames.shorten(root)}: more than $maxDefinitions schema definitions are not supported, at " +
+                        "'${SchemaNames.shorten(candidate.source)}'"
+                }
+                owners[name] = candidate
+                null
+            }
         }
-        return owners.putIfAbsent(name, candidate)
-    }
 
     internal companion object {
         /** The source of schemas that http4k rendered instead of this library. */
