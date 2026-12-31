@@ -6,8 +6,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Tells which defaults of one object are constant. A default is kept only when every other value of the object moved
- * at least once in a decoding that was accepted, or has no other value, and the default never did.
+ * Tells which defaults of one object are constant. A default is kept only when it never moved, although every other
+ * value seen in the object was gone from its place in some decoding that was accepted and left something there, or has
+ * no other value.
  *
  * @param descriptor the class of the object.
  * @param example the object as the example has it.
@@ -47,11 +48,12 @@ internal class ConstantDefaults(
     private fun run(
         input: JsonObject,
         supplied: Set<String>,
-    ): JsonObject? {
+    ): DecodedObject? {
         val result = decode(input)
         if (budget.isSpent) kept.clear()
-        if (result != null) kept.entries.removeIf { (name, value) -> name !in supplied && result[name] != value }
-        return result
+        if (result == null) return null
+        kept.entries.removeIf { (name, value) -> name !in supplied && result[name] != value }
+        return DecodedObject(input, result)
     }
 
     /** Changes the leaves of element [index] one at a time. */
@@ -67,7 +69,7 @@ internal class ConstantDefaults(
         val shown = if (asGiven == base) null else run(asGiven, supplied)
 
         val found = leaves.of(descriptor, index, base)
-        val combined = varyEach(found, base, first, shown, supplied)
+        val combined = varyEach(found, DecodedObject(base, first), shown, supplied)
         if (combined != base) combined[name]?.let { changed[name] = it }
         if (found.none { it.absent }) return
         // A value put in an absent place may share a part with the default there, so its own leaves have to move too.
@@ -77,38 +79,43 @@ internal class ConstantDefaults(
             if (result == null) {
                 kept.keys.retainAll(supplied)
             } else {
-                varyEach(leaves.of(descriptor, index, input), input, result, null, supplied)
+                varyEach(leaves.of(descriptor, index, input), result, null, supplied)
             }
         }
     }
 
     /**
-     * Changes each of the [found] leaves of [base], which decodes to [unchanged], and drops the defaults not in
-     * [supplied] when one of them moves neither then nor in [shown]. Returns [base] with all of them changed.
+     * Changes each of the [found] leaves of the input of [unchanged] and drops the defaults not in [supplied] when a
+     * value of one of them is gone neither then nor in [shown]. Returns that input with all of the leaves changed.
      */
     private fun varyEach(
         found: List<ExampleLeaf>,
-        base: JsonObject,
-        unchanged: JsonObject,
-        shown: JsonObject?,
+        unchanged: DecodedObject,
+        shown: DecodedObject?,
         supplied: Set<String>,
     ): JsonObject {
-        fun moves(
+        val base = unchanged.input
+
+        fun goneWith(
             leaf: ExampleLeaf,
             variant: (JsonElement) -> JsonElement,
-        ): Boolean {
-            if (supplied.containsAll(kept.keys)) return false
+        ): Set<Any?> {
+            if (supplied.containsAll(kept.keys)) return emptySet()
             val input = leaf.change(base, variant) as JsonObject
-            if (input == base) return false
-            return run(input, supplied)?.let { leaf.differs(unchanged, it) } ?: false
+            if (input == base) return emptySet()
+            return run(input, supplied)?.let { leaf.gone(unchanged, it) }.orEmpty()
         }
 
         var combined: JsonElement = base
         for (leaf in found) {
-            val moving = leaf.variants.filter { moves(leaf, it) }
+            val gone = HashSet<Any?>()
+            // A variant may change only some of the items at the place, so all of them together have to reach each value.
+            val moving = leaf.variants.filter { variant -> goneWith(leaf, variant).also(gone::addAll).isNotEmpty() }
+            if (shown != null) gone.addAll(leaf.gone(unchanged, shown))
+            val seen = leaf.seen(unchanged)
             val hasNoOther = leaf.finite && leaf.variants.isEmpty()
-            val isSettled = hasNoOther || moving.isNotEmpty() || (shown != null && leaf.differs(unchanged, shown))
-            // Any other default may be computed from a value that did not move.
+            val isSettled = hasNoOther || (seen.isNotEmpty() && gone.containsAll(seen))
+            // Any other default may be computed from a value that never went away.
             if (!isSettled) kept.keys.retainAll(supplied)
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())
         }

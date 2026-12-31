@@ -2,6 +2,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -15,6 +16,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * @property combines whether the first change that works may be made together with those of all other leaves.
  * @property readable whether the place is known to be one thing; one that is not may differ only in a part of it.
  * @property absent whether a property is left out at the place, so that the JSON does not show the value it has.
+ * @property owns whether the leaf answers for a value that [observed] returns; the others belong to another leaf.
+ * @property observed the single values that one JSON value at the place shows; none when it has nothing of the kind.
  */
 internal class ExampleLeaf(
     private val path: List<Step>,
@@ -23,7 +26,8 @@ internal class ExampleLeaf(
     val combines: Boolean = true,
     private val readable: Boolean = true,
     val absent: Boolean = false,
-    private val observed: (JsonElement) -> Any? = { it },
+    private val owns: (Any?) -> Boolean = { true },
+    private val observed: (JsonElement) -> Collection<Any?> = { if (it is JsonNull) emptyList() else listOf(it) },
 ) {
     /** [root] with [variant] applied at the place of this leaf. */
     fun change(
@@ -31,16 +35,62 @@ internal class ExampleLeaf(
         variant: (JsonElement) -> JsonElement,
     ): JsonElement = replaced(root, 0, variant)
 
-    /** Whether [first] and [second] are known to differ in all that this leaf stands for; never when not [readable]. */
-    fun differs(
-        first: JsonElement,
-        second: JsonElement,
-    ): Boolean = readable && observe(first) != observe(second)
+    /** The different values at the place in [decoded] that this leaf answers for. */
+    fun seen(decoded: DecodedObject): Set<Any?> = observe(decoded).filterTo(HashSet()) { it === OMITTED || owns(it) }
 
-    private fun observe(root: JsonElement): List<Any?> {
-        val found = ArrayList<Any?>()
-        replaced(root, 0) { value -> value.also { found += observed(it) } }
+    /**
+     * Those of the values [seen] in [first] that are nowhere at the place in [second]. None when the place is not
+     * [readable] or has nothing in [second], because what replaces a missing value may equal it.
+     */
+    fun gone(
+        first: DecodedObject,
+        second: DecodedObject,
+    ): Set<Any?> {
+        if (!readable) return emptySet()
+        val left = observe(second)
+        if (left.all { it === OMITTED }) return emptySet()
+        return seen(first).filterTo(HashSet()) { it !in left }
+    }
+
+    private fun observe(decoded: DecodedObject): Set<Any?> {
+        val found = HashSet<Any?>()
+        collect(decoded.output, decoded.input, 0, found)
         return found
+    }
+
+    /** Adds what [value], which was decoded from [input] where that is known, shows at the place. */
+    private fun collect(
+        value: JsonElement,
+        input: JsonElement?,
+        depth: Int,
+        found: MutableSet<Any?>,
+    ) {
+        if (depth == path.size) {
+            found.addAll(observed(value))
+            return
+        }
+        when (val step = path[depth]) {
+            is Step.Property -> {
+                val given = (input as? JsonObject)?.get(step.name)
+                val written = (value as? JsonObject ?: return)[step.name]
+                // A property that is never encoded with its default is left out when the input gave it that default.
+                if (written == null && given != null) found.add(OMITTED)
+                collect(written ?: given ?: return, given, depth + 1, found)
+            }
+
+            is Step.Subclass -> {
+                if (step.matches(value)) collect(value, input, depth + 1, found)
+            }
+
+            Step.Each -> {
+                if (value is JsonArray) {
+                    val items = (input as? JsonArray)?.takeIf { it.size == value.size }
+                    value.forEachIndexed { index, item -> collect(item, items?.get(index), depth + 1, found) }
+                } else if (value is JsonObject) {
+                    value.forEach { (key, entry) -> collect(entry, (input as? JsonObject)?.get(key), depth + 1, found) }
+                }
+            }
+        }
     }
 
     private fun replaced(
@@ -59,8 +109,7 @@ internal class ExampleLeaf(
             }
 
             is Step.Subclass -> {
-                val discriminator = (value as? JsonObject)?.get(step.discriminator) as? JsonPrimitive
-                if (discriminator?.content == step.serialName) next(value) else value
+                if (step.matches(value)) next(value) else value
             }
 
             Step.Each -> {
@@ -84,9 +133,17 @@ internal class ExampleLeaf(
         data class Subclass(
             val discriminator: String,
             val serialName: String,
-        ) : Step
+        ) : Step {
+            /** Whether [value] is of this subclass. */
+            fun matches(value: JsonElement): Boolean = ((value as? JsonObject)?.get(discriminator) as? JsonPrimitive)?.content == serialName
+        }
 
         /** Into every item of a list or every value of a map. */
         data object Each : Step
+    }
+
+    private companion object {
+        /** Seen in place of a property that the output leaves out although the input has it. */
+        val OMITTED = Any()
     }
 }

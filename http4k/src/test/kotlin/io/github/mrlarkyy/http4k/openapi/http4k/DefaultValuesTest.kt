@@ -688,6 +688,134 @@ class DefaultValuesTest {
         val label: String = on.region,
     )
 
+    @Serializable
+    sealed interface Payment
+
+    @Serializable
+    @SerialName("Coin")
+    data class Coin(
+        val code: String,
+    ) : Payment {
+        init {
+            require(code in setOf("EUR", "USD", "CZK"))
+        }
+    }
+
+    @Serializable
+    @SerialName("Cash")
+    data object Cash : Payment
+
+    @Serializable
+    @SerialName("CoinList")
+    data class CoinList(
+        val coins: List<Coin> = listOf(Coin("EUR")),
+        val main: String = coins.firstOrNull()?.code ?: "EUR",
+    )
+
+    @Serializable
+    @SerialName("CoinSet")
+    data class CoinSet(
+        val coins: Set<Coin> = setOf(Coin("EUR")),
+        val main: String = coins.first().code,
+    )
+
+    @Serializable
+    @SerialName("CoinMap")
+    data class CoinMap(
+        val coins: Map<String, Coin> = mapOf("a" to Coin("EUR")),
+        val main: String = coins.values.first().code,
+    )
+
+    @Serializable
+    @SerialName("Rates")
+    data class Rates(
+        val rates: Map<String, Int> = mapOf("EUR" to 1),
+        val main: String = rates.keys.first(),
+    ) {
+        init {
+            require(rates.keys.all { it in setOf("EUR", "USD", "CZK") })
+        }
+    }
+
+    @Serializable
+    @SerialName("MaybeCoin")
+    data class MaybeCoin(
+        val coin: Coin? = Coin("EUR"),
+        val main: String = coin?.code ?: "EUR",
+    )
+
+    @Serializable
+    @SerialName("Paid")
+    data class Paid(
+        val payment: Payment = Coin("EUR"),
+        val main: String = (payment as? Coin)?.code ?: "EUR",
+    )
+
+    @Serializable
+    @SerialName("Channels")
+    data class Channels(
+        val enabled: List<Boolean>,
+        val sms: Boolean = enabled[1],
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(!enabled.all { it })
+        }
+    }
+
+    @Serializable
+    @SerialName("Grid")
+    data class Grid(
+        val rows: List<List<Int>>,
+        val second: Int = rows[1].size,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Groups")
+    data class Groups(
+        val groups: Map<String, Map<String, Int>>,
+        val second: Int = groups.values.elementAt(1).size,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    @SerialName("Baskets")
+    data class Baskets(
+        val amounts: List<List<Int>>,
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(amounts.all { row -> row.isNotEmpty() && row.all { it > 0 } })
+        }
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    @SerialName("Quiet")
+    data class Quiet(
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val debug: Boolean = false,
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val region: String = "eu-internal",
+        val fixed: Int = 7,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    @SerialName("Silent")
+    data class Silent(
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val region: String = "eu-internal",
+    )
+
+    @Serializable
+    @SerialName("SilentReport")
+    data class SilentReport(
+        val reading: Reading<Silent> = Reading(Found(Silent())),
+        val label: String = (reading.reply as Found).value.region,
+    )
+
     object ContextualFormat : ConfigurableKotlinxSerialization({
         serializersModule =
             SerializersModule {
@@ -1149,6 +1277,60 @@ class DefaultValuesTest {
     @Test
     fun `a default copied from an object that is never encoded with its default is left out`() {
         assertEquals(parse("{}"), defaults(Stash(Deployment(zone = 2)), "Stash"))
+    }
+
+    @Test
+    fun `a default copied from a collection that the example changes only in part is left out`() {
+        val eur = Coin("EUR")
+        val usd = Coin("USD")
+
+        assertEquals(parse("""{"coins":[{"code":"EUR"}]}"""), defaults(CoinList(listOf(eur, usd)), "CoinList"))
+        assertEquals(parse("""{"coins":[{"code":"EUR"}]}"""), defaults(CoinSet(setOf(eur, usd)), "CoinSet"))
+        assertEquals(parse("""{"coins":{"a":{"code":"EUR"}}}"""), defaults(CoinMap(mapOf("a" to eur, "b" to usd)), "CoinMap"))
+        assertEquals(parse("""{"rates":{"EUR":1}}"""), defaults(Rates(mapOf("EUR" to 1, "USD" to 2)), "Rates"))
+    }
+
+    @Test
+    fun `withoutDefault leaves out a copy from a collection that the example changes only in part`() {
+        val overrides = SchemaOverrides.Builder().withoutDefault("CoinList", "coins").build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+        val example = CoinList(listOf(Coin("EUR"), Coin("USD")))
+
+        assertEquals(parse("{}"), defaults(example, "CoinList", renderer))
+    }
+
+    @Test
+    fun `a default copied from a value that the example does not have is left out`() {
+        assertEquals(parse("""{"coin":{"code":"EUR"}}"""), defaults(MaybeCoin(coin = null), "MaybeCoin"))
+        assertEquals(parse("""{"coins":[{"code":"EUR"}]}"""), defaults(CoinList(emptyList()), "CoinList"))
+        assertEquals(parse("""{"payment":{"type":"Coin","code":"EUR"}}"""), defaults(Paid(Cash), "Paid"))
+    }
+
+    @Test
+    fun `a default copied from an item that no accepted change reaches is left out`() {
+        assertEquals(parse("{}"), defaults(Channels(listOf(true, false)), "Channels"))
+    }
+
+    @Test
+    fun `a default read from the size of an empty collection next to a filled one is left out`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Grid(listOf(listOf(1), emptyList())), "Grid"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Groups(mapOf("a" to mapOf("x" to 1), "b" to emptyMap())), "Groups"))
+    }
+
+    @Test
+    fun `a constant default next to checked numbers in lists of different sizes is found`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Baskets(listOf(listOf(1), listOf(2, 3))), "Baskets"))
+    }
+
+    @Test
+    fun `a constant default next to properties that are never encoded with their default is found`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Quiet(), "Quiet"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Quiet(debug = true, region = "us"), "Quiet"))
+    }
+
+    @Test
+    fun `a default copied from a dropped type argument without any encoded property is left out`() {
+        assertEquals(setOf("reading"), defaults(SilentReport(), "SilentReport").keys)
     }
 
     private fun schema(type: String): JsonObject = JsonObject(mapOf("type" to JsonPrimitive(type)))
