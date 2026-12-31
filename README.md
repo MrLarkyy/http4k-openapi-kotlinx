@@ -77,9 +77,14 @@ defined once. `required` lists the properties in declaration order.
 - Instantiations of one generic sealed type, such as `Result<Int>` and `Result<String>`, are separate schemas too,
   named `Result_Int` and `Result_String` after the element types of their subclasses, each with its own variants such
   as `Result_Int_Err`. A generic base of open polymorphism carries no type argument and is one schema.
-- Limitation: the nullability of a type argument of a generic sealed type is not in the descriptor of
-  kotlinx.serialization. `Result<Int?>` is described like `Result<Int>`, with a non-null value, although its JSON can
-  hold `null`.
+- A property of type `Result<Int?>` has the schema of `Result<Int>`, with a non-null value, because kotlinx.serialization
+  can neither write nor read a `null` there. Only the serializer of `Result<Int?>` itself, as a whole body, can write
+  one.
+- Limitation: a type argument that the Kotlin compiler drops is the schema `{}`, which accepts any JSON. Some versions
+  (2.4.21, but not 2.5.0) describe `T` as `kotlin.Unit` in a `Result<T>` inside another generic class, such as
+  `Envelope<T>(val result: Result<T>)`, and below the first level of a recursive `Tree<T>`. The schemas of
+  `Envelope<Int>` and `Envelope<String>` are then one. An example with such a value has no `default`s, as
+  kotlinx.serialization cannot read it back. A property that really is a `Unit` is `{}` too.
 - A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
   called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
   keep their names. An id that equals the name of another schema, such as a serial name that several classes share,
@@ -93,10 +98,7 @@ Everything else throws an `IllegalArgumentException` that names the path to the 
 - maps with other keys, `JsonElement` types, value classes (as a property, item or example) and contextual serializers,
   all of which are planned;
 - a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
-  named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`;
-- a generic sealed type that holds another instantiation of itself, such as a recursive `Tree<T>` or
-  `Result<Result<Int>>`, because the descriptor of kotlinx.serialization can name other type arguments there than the
-  JSON has.
+  named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
 
 A `Json` with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas
 that would get one name throw an `IllegalStateException` instead of overwriting each other when at least one of them

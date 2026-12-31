@@ -55,13 +55,16 @@ import java.util.concurrent.ConcurrentHashMap
  * `Box_String`, with a digest where those are equal. The same holds for any classes that share a serial name, element
  * names and optionality. Instantiations of a generic sealed type are separate too: they share serial name,
  * discriminator and subclasses, and are called after the element types of their subclasses, such as `Result_Int`.
- * A generic base of open polymorphism carries no type argument, so it is one schema. A generic sealed type that holds
- * another instantiation of itself fails with an [IllegalArgumentException]. A name given by `overrideDefinitionId` is never changed. When it renames a type that others
- * refer back to, those types refer to that name and are called `<id>_<Name>`, such as `First_Pong` for a `Pong` that
- * refers to a `Ping` with the id `First`; elsewhere they keep their names. An id that equals a number this renderer
- * had to add, such as `Box-2`, fails. So does an id that equals the name of another schema, such as the shared serial
- * name of two classes. A hand-written descriptor of a generic class is only told apart at any depth when it passes its
- * type parameters to `buildClassSerialDescriptor`, as kotlinx.serialization documents.
+ * A generic base of open polymorphism carries no type argument, so it is one schema. Inside another generic class, or
+ * below the first level of a recursive type, some Kotlin versions drop the type argument of a generic sealed type and
+ * describe it as `kotlin.Unit`; its values, like those of any `Unit` property, accept any JSON.
+ *
+ * A name given by `overrideDefinitionId` is never changed. When it renames a type that others refer back to, those
+ * types refer to that name and are called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping`
+ * with the id `First`; elsewhere they keep their names. An id that equals a number this renderer had to add, such as
+ * `Box-2`, fails. So does an id that equals the name of another schema, such as the shared serial name of two classes.
+ * A hand-written descriptor of a generic class is only told apart at any depth when it passes its type parameters to
+ * `buildClassSerialDescriptor`, as kotlinx.serialization documents.
  *
  * A non-empty list, set or object array of one `@Serializable` class as a body example is an `array` of that class.
  * Its items have no discriminator, also when the class is a subtype of a sealed or open hierarchy.

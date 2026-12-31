@@ -51,6 +51,9 @@ internal sealed interface SchemaModel {
         val serialName: String,
     ) : SchemaModel
 
+    /** Any JSON value, `null` included. */
+    data object Unknown : SchemaModel
+
     /** A reference to the definition called [name]. */
     data class Ref(
         val name: String,

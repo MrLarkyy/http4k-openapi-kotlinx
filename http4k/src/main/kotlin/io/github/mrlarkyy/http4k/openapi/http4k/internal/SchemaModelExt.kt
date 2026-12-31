@@ -18,7 +18,7 @@ internal fun schemaRef(name: String): JsonObject = buildJsonObject { put("\$ref"
 /** This model with every definition name it refers to replaced by [refName] of it. */
 internal fun SchemaModel.renamed(refName: (String) -> String): SchemaModel =
     when (this) {
-        is SchemaModel.Primitive, is SchemaModel.Enum -> this
+        is SchemaModel.Primitive, is SchemaModel.Enum, SchemaModel.Unknown -> this
         is SchemaModel.Ref -> SchemaModel.Ref(refName(name))
         is SchemaModel.Array -> SchemaModel.Array(items.renamed(refName))
         is SchemaModel.Dictionary -> SchemaModel.Dictionary(values.renamed(refName))
@@ -157,6 +157,10 @@ internal fun SchemaModel.toJson(
             }
         }
 
+        SchemaModel.Unknown -> {
+            JsonObject(emptyMap())
+        }
+
         is SchemaModel.Ref -> {
             schemaRef(refName(name))
         }
@@ -203,7 +207,7 @@ private fun SchemaModel.Property.toJson(
     default: JsonElement? = null,
 ): JsonObject {
     val plain = schema.toJson(refName, form)
-    val typed = if (nullable) plain.orNull(form) else plain
+    val typed = if (nullable && schema != SchemaModel.Unknown) plain.orNull(form) else plain
     if (default == null) return typed
     // OpenAPI 3.0 ignores the siblings of a $ref.
     val wrap = schema is SchemaModel.Ref && !nullable && form == SchemaForm.NULLABLE_KEYWORD

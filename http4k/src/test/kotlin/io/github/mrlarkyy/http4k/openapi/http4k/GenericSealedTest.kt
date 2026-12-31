@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k
 import io.github.mrlarkyy.http4k.openapi.http4k.KotlinxApiRendererTest.Box
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -24,7 +25,6 @@ import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
 import org.http4k.routing.bind
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -60,6 +60,11 @@ class GenericSealedTest {
     )
 
     @Serializable
+    data class MaybeBoxReply(
+        val outcome: Outcome<Box<Int>?>,
+    )
+
+    @Serializable
     data class ListReply(
         val outcome: Outcome<List<Int>>,
     )
@@ -77,6 +82,43 @@ class GenericSealedTest {
     @Serializable
     data class TextBoxReply(
         val box: Box<Outcome<String>>,
+    )
+
+    @Serializable
+    data class NestedReply(
+        val outcome: Outcome<Outcome<Int>>,
+    )
+
+    @Serializable
+    data class Wrapped<T>(
+        val outcome: Outcome<T>,
+    )
+
+    @Serializable
+    data class IntWrapped(
+        val wrapped: Wrapped<Int>,
+    )
+
+    @Serializable
+    data class TextWrapped(
+        val wrapped: Wrapped<String>,
+    )
+
+    @Serializable
+    data class Titled<T>(
+        val outcome: Outcome<T>,
+        val title: String = "none",
+    )
+
+    @Serializable
+    data class TitledReply(
+        val titled: Titled<Int>,
+    )
+
+    @Serializable
+    data class DoneReply(
+        val done: Unit,
+        val maybe: Unit?,
     )
 
     @Serializable
@@ -242,29 +284,105 @@ class GenericSealedTest {
         assertEquals(schemas, schemas(texts, numbers))
     }
 
-    // A documented limitation, pinned so that a change of it is noticed: the descriptor of Outcome<Int?> equals that of
-    // Outcome<Int>, so the schema says a value is never null although the JSON can hold null.
+    // The descriptor of a property of type Outcome<Int?> equals that of Outcome<Int>, and so does what its serializer
+    // accepts. Pinned so that a change in kotlinx.serialization is noticed.
     @Test
-    fun `a nullable type argument of a generic sealed type is described as non-null`() {
-        val json = Json.encodeToString<Outcome<Int?>>(Ok(null))
-
+    fun `a nullable type argument of a generic sealed property is non-null like the JSON it can hold`() {
         val schemas = schemas(answer("/maybe", MaybeReply(Err("no"))))
 
-        assertEquals("""{"type":"ok","value":null}""", json)
         assertEquals(
             Json.parseToJsonElement(
                 """{"type":"object","properties":{"value":{"type":"integer","format":"int32"}},"required":["value"]}""",
             ),
             schemas.getValue("ok"),
         )
+        assertFailsWith<NullPointerException> { Json.encodeToString(MaybeReply(Ok(null))) }
+        assertFailsWith<NullPointerException> { Json.encodeToString(MaybeBoxReply(Ok(null))) }
+        assertFailsWith<SerializationException> {
+            Json.decodeFromString<MaybeReply>("""{"outcome":{"type":"ok","value":null}}""")
+        }
     }
 
-    // The descriptor of the inner chain claims Unit values where the JSON holds numbers.
     @Test
-    fun `a recursive generic sealed type fails instead of rendering values of the wrong type`() {
-        val failure = assertFailsWith<IllegalArgumentException> { schemas(answer("/numbers", IntChain(Stop("end")))) }
+    fun `only the serializer of the generic sealed type itself writes null for a nullable type argument`() {
+        assertEquals("""{"type":"ok","value":null}""", Json.encodeToString<Outcome<Int?>>(Ok(null)))
+    }
 
-        assertContains(failure.message.orEmpty(), "IntChain.chain.link.next")
+    // Kotlin 2.4.21 describes the type argument as Unit there, although the JSON holds the real value. A compiler that
+    // keeps it, such as 2.5.0, gives other schemas here and in the tests of the recursive type and the defaults.
+    @Test
+    fun `a generic sealed type inside a generic class has values of any type whatever the route order`() {
+        val numbers = answer("/numbers", IntWrapped(Wrapped(Ok(5))))
+        val texts = answer("/texts", TextWrapped(Wrapped(Ok("a"))))
+        val direct = answer("/direct", IntReply(Ok(5)))
+
+        val schemas = schemas(numbers, texts, direct)
+
+        assertEquals(
+            listOf("IntReply", "IntWrapped", "Outcome_Any", "Outcome_Any_err", "Outcome_Any_ok_Any", "Outcome_Int") +
+                listOf("Outcome_Int_err", "Outcome_Int_ok_Int", "TextWrapped", "Wrapped", "err", "ok_Any", "ok_Int"),
+            schemas.keys.toList(),
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"type":"object","properties":{"value":{}},"required":["value"]}"""),
+            schemas.getValue("ok_Any"),
+        )
+        assertEquals(schemas, schemas(direct, texts, numbers))
+    }
+
+    @Test
+    fun `a recursive generic sealed type has values of any type below its first level whatever the route order`() {
+        val numbers = answer("/numbers", IntChain(Link(1, Link(2, Stop("end")))))
+        val texts = answer("/texts", TextChain(Link("a", Stop("end"))))
+
+        val schemas = schemas(numbers, texts)
+
+        assertEquals(
+            listOf("Chain_Any_Chain", "Chain_Int_Chain_Any_Chain", "Chain_String_Chain_Any_Chain"),
+            schemas.keys.filter { it.startsWith("Chain") && "link" !in it && "stop" !in it },
+        )
+        assertEquals(
+            Json.parseToJsonElement("""{"type":"integer","format":"int32"}"""),
+            properties(schemas, "link_Int_Chain_Any_Chain").getValue("value"),
+        )
+        assertEquals(JsonObject(emptyMap()), properties(schemas, "link_Any_Chain_Any_Chain").getValue("value"))
+        assertEquals(schemas, schemas(texts, numbers))
+    }
+
+    @Test
+    fun `a generic sealed type nested in itself keeps the type of the inner value`() {
+        val nested = answer("/nested", NestedReply(Ok(Ok(5))))
+        val numbers = answer("/numbers", IntReply(Ok(5)))
+
+        val schemas = schemas(nested, numbers)
+
+        assertEquals(ref("Outcome_Int"), properties(schemas, "ok_Outcome_Int").getValue("value"))
+        assertEquals(
+            Json.parseToJsonElement("""{"type":"integer","format":"int32"}"""),
+            properties(schemas, "ok_Int").getValue("value"),
+        )
+        assertEquals(schemas, schemas(numbers, nested))
+    }
+
+    // kotlinx.serialization writes the value of a dropped type argument but cannot read it back.
+    @Test
+    fun `an example with a value of a dropped type argument tells no defaults`() {
+        val schemas = schemas(answer("/titled", TitledReply(Titled(Ok(5)))))
+
+        assertEquals(Json.parseToJsonElement("""{"type":"string"}"""), properties(schemas, "Titled").getValue("title"))
+        assertFailsWith<SerializationException> {
+            Json.decodeFromString<TitledReply>("""{"titled":{"outcome":{"type":"ok","value":5}}}""")
+        }
+    }
+
+    @Test
+    fun `a property of type Unit accepts any JSON`() {
+        val schemas = schemas(answer("/done", DoneReply(Unit, null)))
+
+        assertEquals(
+            Json.parseToJsonElement("""{"type":"object","properties":{"done":{},"maybe":{}},"required":["done","maybe"]}"""),
+            schemas.getValue("DoneReply"),
+        )
     }
 
     @Test
@@ -322,6 +440,16 @@ class GenericSealedTest {
             .getValue("schemas")
             .jsonObject
     }
+
+    private fun properties(
+        schemas: JsonObject,
+        name: String,
+    ): JsonObject =
+        schemas
+            .getValue(name)
+            .jsonObject
+            .getValue("properties")
+            .jsonObject
 
     private fun mapping(
         schemas: JsonObject,

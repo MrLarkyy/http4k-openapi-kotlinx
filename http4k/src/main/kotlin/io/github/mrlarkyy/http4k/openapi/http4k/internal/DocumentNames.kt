@@ -131,6 +131,10 @@ internal class DocumentNames(
                 }
             }
 
+            SchemaModel.Unknown -> {
+                "Any"
+            }
+
             else -> {
                 SchemaNames.of(descriptor)
             }
@@ -217,7 +221,7 @@ internal class DocumentNames(
             }
 
             // Nothing below them but the serial name written above.
-            is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant -> {}
+            is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant, SchemaModel.Unknown -> {}
         }
     }
 
