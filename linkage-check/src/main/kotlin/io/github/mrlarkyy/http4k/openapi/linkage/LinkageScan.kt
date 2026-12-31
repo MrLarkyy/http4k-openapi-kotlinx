@@ -23,6 +23,7 @@ object LinkageScan {
                         .map { "$it is missing" }
                 val others =
                     LinkageCheck.inaccessible(bytes, ownerPrefixes, classLoader) +
+                        LinkageCheck.inheritedProblems(bytes, ownerPrefixes, classLoader) +
                         LinkageCheck.unimplemented(className, ownerPrefixes, classLoader)
                 (missing + others).map { "$entry: $className -> $it" }
             }.distinct()
