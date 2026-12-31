@@ -16,6 +16,9 @@ enum class MatrixEntry(
     companion object {
         const val PROPERTY = "h4oa.matrix.entry"
 
+        /** The entry the running test task was started for. */
+        fun running(): MatrixEntry = fromProperty(System.getProperty(PROPERTY))
+
         /** Maps the task property to an entry; a missing value is [LOWEST], an unknown one fails. */
         fun fromProperty(value: String?): MatrixEntry {
             if (value == null) return LOWEST

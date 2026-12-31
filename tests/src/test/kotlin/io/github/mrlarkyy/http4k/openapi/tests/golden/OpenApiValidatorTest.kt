@@ -70,6 +70,31 @@ class OpenApiValidatorTest {
     }
 
     @Test
+    fun `3_2 document with the dialect http4k writes has its schema objects checked`() {
+        fun document(schema: String) =
+            """
+            {"openapi":"3.2.0","jsonSchemaDialect":"https://spec.openapis.org/oas/3.2/dialect/2025-09-17",
+             "info":{"title":"t","version":"1"},"components":{"schemas":{"S":$schema}}}
+            """.trimIndent()
+
+        OpenApiValidator.validate(OpenApiSpec.V3_2, document("""{"type":"string"}"""))
+        val failure =
+            assertFailsWith<AssertionFailedError> { OpenApiValidator.validate(OpenApiSpec.V3_2, document("""{"type":5}""")) }
+        assertContains(failure.message.orEmpty(), "/components/schemas/S/type")
+    }
+
+    @Test
+    fun `document declaring an openapi dialect that is not bundled fails naming it`() {
+        val dialect = "https://spec.openapis.org/oas/3.2/dialect/2026-02-26"
+        val document =
+            """{"openapi":"3.2.0","jsonSchemaDialect":"$dialect","info":{"title":"t","version":"1"},"paths":{}}"""
+
+        val failure = assertFailsWith<AssertionFailedError> { OpenApiValidator.validate(OpenApiSpec.V3_2, document) }
+
+        assertContains(failure.message.orEmpty(), dialect)
+    }
+
+    @Test
     fun `missing info fails for both versions`() {
         for ((spec, version) in listOf(OpenApiSpec.V3_0 to "3.0.3", OpenApiSpec.V3_1 to "3.1.0")) {
             val failure =

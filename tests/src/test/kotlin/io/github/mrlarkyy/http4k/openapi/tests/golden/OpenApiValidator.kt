@@ -22,8 +22,6 @@ object OpenApiValidator {
 
     private const val IRI_PREFIX = "https://spec.openapis.org/oas/"
     private const val RESOURCE_PREFIX = "openapi-schemas/oas/"
-    private const val OAS_DIALECT = "https://spec.openapis.org/oas/3.1/dialect/2024-11-10"
-    private const val OAS_DIALECT_BASE = "https://spec.openapis.org/oas/3.1/dialect/base"
     private const val JSON_SCHEMA_ORG_HTTP = "http://json-schema.org/"
     private const val JSON_SCHEMA_ORG_HTTPS = "https://json-schema.org/"
 
@@ -47,9 +45,9 @@ object OpenApiValidator {
         document: String,
     ) {
         val root = checkVersion(spec, document)
-        val anyDialect = spec.anyDialectSchemaIri?.takeIf { declaresForeignDialect(root) }
+        val anyDialect = spec.anyDialectSchemaIri?.takeIf { declaresForeignDialect(spec, root) }
         val schemaIri = anyDialect ?: spec.schemaIri
-        val checked = if (anyDialect == null && declaresDefaultDialect(root)) withoutDialect(root) else document
+        val checked = if (anyDialect == null && declaresDefaultDialect(spec, root)) withoutDialect(root) else document
         val raw = (if (anyDialect != null) load(anyDialect) else schema(spec)).validate(checked, InputFormat.JSON)
         val errors = raw.sortedWith(compareBy({ it.instanceLocation.toString() }, { it.message }))
         if (errors.isEmpty()) return
@@ -66,13 +64,26 @@ object OpenApiValidator {
 
     private fun declaredDialect(root: JsonObject): String? = (root["jsonSchemaDialect"] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    private fun declaresForeignDialect(root: JsonObject): Boolean {
+    // An OpenAPI dialect that is not bundled must not fall back to the generic schema, which skips Schema Objects.
+    private fun declaresForeignDialect(
+        spec: OpenApiSpec,
+        root: JsonObject,
+    ): Boolean {
         val dialect = declaredDialect(root)
-        return dialect != null && dialect != OAS_DIALECT && dialect != OAS_DIALECT_BASE
+        if (dialect == null || dialect == spec.dialectIri || dialect == baseDialect(spec)) return false
+        if (dialect.startsWith(IRI_PREFIX)) {
+            throw AssertionFailedError("Document declares the OpenAPI dialect $dialect, which is not bundled for ${spec.name}")
+        }
+        return true
     }
 
     // schema-base pins jsonSchemaDialect to the dated dialect only, while the undated "base" IRI names the same dialect.
-    private fun declaresDefaultDialect(root: JsonObject): Boolean = declaredDialect(root) == OAS_DIALECT_BASE
+    private fun declaresDefaultDialect(
+        spec: OpenApiSpec,
+        root: JsonObject,
+    ): Boolean = declaredDialect(root) == baseDialect(spec)
+
+    private fun baseDialect(spec: OpenApiSpec): String? = spec.dialectIri?.let { "${it.substringBeforeLast('/')}/base" }
 
     private fun withoutDialect(root: JsonObject): String = JsonObject(root - "jsonSchemaDialect").toString()
 
