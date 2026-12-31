@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.http4k.format.KotlinxSerialization
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -27,6 +28,18 @@ class ValueClassesGoldenTest {
     @Test
     fun `bodies with value classes are valid against their 3_1 schemas`() {
         assertEquals(emptyList(), errors(OpenApiSpec.V3_1))
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "h4oa.matrix.entry", matches = "current|newest")
+    fun `value classes contract as openapi 3_2`() {
+        GoldenOpenApi.verify("value-classes-3.2", OpenApiSpec.V3_2, { render(OpenApiSpec.V3_2) })
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "h4oa.matrix.entry", matches = "current|newest")
+    fun `bodies with value classes are valid against their 3_2 schemas`() {
+        assertEquals(emptyList(), errors(OpenApiSpec.V3_2))
     }
 
     private fun errors(spec: OpenApiSpec): List<String> {

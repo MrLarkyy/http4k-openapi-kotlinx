@@ -1,0 +1,370 @@
+{
+  "components": {
+    "schemas": {
+      "Entry": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "Extended": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "note"
+        ],
+        "type": "object"
+      },
+      "Holder": {
+        "properties": {
+          "shape": {
+            "$ref": "#/components/schemas/Shape"
+          }
+        },
+        "required": [
+          "shape"
+        ],
+        "type": "object"
+      },
+      "Shape": {
+        "discriminator": {
+          "mapping": {
+            "circle": "#/components/schemas/Shape_circle",
+            "square": "#/components/schemas/Shape_square"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Shape_circle"
+          },
+          {
+            "$ref": "#/components/schemas/Shape_square"
+          }
+        ]
+      },
+      "Shape_circle": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/circle"
+          },
+          {
+            "properties": {
+              "type": {
+                "enum": [
+                  "circle"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Shape_square": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/square"
+          },
+          {
+            "properties": {
+              "type": {
+                "enum": [
+                  "square"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "circle": {
+        "properties": {
+          "radius": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "radius"
+        ],
+        "type": "object"
+      },
+      "object-1408992863": {
+        "properties": {
+          "count": {
+            "example": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "object1980876129": {
+        "properties": {
+          "label": {
+            "example": "a",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "square": {
+        "properties": {
+          "side": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "side"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {}
+  },
+  "info": {
+    "description": "",
+    "title": "golden",
+    "version": "v1"
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.2/dialect/2025-09-17",
+  "openapi": "3.2.0",
+  "paths": {
+    "/elements": {
+      "post": {
+        "deprecated": false,
+        "description": "Two JSON elements.",
+        "operationId": "postElements",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/object-1408992863"
+                  },
+                  {
+                    "$ref": "#/components/schemas/object1980876129"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/object-1408992863"
+                    },
+                    {
+                      "$ref": "#/components/schemas/object1980876129"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/entries": {
+      "post": {
+        "deprecated": false,
+        "description": "One type twice.",
+        "operationId": "postEntries",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Entry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/entry-lists": {
+      "post": {
+        "deprecated": false,
+        "description": "Two lists of one type.",
+        "operationId": "postEntry_lists",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "$ref": "#/components/schemas/Entry"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Entry"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/overlapping": {
+      "post": {
+        "deprecated": false,
+        "description": "Two types, one of which has all that the other requires.",
+        "operationId": "postOverlapping",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Entry"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Extended"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Entry"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Extended"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/shapes": {
+      "post": {
+        "deprecated": false,
+        "description": "A sealed property.",
+        "operationId": "postShapes",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Holder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Holder"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "",
+      "url": "/"
+    }
+  ],
+  "tags": []
+}

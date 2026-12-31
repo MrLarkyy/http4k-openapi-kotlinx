@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.http4k.format.KotlinxSerialization
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -29,6 +30,18 @@ class SeveralExamplesGoldenTest {
     @Test
     fun `every example is valid against the 3_1 schema of its body`() {
         assertEquals(emptyList(), errors(OpenApiSpec.V3_1))
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "h4oa.matrix.entry", matches = "current|newest")
+    fun `several examples contract as openapi 3_2`() {
+        GoldenOpenApi.verify("several-examples-3.2", OpenApiSpec.V3_2, { render(OpenApiSpec.V3_2) })
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "h4oa.matrix.entry", matches = "current|newest")
+    fun `every example is valid against the 3_2 schema of its body`() {
+        assertEquals(emptyList(), errors(OpenApiSpec.V3_2))
     }
 
     private fun errors(spec: OpenApiSpec): List<String> {

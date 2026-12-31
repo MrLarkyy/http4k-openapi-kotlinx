@@ -257,7 +257,7 @@ class Http4kRenderingDefectsTest {
     }
 
     @Test
-    fun `two examples of one type reference one schema twice with KotlinxApiRenderer`() {
+    fun `two examples of one type reference their schema directly with KotlinxApiRenderer`() {
         val lens = Body.auto<Entry>().toLens()
         val routes =
             listOf(
@@ -271,26 +271,25 @@ class Http4kRenderingDefectsTest {
 
         val documents = renderAll(routes, KotlinxApiRenderer(KotlinxSerialization))
 
-        // Inherited http4k behaviour: its document assembly joins the examples of one body with oneOf.
-        val twice = listOf("Entry", "Entry")
         assertEquals(
-            defectSpecs.flatMap { listOf(twice, twice) },
-            documents.flatMap { (_, document) -> listOf(requestReferences(document), responseReferences(document)) },
+            defectSpecs.flatMap { listOf("Entry", "Entry") },
+            documents.flatMap { (_, document) ->
+                listOf(requestBody(document), responseBody(document)).map { referenceName(bodySchema(it)) }
+            },
         )
     }
 
     @Test
-    fun `two types are kept apart by KotlinxApiRenderer only through their required properties`() {
+    fun `two types at one status or request body render an anyOf with KotlinxApiRenderer`() {
         val entry = Body.auto<Entry>().toLens()
         val named = Body.auto<Named>().toLens()
         val extended = Body.auto<Extended>().toLens()
         val routes =
             listOf(
                 route("/a") {
-                    // Neither example has what the other type requires.
                     receiving(entry to Entry("1"))
                     receiving(named to Named("n"))
-                    // The Extended example has everything Entry requires, so it matches both branches.
+                    // The Extended example has everything Entry requires, so a oneOf would reject it.
                     returning(OK, entry to Entry("1"))
                     returning(OK, extended to Extended("2", "x"))
                 },
@@ -298,14 +297,12 @@ class Http4kRenderingDefectsTest {
 
         val documents = renderAll(routes, KotlinxApiRenderer(KotlinxSerialization))
 
-        val apart = listOf(required("id"), required("name"))
-        val overlapping = listOf(required("id"), required("id", "note"))
+        val request = listOf("Entry", "Named")
+        val response = listOf("Entry", "Extended")
         assertEquals(
-            defectSpecs.flatMap { listOf(apart, overlapping) },
+            defectSpecs.flatMap { listOf(request, response) },
             documents.flatMap { (_, document) ->
-                listOf(requestReferences(document), responseReferences(document)).map { references ->
-                    references.map { schema(document, it).jsonObject["required"] }
-                }
+                listOf(requestBody(document), responseBody(document)).map { unionReferences(it, "anyOf") }
             },
         )
     }
@@ -350,8 +347,6 @@ class Http4kRenderingDefectsTest {
         )
     }
 
-    private fun required(vararg names: String): JsonElement = JsonArray(names.map { JsonPrimitive(it) })
-
     private fun renderAll(routes: List<ContractRoute>): List<Pair<OpenApiSpec, String>> =
         defectSpecs.map { it to ContractFixtures.render(it, routes) }
 
@@ -360,19 +355,20 @@ class Http4kRenderingDefectsTest {
         renderer: KotlinxApiRenderer,
     ): List<Pair<OpenApiSpec, String>> = defectSpecs.map { it to ContractFixtures.render(it, routes, renderer) }
 
-    private fun requestReferences(document: String): List<String> =
-        oneOfReferences(operation(document, "/a").getValue("requestBody").jsonObject)
+    private fun requestReferences(document: String): List<String> = unionReferences(requestBody(document), "oneOf")
 
-    private fun responseReferences(document: String): List<String> =
-        oneOfReferences(
-            operation(document, "/a")
-                .getValue("responses")
-                .jsonObject
-                .getValue("200")
-                .jsonObject,
-        )
+    private fun responseReferences(document: String): List<String> = unionReferences(responseBody(document), "oneOf")
 
-    private fun oneOfReferences(body: JsonObject): List<String> =
+    private fun requestBody(document: String): JsonObject = operation(document, "/a").getValue("requestBody").jsonObject
+
+    private fun responseBody(document: String): JsonObject =
+        operation(document, "/a")
+            .getValue("responses")
+            .jsonObject
+            .getValue("200")
+            .jsonObject
+
+    private fun bodySchema(body: JsonObject): JsonObject =
         body
             .getValue("content")
             .jsonObject
@@ -380,14 +376,21 @@ class Http4kRenderingDefectsTest {
             .jsonObject
             .getValue("schema")
             .jsonObject
-            .getValue("oneOf")
+
+    private fun unionReferences(
+        body: JsonObject,
+        keyword: String,
+    ): List<String> =
+        bodySchema(body)
+            .getValue(keyword)
             .jsonArray
-            .map {
-                it.jsonObject
-                    .getValue("\$ref")
-                    .jsonPrimitive.content
-                    .removePrefix("#/components/schemas/")
-            }
+            .map { referenceName(it.jsonObject) }
+
+    private fun referenceName(schema: JsonObject): String =
+        schema
+            .getValue("\$ref")
+            .jsonPrimitive.content
+            .removePrefix("#/components/schemas/")
 
     private fun route(
         path: String,
