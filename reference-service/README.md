@@ -44,7 +44,9 @@ approve the new document and review its diff:
 - Idempotency is limited. The keys are kept in memory, so they are lost on restart and not shared between instances.
   A response is replayed for 24 hours, less when the store is full (10 000 entries or 64 MiB). A response with a server
   error is not stored: the key can be used again.
-- Errors are problem details (RFC 9457) and every response carries an `X-Request-Id`.- There is no authentication, so all callers share one idempotency key space. Do not expose the service. It listens on
+- Errors are problem details (RFC 9457) and every response carries an `X-Request-Id`. A method HTTP routing does not
+  know is answered, logged and measured like any other wrong method, under the name `PURGE`.
+- There is no authentication, so all callers share one idempotency key space. Do not expose the service. It listens on
   `127.0.0.1` unless `HTTP_HOST` says otherwise.
 
 ## Observability
