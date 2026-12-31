@@ -43,6 +43,23 @@ class CheckOpenApiTest {
     }
 
     @Test
+    fun `the check runs from a reused configuration cache and is up to date for the same documents`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items")
+            build.write(BASELINE, """{"openapi":"3.1.0","paths":{}}""")
+            build.build("checkOpenApi", "--configuration-cache")
+
+            val same = build.build("checkOpenApi", "--configuration-cache")
+            build.write(BASELINE, """{"openapi":"3.1.0","paths":{"/items":{}}}""")
+            val changed = build.build("checkOpenApi", "--configuration-cache")
+
+            assertEquals(TaskOutcome.UP_TO_DATE, same.task(":checkOpenApi")?.outcome)
+            assertContains(changed.output, "Reusing configuration cache.")
+            assertContains(changed.output, "COMPATIBLE /paths/~1items/post: operation added")
+        }
+    }
+
+    @Test
     fun `a control character in a document key is not logged`() {
         TestBuild().use { build ->
             build.javaProvider("/items")
@@ -65,6 +82,43 @@ class CheckOpenApiTest {
             val result = build.buildAndFail("checkOpenApi")
 
             assertContains(result.output, "are the same file")
+        }
+    }
+
+    @Test
+    fun `a report of many changes is cut and says how many are left out`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items")
+            build.write(BASELINE, (0..1000).joinToString(",", """{"openapi":"3.1.0","paths":{""", "}}") { """"/$it":{}""" })
+
+            val result = build.buildAndFail("checkOpenApi")
+
+            assertContains(result.output, "1001 breaking change(s)")
+            assertContains(result.output, "and 1 more not listed here")
+            assertContains(result.output, "COMPATIBLE /paths/~1items: path added")
+        }
+    }
+
+    // Each of the 80 levels holds a reference to the next one, so the branches in the last are copied into all of them.
+    @Test
+    fun `a small baseline that needs any amount of memory fails instead of taking down the daemon`() {
+        val levels =
+            (1..80).joinToString("") { level ->
+                """{"minLength":1,"${'$'}ref":"#/components/schemas/A${"/items".repeat(level)}","items":"""
+            }
+        val branches = List(100_000) { """{"minLength":1}""" }.joinToString(",")
+        TestBuild().use { build ->
+            build.javaProvider("/items")
+            build.write(
+                BASELINE,
+                """{"openapi":"3.1.0","paths":{"/items":{"post":{"responses":{"200":{"content":{"application/json":""" +
+                    """{"schema":{"${'$'}ref":"#/components/schemas/A"}}}}}}}},""" +
+                    """"components":{"schemas":{"A":$levels{"allOf":[$branches]}${"}".repeat(80)}}}}""",
+            )
+
+            val result = build.buildAndFail("checkOpenApi")
+
+            assertContains(result.output, "baseline.json was stopped: it needs more than the limit of 2048 MiB of memory")
         }
     }
 

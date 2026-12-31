@@ -1,8 +1,8 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.gradle.api.GradleException
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
@@ -377,7 +377,7 @@ class SchemaComparisonTest {
                 val schema = """{"${'$'}ref":"$ref"}"""
 
                 val failure =
-                    assertFailsWith<GradleException> { compare(schema, schema, Direction.REQUEST, schemas, schemas) }
+                    assertFailsWith<DocumentException> { compare(schema, schema, Direction.REQUEST, schemas, schemas) }
 
                 assertContains(failure.message.orEmpty(), "'$ref' in the baseline document $reason")
             }
@@ -387,7 +387,7 @@ class SchemaComparisonTest {
     fun `documents needing too many comparisons fail`() {
         val schema = (0..100_000).joinToString(",", """{"properties":{""", "}}") { """"p$it":{}""" }
 
-        val failure = assertFailsWith<GradleException> { compare(schema, schema, Direction.REQUEST, "{}", "{}") }
+        val failure = assertFailsWith<DocumentException> { compare(schema, schema, Direction.REQUEST, "{}", "{}") }
 
         assertContains(failure.message.orEmpty(), "more than 100000 schema comparisons")
     }

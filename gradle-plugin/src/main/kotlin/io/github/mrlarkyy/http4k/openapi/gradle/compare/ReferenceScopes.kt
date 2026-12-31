@@ -1,10 +1,10 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.gradle.api.GradleException
 import java.net.URI
 
 /**
@@ -23,15 +23,24 @@ internal class ReferenceScopes private constructor(
     private class Scope(
         val uri: String,
         val schema: JsonObject,
-    )
+    ) {
+        /** What a reference in the schema is relative to; `null` when [uri] is no valid URI. */
+        val base: URI? =
+            try {
+                val parsed = URI.create(uri)
+                // `URI` joins `https://host` and `name` without a slash.
+                if (parsed.rawAuthority != null && parsed.rawPath.isEmpty()) parsed.resolve("/") else parsed
+            } catch (invalid: IllegalArgumentException) {
+                null
+            }
+    }
 
     private fun schema(
         schema: JsonObject,
         outer: Scope?,
     ): JsonObject {
         val id = RefResolver.resourceId(schema) ?: return members(schema, outer)
-        val uri = if (outer == null) id else resolved(outer.uri, id)
-        if (uri.length > MAX_ID_LENGTH) fail("an \$id in the $document document is longer than $MAX_ID_LENGTH characters")
+        val uri = limited(if (outer == null) id else resolved(outer, limited(id, "\$id")), "\$id")
         val scope = Scope(counted(id, uri), schema)
         return JsonObject(members(schema, scope) + ("\$id" to JsonPrimitive(uri)))
     }
@@ -70,9 +79,18 @@ internal class ReferenceScopes private constructor(
         scope: Scope,
     ): String =
         when {
-            ref.startsWith("#/") && !hasTarget(scope.schema, ref) -> ref
-            ref.isEmpty() || ref.startsWith("#") -> scope.uri + ref
-            else -> resolved(scope.uri, ref)
+            ref.startsWith("#/") && !hasTarget(scope.schema, ref) -> {
+                ref
+            }
+
+            ref.isEmpty() || ref.startsWith("#") -> {
+                scope.uri + ref
+            }
+
+            else -> {
+                limited(ref.substringBefore('#'), "\$ref")
+                resolved(scope, ref)
+            }
         }
 
     private fun hasTarget(
@@ -86,19 +104,25 @@ internal class ReferenceScopes private constructor(
             false
         }
 
-    /** What [reference] means in the resource [base]; one that is no valid URI is only ever compared by its text. */
+    /** What [reference] means in the [scope]; one that is no valid URI is only ever compared by its text. */
     private fun resolved(
-        base: String,
+        scope: Scope,
         reference: String,
     ): String =
         try {
-            val uri = URI.create(base)
-            // `URI` joins `https://host` and `name` without a slash.
-            val from = if (uri.rawAuthority != null && uri.rawPath.isEmpty()) uri.resolve("/") else uri
-            from.resolve(reference).toString()
+            scope.base?.resolve(reference)?.toString() ?: reference
         } catch (invalid: IllegalArgumentException) {
             reference
         }
+
+    /** The [uri] of a [keyword]; checked before it is resolved, which takes quadratic time for one of many `../`. */
+    private fun limited(
+        uri: String,
+        keyword: String,
+    ): String {
+        if (uri.length > MAX_ID_LENGTH) fail("the URI of a $keyword in the $document document is longer than $MAX_ID_LENGTH characters")
+        return uri
+    }
 
     private fun counted(
         old: String,
@@ -111,7 +135,7 @@ internal class ReferenceScopes private constructor(
         return new
     }
 
-    private fun fail(reason: String): Nothing = throw GradleException("Cannot compare the OpenAPI documents: $reason")
+    private fun fail(reason: String): Nothing = throw DocumentException("Cannot compare the OpenAPI documents: $reason")
 
     internal companion object {
         private const val MAX_ID_LENGTH = 2000

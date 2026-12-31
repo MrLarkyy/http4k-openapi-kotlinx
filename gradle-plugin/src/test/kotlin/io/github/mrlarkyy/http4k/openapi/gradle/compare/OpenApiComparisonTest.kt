@@ -1,8 +1,8 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.gradle.api.GradleException
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
@@ -349,6 +349,8 @@ class OpenApiComparisonTest {
     private val inlined =
         """{${json("""{"${'$'}id":"https://a.invalid/list","properties":{"next":{"${'$'}ref":"#"}}}""")}}"""
 
+    private val header = ok("""{"headers":{"h":{"schema":{"${'$'}ref":"https://a.invalid/b"}}}}""")
+
     private val references =
         listOf(
             Row(
@@ -437,6 +439,12 @@ class OpenApiComparisonTest {
                 listOf("B $at/parameters/0", "B $at/parameters/0"),
             ),
             Row(
+                "a header's reference by an id that only the generated document has",
+                header + ""","components":{"schemas":{"B":{}}}""",
+                header + ""","components":{"schemas":{"B":{"${'$'}id":"https://a.invalid/b"}}}""",
+                listOf("N https://a.invalid/b"),
+            ),
+            Row(
                 "an unchanged external response",
                 ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
                 ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
@@ -454,6 +462,8 @@ class OpenApiComparisonTest {
             }
         }
 
+    private val dots = "a/../".repeat(401) + "b"
+
     /** A schema with an `$id` of [idLength] characters around 20,000 times the [child]. */
     private fun identifying(
         idLength: Int,
@@ -468,11 +478,14 @@ class OpenApiComparisonTest {
     fun `ids that would multiply the size of the document fail`(): List<DynamicTest> =
         listOf(
             Triple("a long id", identifying(2001, "{}"), "longer than 2000 characters"),
+            // Resolving these takes quadratic time, although the result is short.
+            Triple("an id of many dot segments", identifying(100, """{"${'$'}id":"$dots"}"""), "longer than 2000 characters"),
+            Triple("a reference of many dot segments", identifying(100, """{"${'$'}ref":"$dots"}"""), "longer than 2000 characters"),
             Triple("many references", identifying(2000, """{"${'$'}ref":"#a"}"""), "add more than 33554432 characters"),
             Triple("many ids", identifying(2000, """{"${'$'}id":"b"}"""), "add more than 33554432 characters"),
         ).map { (name, baseline, reason) ->
             dynamicTest(name) {
-                val failure = assertFailsWith<GradleException> { OpenApiComparison(baseline, document(""""paths":{}""")).compare() }
+                val failure = assertFailsWith<DocumentException> { OpenApiComparison(baseline, document(""""paths":{}""")).compare() }
 
                 assertContains(failure.message.orEmpty(), "in the baseline document")
                 assertContains(failure.message.orEmpty(), reason)
@@ -483,7 +496,7 @@ class OpenApiComparisonTest {
     fun `a part of the wrong shape fails instead of reading as absent`() {
         val comparison = OpenApiComparison(document(""""paths":[]"""), document(""""paths":{}"""))
 
-        val failure = assertFailsWith<GradleException> { comparison.compare() }
+        val failure = assertFailsWith<DocumentException> { comparison.compare() }
 
         assertContains(failure.message.orEmpty(), "'/paths' in the baseline document is not an object")
     }

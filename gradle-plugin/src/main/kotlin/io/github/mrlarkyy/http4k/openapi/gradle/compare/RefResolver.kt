@@ -1,11 +1,13 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.gradle.api.GradleException
 import java.net.URLDecoder
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Follows the `$ref`s within one document, in which [ReferenceScopes] wrote them out. Any other reference is never opened.
@@ -16,6 +18,7 @@ internal class RefResolver(
     private val document: String,
 ) {
     private val resolved = HashMap<String, SchemaShape>()
+    private val reached = Collections.newSetFromMap(IdentityHashMap<JsonElement, Boolean>())
 
     /**
      * The document, by an empty name, and its schemas with an `$id`, by that; `null` for an `$id` of two schemas that
@@ -102,7 +105,7 @@ internal class RefResolver(
                 break
             }
             if (current in chain) fail(current, "leads back to itself")
-            shape = SchemaShape.of(target(current))
+            shape = SchemaShape.of(follow(current))
             val next = shape.ref
             if (next == null || !isLocal(next) || shape.copy(ref = null, nullable = false) != SchemaShape.ANY) break
             chain[current] = shape.nullable
@@ -115,6 +118,12 @@ internal class RefResolver(
         }
         return shape
     }
+
+    /** The [target] of the local [ref], which is compared from now on. */
+    fun follow(ref: String): JsonElement = target(ref).also(reached::add)
+
+    /** Whether a `$ref` was followed to this very [element] of the document. */
+    fun isReached(element: JsonElement): Boolean = element in reached
 
     /** What the local [ref] points at: a schema with an `$id`, or a JSON pointer or an anchor name in one or the document. */
     fun target(ref: String): JsonElement {
@@ -145,7 +154,7 @@ internal class RefResolver(
         ref: String,
         reason: String,
     ): Nothing =
-        throw GradleException(
+        throw DocumentException(
             "Cannot compare the OpenAPI documents: \$ref '${ref.take(MAX_QUOTED)}' in the $document document $reason",
         )
 

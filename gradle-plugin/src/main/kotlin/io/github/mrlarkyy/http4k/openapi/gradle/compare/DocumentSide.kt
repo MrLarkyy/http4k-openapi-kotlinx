@@ -1,10 +1,10 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.gradle.api.GradleException
 
 /**
  * Typed access to one of the two compared documents. A value of the wrong shape fails, because reading it as absent
@@ -19,6 +19,12 @@ internal class DocumentSide(
     private val followed = HashMap<String, JsonObject>()
 
     fun target(ref: String): JsonElement = resolver.target(ref)
+
+    /** Whether [dereference] followed a `$ref` to this very [element] of the document. */
+    fun isReached(element: JsonElement): Boolean = resolver.isReached(element)
+
+    /** The components of one kind, such as `responses`, by their names. */
+    fun components(section: String): JsonObject = child(child(root, "components", ""), section, "/components")
 
     /** The `$ref` of [node] if it points into this document. */
     fun localRef(node: JsonObject): String? =
@@ -90,7 +96,7 @@ internal class DocumentSide(
         var siblings = JsonObject(emptyMap())
         while (true) {
             if (!chain.add(ref)) resolver.fail(ref, "leads back to itself")
-            val node = obj(resolver.target(ref), ref)
+            val node = obj(resolver.follow(ref), ref)
             val next = localRef(node) ?: return if (siblings.isEmpty()) node else JsonObject(node + siblings)
             if (node.size > 1) siblings = JsonObject((node - "\$ref") + siblings)
             ref = next
@@ -101,7 +107,7 @@ internal class DocumentSide(
         pointer: String,
         expected: String,
     ): Nothing =
-        throw GradleException(
+        throw DocumentException(
             "Cannot compare the OpenAPI documents: '${pointer.take(MAX_QUOTED)}' in the $name document is not $expected",
         )
 

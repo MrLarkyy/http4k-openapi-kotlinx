@@ -1,9 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.gradle
 
-import io.github.mrlarkyy.http4k.openapi.gradle.compare.Change
-import io.github.mrlarkyy.http4k.openapi.gradle.compare.ChangeSeverity
-import io.github.mrlarkyy.http4k.openapi.gradle.compare.OpenApiComparison
-import io.github.mrlarkyy.http4k.openapi.gradle.internal.OpenApiDocument
+import io.github.mrlarkyy.http4k.openapi.gradle.compare.ComparisonProcess
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.RegularFileProperty
@@ -15,8 +12,8 @@ import org.gradle.work.DisableCachingByDefault
 import java.nio.file.Files
 
 /**
- * Fails when the generated document has a change that can break a client of the approved one, and lists every change.
- * Registered as `checkOpenApi` and run by `check`; see [Http4kOpenApiExtension] for the baseline.
+ * Fails when the generated document has a change that can break a client of the approved one, and lists the changes, up
+ * to 1000 of each kind. Registered as `checkOpenApi` and run by `check`; see [Http4kOpenApiExtension] for the baseline.
  *
  * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
  * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not
@@ -26,6 +23,14 @@ import java.nio.file.Files
  *
  * A `$ref` is followed within its document, also when it names a schema there by its `$id`. One to anything else is never
  * opened and only compared by its text.
+ *
+ * An unchanged reference that is not followed may still lead to a component of the document, for example through `$self`,
+ * by an `$id` written in another way or as a `$dynamicRef`; so may a `discriminator` without `oneOf` or `anyOf`. As soon
+ * as a compared part has one, every changed or removed component that no followed `$ref` leads to is compared too, a
+ * schema as part of both a request and a response. A change of a component that nothing uses can then fail the task. A
+ * schema that a followed `$ref` does lead to is only compared for the use that `$ref` makes of it.
+ *
+ * The comparison runs in a JVM of its own, limited to 2 GiB of heap and 2 minutes; the task fails at either limit.
  */
 @DisableCachingByDefault(because = "It has no output")
 public abstract class CheckOpenApiTask : DefaultTask() {
@@ -61,31 +66,16 @@ public abstract class CheckOpenApiTask : DefaultTask() {
                     "found. Set http4kOpenApi.baselineFile or http4kOpenApi.outputFile to another file.",
             )
         }
-        val approved = OpenApiDocument.read(baseline)
-        val generated = OpenApiDocument.read(document)
-        val changes =
-            try {
-                OpenApiComparison(approved.root, generated.root).compare()
-            } catch (failed: GradleException) {
-                val reason = printable(failed.message.orEmpty())
-                throw GradleException("$reason (baseline $baseline, generated $document)", failed)
-            }
-        changes.forEach { logger.lifecycle(line(it)) }
-        val breaking = changes.filter { it.severity == ChangeSeverity.BREAKING }
-        if (breaking.isNotEmpty()) {
+        val report = ComparisonProcess(temporaryDir).compare(baseline, document)
+        (report.lines + leftOut(report.total - report.lines.size)).forEach { logger.lifecycle(it) }
+        if (report.totalBreaking > 0) {
+            val breaking = report.breaking
             throw GradleException(
-                "The OpenAPI document $document has ${breaking.size} breaking change(s) against $baseline:\n" +
-                    breaking.joinToString("\n", transform = ::line),
+                "The OpenAPI document $document has ${report.totalBreaking} breaking change(s) against $baseline:\n" +
+                    (breaking + leftOut(report.totalBreaking - breaking.size)).joinToString("\n"),
             )
         }
     }
 
-    private fun line(change: Change): String = printable("${change.severity} ${change.pointer}: ${change.message}")
-
-    /** Keys and values of the documents end up in the log: no control characters, and no endless line. */
-    private fun printable(text: String): String = text.take(MAX_LINE_LENGTH).filterNot { it.isISOControl() }
-
-    private companion object {
-        private const val MAX_LINE_LENGTH = 1000
-    }
+    private fun leftOut(count: Int): List<String> = if (count > 0) listOf("and $count more not listed here") else emptyList()
 }

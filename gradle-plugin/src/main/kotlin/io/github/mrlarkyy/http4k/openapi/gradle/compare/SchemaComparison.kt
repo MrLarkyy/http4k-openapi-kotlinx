@@ -1,10 +1,10 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.gradle.api.GradleException
 
 /**
  * Compares schemas of a baseline and a current document. One instance serves one pair of documents: a referenced schema
@@ -20,6 +20,7 @@ internal class SchemaComparison(
     private val queued = HashSet<Refs>()
     private val changes = ArrayList<Change>()
     private var comparisons = 0
+    private var unfollowed = false
 
     /** The changes between two schemas and everything they refer to that was not compared before. */
     fun compare(
@@ -35,6 +36,34 @@ internal class SchemaComparison(
             Comparison(refs.direction, place(refs.current)).compare(before.resolve(refs.baseline), after.resolve(refs.current))
         }
         return changes.toList()
+    }
+
+    /** Notes that a reference in both documents was not followed, so what it leads to was not compared. */
+    fun markUnfollowed() {
+        unfollowed = true
+    }
+
+    /**
+     * The changes of the component schemas of the two documents, [baseline] and [current], that no followed `$ref` led to.
+     * Only when some reference was not followed: it may lead to any of them, for a request or a response.
+     */
+    fun unreached(
+        baseline: JsonObject,
+        current: JsonObject,
+    ): List<Change> {
+        if (!unfollowed) return emptyList()
+        val found = ArrayList<Change>()
+        for (name in baseline.keys.sorted()) {
+            val old = baseline.getValue(name)
+            val new = current[name]
+            val pointer = "#/components/schemas/${escaped(name)}"
+            if (new == null) {
+                if (!before.isReached(old)) found.add(Change(ChangeSeverity.BREAKING, pointer, UNREACHED_REMOVED))
+            } else if (old != new && !(before.isReached(old) && after.isReached(new))) {
+                Direction.entries.forEach { found.addAll(compare(old, new, it, pointer)) }
+            }
+        }
+        return found
     }
 
     /** The pointer to what [ref] refers to; its `#` keeps what is appended apart from the path of a URI. */
@@ -78,6 +107,7 @@ internal class SchemaComparison(
                 oldExternal || newExternal -> {
                     // The same URI can name a schema in only one of the documents.
                     if (oldExternal && newExternal && oldRef == newRef) {
+                        markUnfollowed()
                         nullability(old, new)
                         keywords(old, new)
                     } else {
@@ -174,6 +204,8 @@ internal class SchemaComparison(
             branches(old.anyOf.orEmpty(), new.anyOf.orEmpty(), "anyOf", ::narrowing, ::widening)
             branches(old.allOf, new.allOf, "allOf", ::widening, ::narrowing)
             discriminator(old.discriminator, new.discriminator)
+            // Without a union the subtypes are only named by the mapping, or are the schemas that refer to this one.
+            if (old.discriminator != null && old.oneOf == null && old.anyOf == null) markUnfollowed()
             other(old.other, new.other)
         }
 
@@ -212,8 +244,8 @@ internal class SchemaComparison(
         }
 
         private fun values(
-            old: Set<JsonElement>?,
-            new: Set<JsonElement>?,
+            old: Set<String>?,
+            new: Set<String>?,
         ) {
             val at = "$pointer/enum"
             when {
@@ -389,6 +421,7 @@ internal class SchemaComparison(
                 if (value != new[keyword]) {
                     breaking("$pointer/${escaped(keyword)}", "'$keyword' changed and cannot be classified")
                 } else if (value != null) {
+                    if (keyword in DYNAMIC_REFERENCES) markUnfollowed()
                     referenced(value)
                 }
             }
@@ -399,6 +432,7 @@ internal class SchemaComparison(
             if (value is JsonArray) value.forEach(::referenced)
             if (value !is JsonObject) return
             for ((name, child) in value) {
+                if (name in DYNAMIC_REFERENCES && child is JsonPrimitive) markUnfollowed()
                 val ref = (child as? JsonPrimitive)?.takeIf { name == "\$ref" && it.isString }?.content
                 if (ref == null) {
                     referenced(child)
@@ -406,13 +440,13 @@ internal class SchemaComparison(
                     changedReference()
                 } else if (before.isLocal(ref)) {
                     Direction.entries.forEach { enqueue(ref, ref, it) }
+                } else {
+                    markUnfollowed()
                 }
             }
         }
 
         private fun descend(at: String): Comparison = Comparison(direction, at, depth + 1, open)
-
-        private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
 
         /** Fewer values are accepted than before: a client may now send one that is rejected. */
         private fun narrowing(
@@ -440,12 +474,20 @@ internal class SchemaComparison(
             changes.add(Change(ChangeSeverity.COMPATIBLE, at, message))
         }
 
-        private fun fail(reason: String): Nothing = throw GradleException("Cannot compare the OpenAPI documents: $reason")
+        private fun fail(reason: String): Nothing = throw DocumentException("Cannot compare the OpenAPI documents: $reason")
     }
 
-    private companion object {
+    internal companion object {
+        /** What is wrong with a removed component that no followed `$ref` led to. */
+        const val UNREACHED_REMOVED: String = "removed, and a reference that is not followed may lead to it"
+
         private const val MAX_DEPTH = 200
         private const val MAX_COMPARISONS = 100_000
         private val WIDER_FORMAT = mapOf("int32" to "int64", "float" to "double")
+
+        /** Which schema these mean depends on the way that led to them. */
+        private val DYNAMIC_REFERENCES = setOf("\$dynamicRef", "\$recursiveRef")
+
+        private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
     }
 }

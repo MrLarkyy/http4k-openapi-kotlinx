@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.gradle.api.GradleException
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -24,6 +23,7 @@ internal class OpenApiDocument(
         private const val MAX_BYTES = 32 * 1024 * 1024
         private const val MAX_DEPTH = 200
         private const val MAX_QUOTED = 20
+        private const val MAX_REASON = 1000
         private val VERSION = Regex("""3\.[012]\.\d+(-.+)?""")
         private val NUMBER = Regex("""-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?""")
 
@@ -64,7 +64,7 @@ internal class OpenApiDocument(
                     .toString()
                     .removePrefix("\uFEFF")
             } catch (invalid: CharacterCodingException) {
-                throw GradleException(message(file, "it is not UTF-8"), invalid)
+                throw DocumentException(message(file, "it is not UTF-8"), invalid)
             }
         }
 
@@ -103,12 +103,12 @@ internal class OpenApiDocument(
         private fun fail(
             file: File,
             reason: String,
-        ): Nothing = throw GradleException(message(file, reason))
+        ): Nothing = throw DocumentException(message(file, reason))
 
-        /** A reason can quote the document, and it ends up in the log: no control characters. */
+        /** A reason can quote the document, and it ends up in the log: no control characters, and no endless line. */
         private fun message(
             file: File,
             reason: String,
-        ): String = "Cannot read the OpenAPI document $file: ${reason.filterNot { it.isISOControl() }}"
+        ): String = "Cannot read the OpenAPI document $file: ${reason.take(MAX_REASON).filterNot { it.isISOControl() }}"
     }
 }

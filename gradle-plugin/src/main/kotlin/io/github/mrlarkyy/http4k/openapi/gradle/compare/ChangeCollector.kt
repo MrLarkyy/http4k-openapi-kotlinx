@@ -13,7 +13,11 @@ internal class ChangeCollector(
     private val followed = HashSet<String>()
 
     /** Ordered by place, so that equal documents give the same report whatever their key order is. */
-    fun changes(): List<Change> = changes.distinct().sortedWith(compareBy(Change::pointer, Change::severity, Change::message))
+    fun changes(): List<Change> {
+        // Duplicates are found by order, not in a hash set: a document can hold any number of names with one hash code.
+        val sorted = changes.sortedWith(compareBy(Change::pointer, Change::severity, Change::message))
+        return sorted.filterIndexed { index, change -> index == 0 || change != sorted[index - 1] }
+    }
 
     fun add(found: List<Change>) {
         changes.addAll(found)
@@ -54,11 +58,12 @@ internal class ChangeCollector(
                 is JsonObject -> {
                     pending.addAll(element.values)
                     // Each target is looked at once per comparison, which also ends recursion.
-                    val ref = before.localRef(element)?.takeIf(followed::add) ?: continue
-                    val target = before.target(ref)
-                    // The other document may have no schema with the `$id` that the `$ref` names.
-                    val same = after.localRef(element) != null && target == after.target(ref)
-                    if (same) pending.add(target) else notCompared(ref)
+                    val oldRef = before.localRef(element)
+                    val newRef = after.localRef(element)
+                    val ref = (oldRef ?: newRef)?.takeIf(followed::add) ?: continue
+                    // One of the documents may have no schema with the `$id` that the `$ref` names.
+                    val target = if (oldRef == null || newRef == null) null else before.target(ref)
+                    if (target != null && target == after.target(ref)) pending.add(target) else notCompared(ref)
                 }
 
                 else -> {}

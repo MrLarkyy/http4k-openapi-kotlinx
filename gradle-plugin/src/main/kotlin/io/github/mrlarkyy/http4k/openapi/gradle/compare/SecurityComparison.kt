@@ -32,8 +32,8 @@ internal class SecurityComparison(
 
     /** The definitions of the schemes of the baseline: changed, or gone from the current document. */
     fun schemes() {
-        val old = schemes(collector.before)
-        val new = schemes(collector.after)
+        val old = collector.before.components("securitySchemes")
+        val new = collector.after.components("securitySchemes")
         val required = if (new.keys.containsAll(old.keys)) emptySet() else required()
         for (name in old.keys.sorted()) {
             val pointer = "/components/securitySchemes/${escaped(name)}"
@@ -53,9 +53,6 @@ internal class SecurityComparison(
             collector.uncompared(before["flows"], after["flows"], "$pointer/flows")
         }
     }
-
-    private fun schemes(side: DocumentSide): JsonObject =
-        side.child(side.child(side.root, "components", ""), "securitySchemes", "/components")
 
     /**
      * The scheme names a `security` of the current document asks for: its own one and those of every operation of its

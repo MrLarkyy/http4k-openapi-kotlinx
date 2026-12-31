@@ -30,7 +30,26 @@ val runnerJar =
         from(runner.output)
     }
 
+// The comparison for the JVM that checkOpenApi starts. The libraries are packed in, because Gradle rewrites those on the
+// classpath of a plugin to call classes of its own.
+val checkerJar =
+    tasks.register<Jar>("checkerJar") {
+        archiveFileName.set("checker.jar")
+        destinationDirectory.set(layout.buildDirectory.dir("checker"))
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        from(sourceSets.main.map { it.output.classesDirs }) {
+            include("io/github/mrlarkyy/http4k/openapi/gradle/compare/**")
+            include("io/github/mrlarkyy/http4k/openapi/gradle/internal/**")
+        }
+        from({ configurations.runtimeClasspath.get().map { zipTree(it) } }) {
+            exclude("META-INF/versions/**", "**/module-info.class")
+        }
+    }
+
 tasks.processResources {
+    from(checkerJar) {
+        into("io/github/mrlarkyy/http4k/openapi/gradle/compare")
+    }
     from(runnerJar) {
         into("io/github/mrlarkyy/http4k/openapi/gradle")
     }

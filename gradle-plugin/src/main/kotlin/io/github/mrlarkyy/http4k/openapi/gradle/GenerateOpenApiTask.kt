@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.gradle
 
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import io.github.mrlarkyy.http4k.openapi.gradle.internal.OpenApiDocument
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -74,7 +75,7 @@ public abstract class GenerateOpenApiTask : DefaultTask() {
         val generated =
             try {
                 OpenApiDocument.read(document)
-            } catch (invalid: GradleException) {
+            } catch (invalid: DocumentException) {
                 throw GradleException("Contract provider '$provider' failed: ${invalid.message}", invalid)
             }
         output.writeText(generated.pretty())

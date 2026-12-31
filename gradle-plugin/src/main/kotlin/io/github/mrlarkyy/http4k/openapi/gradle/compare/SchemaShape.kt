@@ -2,7 +2,6 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.math.BigDecimal
@@ -20,7 +19,8 @@ internal data class SchemaShape(
     /** Accepted types without `null`; `null` when any type is accepted. */
     val types: Set<String>? = null,
     val format: String? = null,
-    val values: Set<JsonElement>? = null,
+    /** The values of an `enum` or `const` as JSON text, which is the same for equal values. */
+    val values: Set<String>? = null,
     val lower: Bound? = null,
     val upper: Bound? = null,
     /** `minLength`, `maxItems` and the like by keyword. */
@@ -72,6 +72,7 @@ internal data class SchemaShape(
         val ANY: SchemaShape = SchemaShape()
 
         private const val MAX_NUMBER_LENGTH = 1000
+        private const val NULL = "null"
         private val NULL_ONLY = SchemaShape(nullable = true, types = emptySet())
         private val COUNTS =
             setOf("minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties")
@@ -96,8 +97,8 @@ internal data class SchemaShape(
             var ref: String? = null
             var types: Set<String>? = null
             var format: String? = null
-            var values: Set<JsonElement>? = null
-            var constant: JsonElement? = null
+            var values: Set<String>? = null
+            var constant: String? = null
             var properties = emptyMap<String, SchemaShape>()
             var required = emptySet<String>()
             var items: SchemaShape? = null
@@ -117,8 +118,8 @@ internal data class SchemaShape(
                         "type" -> typeNames(value)?.also { types = it } != null
                         "nullable" -> boolean(value)?.also { if (it) nullable = true } != null
                         "format" -> string(value)?.also { format = it } != null
-                        "enum" -> (value as? JsonArray)?.also { values = it.toSet() } != null
-                        "const" -> true.also { constant = value }
+                        "enum" -> (value as? JsonArray)?.also { values = it.mapTo(LinkedHashSet(), ::text) } != null
+                        "const" -> true.also { constant = text(value) }
                         "required" -> strings(value)?.also { required = it } != null
                         "properties" -> shapes(value)?.also { properties = it } != null
                         "items" -> (value !is JsonArray).also { if (it) items = of(value) }
@@ -170,7 +171,7 @@ internal data class SchemaShape(
                     other = other,
                 )
             // Only null: `type: null` in 3.1, and in 3.0 a nullable type whose `enum` lists nothing but null.
-            val nullOnly = values == setOf<JsonElement>(JsonNull) && (nullable || types == null)
+            val nullOnly = values == setOf(NULL) && (nullable || types == null)
             if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
             return unwrapped(shape, nullable)
         }
@@ -191,9 +192,19 @@ internal data class SchemaShape(
             val isNullable = (nullable || result.nullable) && result.restrictsNull
             return result.copy(
                 nullable = isNullable,
-                values = result.values?.let { if (isNullable) it - JsonNull else it },
+                values = result.values?.let { if (isNullable) it - NULL else it },
             )
         }
+
+        /** Texts, unlike elements, stay fast to look up when a document holds many with one hash code. */
+        private fun text(value: JsonElement): String = ordered(value).toString()
+
+        private fun ordered(value: JsonElement): JsonElement =
+            when (value) {
+                is JsonObject -> JsonObject(value.toSortedMap().mapValues { ordered(it.value) })
+                is JsonArray -> JsonArray(value.map(::ordered))
+                else -> value
+            }
 
         private fun branches(value: JsonElement): List<SchemaShape>? = (value as? JsonArray)?.map(::of)
 
