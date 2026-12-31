@@ -44,8 +44,7 @@ approve the new document and review its diff:
 - Idempotency is limited. The keys are kept in memory, so they are lost on restart and not shared between instances.
   A response is replayed for 24 hours, less when the store is full (10 000 entries or 64 MiB). A response with a server
   error is not stored: the key can be used again.
-- Errors are problem details (RFC 9457) and every response carries an `X-Request-Id`.
-- There is no authentication, so all callers share one idempotency key space. Do not expose the service. It listens on
+- Errors are problem details (RFC 9457) and every response carries an `X-Request-Id`.- There is no authentication, so all callers share one idempotency key space. Do not expose the service. It listens on
   `127.0.0.1` unless `HTTP_HOST` says otherwise.
 
 ## Observability
@@ -67,6 +66,9 @@ curl -i http://127.0.0.1:8080/orders -H 'Content-Type: application/json' -H 'Ide
 curl -i -X POST http://127.0.0.1:8080/orders/<orderId>/payment -H 'Idempotency-Key: payment-1'
 ```
 
+With the containers up, [`local/verify-trace.sh`](local/verify-trace.sh) runs the service, pays an order and waits
+until its trace is in Grafana; CI runs it on every pull request.
+
 - **Traces** of the service `reference-service`: the payment request, its database statements, the publication of each
   event by the relay and its consumption form one trace. An incoming `traceparent` header is continued.
 - **Metrics**: `http.server.request.duration`, from which request rate, error rate and duration follow.
@@ -75,7 +77,9 @@ curl -i -X POST http://127.0.0.1:8080/orders/<orderId>/payment -H 'Idempotency-K
 The service exports over OTLP and reads the standard `OTEL_*` variables.
 
 Spans and metrics name requests by route template. The telemetry and the request log never record client addresses, user
-agents, raw paths, query strings, headers, request or response bodies, customer ids or the keys and payloads of records.
+agents, raw paths, query strings, request or response bodies, customer ids or the keys and payloads of records. Of the
+request headers, two reach them: a valid `X-Request-Id` of the client is logged as the request id, and the trace id of
+its `traceparent` is kept. No other header is recorded.
 Of an unhandled request failure only the exception classes and stack frames are logged. Warnings of the relay and the
 consumer include the exception, and a failed database statement is recorded with the database's message; the error
 detail that quotes row values is switched off.
