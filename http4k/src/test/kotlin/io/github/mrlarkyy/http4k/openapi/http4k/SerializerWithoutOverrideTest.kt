@@ -76,6 +76,17 @@ class SerializerWithoutOverrideTest {
         override fun deserialize(decoder: Decoder): java.time.Instant = java.time.Instant.parse(decoder.decodeString())
     }
 
+    object InstantAsFraction : KSerializer<java.time.Instant> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("probe.Fraction", PrimitiveKind.DOUBLE)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: java.time.Instant,
+        ) = encoder.encodeDouble(value.epochSecond + 1.5)
+
+        override fun deserialize(decoder: Decoder): java.time.Instant = java.time.Instant.ofEpochSecond(decoder.decodeDouble().toLong())
+    }
+
     @Serializable
     @SerialName("probe.Order")
     data class Order(
@@ -131,6 +142,31 @@ class SerializerWithoutOverrideTest {
         assertEquals(
             "Timed.at: java.time.Instant: the override's `type` contradicts the example: " +
                 "it says JSON number, but the example is written as JSON string",
+            failure.message,
+        )
+    }
+
+    @Test
+    fun `an integer override for an example written with a fraction fails`() {
+        val format =
+            ConfigurableKotlinxSerialization(
+                json = { serializersModule = SerializersModule { contextual(java.time.Instant::class, InstantAsFraction) } },
+            )
+        val overrides =
+            SchemaOverrides
+                .Builder()
+                .type(java.time.Instant::class.java, buildJsonObject { put("type", "integer") })
+                .build()
+        val renderer = KotlinxApiRenderer(format, SchemaLimits(), overrides)
+
+        val failure =
+            assertFailsWith<IllegalArgumentException> {
+                renderer.toSchema(Timed(java.time.Instant.EPOCH), null, null)
+            }
+
+        assertEquals(
+            "Timed.at: java.time.Instant: the override's `type` contradicts the example: " +
+                "it says JSON integer, but the example is written as JSON number with a fraction",
             failure.message,
         )
     }

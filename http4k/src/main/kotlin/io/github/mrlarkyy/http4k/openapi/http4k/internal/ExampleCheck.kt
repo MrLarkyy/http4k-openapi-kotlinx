@@ -157,13 +157,15 @@ internal class ExampleCheck(
         overridden: Boolean = false,
     ) {
         val expected = if (type == "integer") "number" else type
-        val found = jsonType(element)
+        var found = jsonType(element)
+        val fraction = type == "integer" && found == "number" && !isIntegral(element as JsonPrimitive)
+        if (fraction) found = "number with a fraction"
         require(found == expected) {
             val plain = descriptor.nonNullOriginal
             // The serial name of a contextual serializer does not say which class it is for.
             val name = plain.capturedKClass?.java?.name ?: plain.serialName
             val prefix = "${SchemaNames.shorten(location)}: ${SchemaNames.shorten(name)}: "
-            val mismatch = "JSON $expected, but the example is written as JSON $found"
+            val mismatch = "JSON ${if (fraction) type else expected}, but the example is written as JSON $found"
             if (overridden) {
                 "${prefix}the override's `type` contradicts the example: it says $mismatch"
             } else {
@@ -171,6 +173,13 @@ internal class ExampleCheck(
             }
         }
     }
+
+    // NaN and the infinities are no integers either.
+    private fun isIntegral(number: JsonPrimitive): Boolean =
+        number.content
+            .toBigDecimalOrNull()
+            ?.stripTrailingZeros()
+            ?.let { it.scale() <= 0 } == true
 
     private fun jsonType(element: JsonElement): String =
         when {
