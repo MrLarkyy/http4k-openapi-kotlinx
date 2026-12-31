@@ -27,6 +27,9 @@ internal data class UnfollowedReference(
         private const val SCHEMAS = "#/components/schemas/"
         private val UNIONS = listOf("oneOf", "anyOf")
 
+        /** What the specification allows as the name of a component; any other text in its place is a URI. */
+        private val COMPONENT_NAME = Regex("[a-zA-Z0-9._-]+")
+
         /** Which schema these mean depends on the way that led to them. */
         private val DYNAMIC = listOf("\$dynamicRef", "\$recursiveRef")
 
@@ -45,7 +48,8 @@ internal data class UnfollowedReference(
                     }
 
                     is JsonObject -> {
-                        of(element, document)?.let { (key, target) -> return UnfollowedReference("${place.pointer()}/$key", target) }
+                        val found = of(element, document) ?: scheme(place, element, document)
+                        found?.let { (key, target) -> return UnfollowedReference("${place.pointer()}/$key", target) }
                         for (key in element.keys.sortedDescending()) pending.add(Place(place, key, element.getValue(key)))
                     }
 
@@ -66,18 +70,33 @@ internal data class UnfollowedReference(
             return subtype(node)?.let { "discriminator" to it }
         }
 
+        /** A security scheme that the document or operation at [place] names by a URI instead of its name (OpenAPI 3.2). */
+        private fun scheme(
+            place: Place,
+            node: JsonObject,
+            document: DocumentSide,
+        ): Pair<String, String>? {
+            val inOperation = place.key in DocumentSide.METHODS || place.parent?.key == "additionalOperations"
+            if (place.parent != null && !inOperation) return null
+            val names = (node["security"] as? JsonArray).orEmpty().flatMap { (it as? JsonObject).orEmpty().keys }
+            val uri = names.firstOrNull { !COMPONENT_NAME.matches(it) && it !in document.components("securitySchemes") }
+            return uri?.let { "security" to it }
+        }
+
         /**
          * What the discriminator of [schema] leads to besides the branches of its union, which are compared: a schema that
-         * the mapping names, or without a union every schema that refers to this one.
+         * `mapping` or `defaultMapping` names, or without a union every schema that refers to this one.
          */
         private fun subtype(schema: JsonObject): String? {
-            val discriminator = schema["discriminator"] as? JsonObject
-            // Without the name of a property it is a schema itself, of a property called `discriminator`.
-            val property = RefResolver.string(discriminator?.get("propertyName")) ?: return null
+            val discriminator = schema["discriminator"] as? JsonObject ?: return null
+            val property = RefResolver.string(discriminator["propertyName"])
+            val mapping = discriminator["mapping"] as? JsonObject
+            // Without either it is a schema itself, of a property called `discriminator`.
+            if (property == null && mapping == null) return null
             val branches = UNIONS.flatMap { schema[it] as? JsonArray ?: emptyList() }
-            if (branches.isEmpty()) return property
+            if (branches.isEmpty()) return property.orEmpty()
             val refs = branches.mapNotNullTo(HashSet()) { RefResolver.string((it as? JsonObject)?.get("\$ref")) }
-            val mapped = (discriminator?.get("mapping") as? JsonObject)?.values.orEmpty().mapNotNull(RefResolver::string)
+            val mapped = (mapping?.values.orEmpty() + discriminator["defaultMapping"]).mapNotNull(RefResolver::string)
             return mapped.firstOrNull { it !in refs && SCHEMAS + it !in refs }
         }
     }

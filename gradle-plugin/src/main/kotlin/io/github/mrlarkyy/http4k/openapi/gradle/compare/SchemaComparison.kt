@@ -362,7 +362,8 @@ internal class SchemaComparison(
             val at = "$pointer/discriminator"
             val oldMapping = old?.get("mapping") as? JsonObject
             val newMapping = new?.get("mapping") as? JsonObject
-            if (oldMapping == null || newMapping == null || old["propertyName"] != new["propertyName"]) {
+            val others = (old.orEmpty().keys + new.orEmpty().keys).filterNot { it == "mapping" || it.startsWith("x-") }
+            if (oldMapping == null || newMapping == null || others.any { old[it] != new[it] }) {
                 breaking(at, "the discriminator changed and cannot be classified")
                 return
             }

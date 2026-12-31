@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import kotlin.test.assertEquals
 
@@ -108,6 +109,18 @@ class UnfollowedReferenceTest {
                 """"type":"object"""",
                 reference = "$media/schema/discriminator",
             ),
+            removedProperty(
+                "a subtype that only the default mapping leads to",
+                """{"oneOf":[${ref("#/components/schemas/A")}],"discriminator":{"propertyName":"k","defaultMapping":"B"}}""",
+                """"type":"object"""",
+                reference = "$media/schema/discriminator",
+            ),
+            removedProperty(
+                "a subtype that a discriminator without a property name leads to",
+                """{"discriminator":{"mapping":{"v":"B"}}}""",
+                """"type":"object"""",
+                reference = "$media/schema/discriminator",
+            ),
             fromScope("https://h.invalid/./b"),
             fromScope("https://h.invalid/x/../b"),
             fromScope("HTTPS://h.invalid/b"),
@@ -192,7 +205,32 @@ class UnfollowedReferenceTest {
                 """"securitySchemes":{"A":${ref("https://h.invalid/api#/components/securitySchemes/B")}}""",
                 "/components/securitySchemes/A/${'$'}ref",
             ),
+            removedScheme("a pointer", "#/components/securitySchemes/N"),
+            removedScheme("the document's own URI", "https://h.invalid/api#/components/securitySchemes/N"),
         )
+
+    /** The security scheme `N` is removed, which an operation names by the [uri]. */
+    private fun removedScheme(
+        name: String,
+        uri: String,
+    ) = Row(
+        "a removed security scheme named by $name",
+        """{"get":{"security":[{"$uri":[]}]}}""",
+        """"securitySchemes":{"N":{}}""",
+        """"securitySchemes":{}""",
+        "/paths/~1a/get/security",
+    )
+
+    @Test
+    fun `a removed security scheme that the document names by a uri is breaking`() {
+        val security = """"security":[{"#/components/securitySchemes/N":[]}]"""
+        val baseline = Json.parseToJsonElement("""{$security,"components":{"securitySchemes":{"N":{}}}}""").jsonObject
+        val current = Json.parseToJsonElement("""{$security}""").jsonObject
+
+        val changes = OpenApiComparison(baseline, current).compare()
+
+        assertEquals(listOf("/security"), changes.filter { it.severity == ChangeSeverity.BREAKING }.map { it.pointer })
+    }
 
     @TestFactory
     fun `any change is breaking once a document holds a reference that is not followed`(): List<DynamicTest> =

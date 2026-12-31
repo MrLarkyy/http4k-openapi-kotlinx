@@ -263,6 +263,20 @@ class SchemaComparisonTest {
                 """{"A":{},"B":{},"C":{}}""",
             ),
             Row(
+                "another default subtype",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A","b":"B"},"defaultMapping":"A"}}""",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A","b":"B"},"defaultMapping":"B"}}""",
+                listOf("B s/discriminator"),
+                listOf("B s/discriminator"),
+            ),
+            Row(
+                "a removed default subtype",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A"},"defaultMapping":"A"}}""",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A"}}}""",
+                listOf("B s/discriminator"),
+                listOf("B s/discriminator"),
+            ),
+            Row(
                 "a changed target of an anchor reference",
                 """{"${'$'}ref":"#Address"}""",
                 """{"${'$'}ref":"#Address"}""",

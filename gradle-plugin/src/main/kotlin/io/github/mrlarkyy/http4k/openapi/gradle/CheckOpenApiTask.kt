@@ -27,8 +27,9 @@ import java.nio.file.Files
  * Limitation: while the baseline or the generated document holds a reference that is not followed, anywhere, every
  * difference between the two outside `info` fails the task until the baseline is updated, even a new description. Such a
  * reference may lead to any part of the document, so the change cannot be classified. It is a `$ref` to another document,
- * to `#`, through `$self` or by an `$id` written in another way, any `$dynamicRef` or `$recursiveRef`, and a
- * `discriminator` that has no `oneOf` or `anyOf` beside it or maps a value to a schema that is not one of their `$ref`s.
+ * to `#`, through `$self` or by an `$id` written in another way, any `$dynamicRef` or `$recursiveRef`, a `security` that
+ * names a scheme by a URI, and a `discriminator` that has no `oneOf` or `anyOf` beside it or whose `mapping` or
+ * `defaultMapping` names a schema that is not one of their `$ref`s.
  *
  * The comparison runs in a JVM of its own, limited to 2 GiB of heap and 2 minutes; the task fails at either limit.
  */
