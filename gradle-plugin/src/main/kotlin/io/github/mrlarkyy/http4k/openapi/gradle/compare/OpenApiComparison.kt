@@ -32,13 +32,21 @@ internal class OpenApiComparison(
                 operations.pathItem(oldItem, newItem, pointer)
             }
         }
-        // In this order: a component compared here can hold another reference that is not followed.
-        operations.components()
-        collector.add(schemas.components(collector.before.components("schemas"), collector.after.components("schemas")))
         security.schemes()
         servers.compare(listOf(baseline), listOf(current), "")
         collector.otherMembers(baseline, current, HANDLED, "")
+        unfollowed(collector)
         return collector.changes()
+    }
+
+    /** A reference that is not followed can lead to any part of the document, so with one any difference may be breaking. */
+    private fun unfollowed(collector: ChangeCollector) {
+        if (baseline - "info" == current - "info") return
+        val found = UnfollowedReference.first(collector.before) ?: UnfollowedReference.first(collector.after) ?: return
+        collector.breaking(
+            found.pointer,
+            "the documents differ and hold a reference that is not followed, to '${found.target}', so the change cannot be classified",
+        )
     }
 
     private companion object {

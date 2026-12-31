@@ -30,6 +30,29 @@ val runnerJar =
         from(runner.output)
     }
 
+// Names the libraries in checker.jar, and fails for one whose licence nobody looked up.
+val bundledLibraries =
+    tasks.register("bundledLibraries") {
+        val libraries =
+            configurations.runtimeClasspath
+                .flatMap { it.incoming.artifacts.resolvedArtifacts }
+                .map { artifacts -> artifacts.map { it.id.componentIdentifier.displayName }.sorted() }
+        val apacheLicensed = listOf("org.jetbrains:annotations:", "org.jetbrains.kotlin:", "org.jetbrains.kotlinx:")
+        val list = layout.buildDirectory.file("bundledLibraries/THIRD-PARTY.txt")
+        inputs.property("libraries", libraries)
+        inputs.property("apacheLicensed", apacheLicensed)
+        outputs.file(list)
+        doLast {
+            val names = libraries.get()
+            val unknown = names.filterNot { name -> apacheLicensed.any(name::startsWith) }
+            check(unknown.isEmpty()) { "The licence of $unknown, packed into checker.jar, is not known to be Apache-2.0" }
+            list.get().asFile.writeText(
+                "This jar contains these libraries, under the Apache License, Version 2.0 (see LICENSE):\n\n" +
+                    names.joinToString("") { "$it\n" },
+            )
+        }
+    }
+
 // The comparison for the JVM that checkOpenApi starts. The libraries are packed in, because Gradle rewrites those on the
 // classpath of a plugin to call classes of its own.
 val checkerJar =
@@ -37,6 +60,9 @@ val checkerJar =
         archiveFileName.set("checker.jar")
         destinationDirectory.set(layout.buildDirectory.dir("checker"))
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        metaInf {
+            from(rootDir.resolve("LICENSE"), bundledLibraries)
+        }
         from(sourceSets.main.map { it.output.classesDirs }) {
             include("io/github/mrlarkyy/http4k/openapi/gradle/compare/**")
             include("io/github/mrlarkyy/http4k/openapi/gradle/internal/**")
@@ -123,6 +149,13 @@ for (variant in listOf("apiElements", "runtimeElements")) {
 
 tasks.validatePlugins {
     enableStricterValidation.set(true)
+}
+
+// The documents that http4k renders, as approved in the tests module.
+tasks.processTestResources {
+    from(rootDir.resolve("tests/src/test/resources/golden")) {
+        into("golden")
+    }
 }
 
 tasks.test {

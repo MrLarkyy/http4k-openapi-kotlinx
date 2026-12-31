@@ -2,23 +2,24 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.TestFactory
 import kotlin.test.assertEquals
 
-/** A reference that is not followed must not hide a breaking change of the component it leads to. */
+/** A reference that is not followed must not hide a breaking change of what it leads to. */
 class UnfollowedReferenceTest {
     /**
-     * The [path] item stays the same while the [baseline] components become the [current] ones; [expected] lists the
-     * changes as `<B, C or N> <pointer>`.
+     * The [path] item stays the same while the [baseline] components become the [current] ones; [reference] is the
+     * place of the reference that is reported as not followed, if any.
      */
     private data class Row(
         val name: String,
         val path: String,
         val baseline: String,
         val current: String,
-        val expected: List<String>,
+        val reference: String?,
     )
 
     private fun document(
@@ -36,20 +37,27 @@ class UnfollowedReferenceTest {
     private fun json(schema: String): String = """{"content":{"application/json":{"schema":$schema}}}"""
 
     private val withX = """"properties":{"x":{}}"""
-    private val changed = listOf("B #/components/schemas/B/properties/x")
+    private val media = "/paths/~1a/get/responses/200/content/application~1json"
+
+    /** A union of the component [branch] alone, with a discriminator that maps a value to [mapped]. */
+    private fun union(
+        branch: String,
+        mapped: String,
+    ): String = """{"oneOf":[${ref("#/components/schemas/$branch")}],"discriminator":{"propertyName":"k","mapping":{"v":"$mapped"}}}"""
 
     /** Property `x` of schema `B` is removed, which has the [members] and which [schema] leads to. */
     private fun removedProperty(
         name: String,
         schema: String,
         members: String,
-        others: String = "",
+        others: String = ""","A":{}""",
+        reference: String = "$media/schema/${'$'}ref",
     ) = Row(
         name,
         ok(json(schema)),
         """"schemas":{"B":{$members,$withX}$others}""",
         """"schemas":{"B":{$members}$others}""",
-        changed,
+        reference,
     )
 
     /** [removedProperty] where schema `A` with the id `https://h.invalid/a` refers to `b`, and `B` has the [id]. */
@@ -59,6 +67,7 @@ class UnfollowedReferenceTest {
             ref("#/components/schemas/A"),
             """"${'$'}id":"$id"""",
             ""","A":{"${'$'}id":"https://h.invalid/a","items":${ref("b")}}""",
+            "/components/schemas/A/items/${'$'}ref",
         )
 
     private val schemas =
@@ -69,18 +78,35 @@ class UnfollowedReferenceTest {
                 ref("https://h.invalid/api#/components/schemas/B"),
                 """"type":"object"""",
             ),
-            removedProperty("a dynamic reference", """{"${'$'}dynamicRef":"#n"}""", """"${'$'}dynamicAnchor":"n""""),
-            removedProperty("a recursive reference", """{"${'$'}recursiveRef":"#"}""", """"${'$'}recursiveAnchor":true"""),
-            removedProperty("a reference under an unknown keyword", """{"not":${ref("./b")}}""", """"${'$'}id":"b""""),
             removedProperty(
-                "a dynamic reference under an unknown keyword",
-                """{"not":{"${'$'}dynamicRef":"#n"}}""",
+                "a dynamic reference",
+                """{"${'$'}dynamicRef":"#n"}""",
                 """"${'$'}dynamicAnchor":"n"""",
+                reference = "$media/schema/${'$'}dynamicRef",
+            ),
+            removedProperty(
+                "a recursive reference",
+                """{"${'$'}recursiveRef":"#"}""",
+                """"${'$'}recursiveAnchor":true""",
+                reference = "$media/schema/${'$'}recursiveRef",
+            ),
+            removedProperty(
+                "a reference under an unknown keyword",
+                """{"not":${ref("./b")}}""",
+                """"${'$'}id":"b"""",
+                reference = "$media/schema/not/${'$'}ref",
             ),
             removedProperty(
                 "a subtype that only its base leads to",
                 """{"discriminator":{"propertyName":"kind"}}""",
                 """"type":"object"""",
+                reference = "$media/schema/discriminator",
+            ),
+            removedProperty(
+                "a subtype that only the mapping leads to",
+                union("A", "B"),
+                """"type":"object"""",
+                reference = "$media/schema/discriminator",
             ),
             fromScope("https://h.invalid/./b"),
             fromScope("https://h.invalid/x/../b"),
@@ -92,152 +118,106 @@ class UnfollowedReferenceTest {
                     "B":{"${'$'}id":"https://h.invalid/b","${'$'}defs":{"P<I>":{"type":"string"}}}}""",
                 """"schemas":{"A":{"${'$'}id":"https://h.invalid/a","items":${ref("b#/\$defs/P<I>")}},
                     "B":{"${'$'}id":"https://h.invalid/b","${'$'}defs":{"P<I>":{"type":"integer"}}}}""",
-                listOf("B #/components/schemas/B/${'$'}defs"),
+                "/components/schemas/A/items/${'$'}ref",
             ),
-            Row(
-                "a removed schema",
-                ok(json(ref("./b"))),
-                """"schemas":{"B":{"${'$'}id":"b"}}""",
-                """"schemas":{}""",
-                listOf("B #/components/schemas/B"),
-            ),
-            Row(
-                "a change that only breaks a request",
-                ok(json(ref("./b"))),
-                """"schemas":{"B":{"${'$'}id":"b"}}""",
-                """"schemas":{"B":{"${'$'}id":"b","minLength":1}}""",
-                listOf("B #/components/schemas/B", "C #/components/schemas/B"),
-            ),
-        )
-
-    private val unaffected =
-        listOf(
-            Row("unchanged schemas", ok(json(ref("./b"))), """"schemas":{"B":{$withX}}""", """"schemas":{"B":{$withX}}""", emptyList()),
             Row(
                 "a changed description",
                 ok(json(ref("./b"))),
                 """"schemas":{"B":{"description":"a"}}""",
                 """"schemas":{"B":{"description":"b"}}""",
-                emptyList(),
+                "$media/schema/${'$'}ref",
             ),
+            Row(
+                "a reference that only the generated document holds",
+                ok(json(ref("#/components/schemas/B"))),
+                """"schemas":{"B":{}}""",
+                """"schemas":{"B":{"items":${ref("./b")}}}""",
+                "/components/schemas/B/items/${'$'}ref",
+            ),
+        )
+
+    private val unaffected =
+        listOf(
+            Row("unchanged schemas", ok(json(ref("./b"))), """"schemas":{"B":{$withX}}""", """"schemas":{"B":{$withX}}""", null),
             Row(
                 "a changed schema nothing uses, without such a reference",
                 ok(json("{}")),
                 """"schemas":{"B":{$withX}}""",
                 """"schemas":{"B":{}}""",
-                emptyList(),
+                null,
             ),
-        )
-
-    /** A followed reference leads to `B` as well, but not in a way that compares all of its change. */
-    private val followedToo =
-        listOf(
             Row(
-                "a narrowed schema that a followed reference of a response leads to",
-                ok(json("""{"properties":{"b":${ref("#/components/schemas/B")},"other":${ref("./b")}}}""")),
+                "a property called discriminator",
+                ok(json("""{"properties":{"discriminator":{"type":"string"}}}""")),
+                """"schemas":{"B":{$withX}}""",
                 """"schemas":{"B":{}}""",
-                """"schemas":{"B":{"minLength":1}}""",
-                listOf("B #/components/schemas/B", "C #/components/schemas/B"),
-            ),
-            // A refers to B before and to C now, D to C before and to B now, so B is only ever compared with C.
-            Row(
-                "a schema that followed references compare with others",
-                ok(
-                    json(
-                        """{"properties":{"a":${ref("#/components/schemas/A")},"d":${ref("#/components/schemas/D")},
-                            "other":${ref("./b")}}}""",
-                    ),
-                ),
-                """"schemas":{"A":{"items":${ref("#/components/schemas/B")}},"B":{$withX},
-                    "C":{},"D":{"items":${ref("#/components/schemas/C")}}}""",
-                """"schemas":{"A":{"items":${ref("#/components/schemas/C")}},"B":{},
-                    "C":{$withX},"D":{"items":${ref("#/components/schemas/B")}}}""",
-                changed + "C #/components/schemas/C/properties/x",
+                null,
             ),
             Row(
-                "a removed schema that a followed reference led to",
-                ok(json("""{"properties":{"a":${ref("#/components/schemas/A")},"other":${ref("./b")}}}""")),
-                """"schemas":{"A":{"items":${ref("#/components/schemas/B")}},"B":{}}""",
-                """"schemas":{"A":{"items":{}}}""",
-                listOf("B #/components/schemas/B"),
-            ),
-            Row(
-                "a response that followed references compare with others",
-                """{"get":{"responses":{"200":${ref("#/components/responses/A")},"201":${ref("#/components/responses/D")},
-                    "202":${ref("https://h.invalid/api#/components/responses/B")}}}}""",
-                """"responses":{"A":${ref("#/components/responses/B")},"B":${json("{}")},
-                    "C":{},"D":${ref("#/components/responses/C")}}""",
-                """"responses":{"A":${ref("#/components/responses/C")},"B":{},
-                    "C":${json("{}")},"D":${ref("#/components/responses/B")}}""",
-                listOf(
-                    "B /components/responses/B/content/application~1json",
-                    "C /components/responses/C/content/application~1json",
-                ),
+                "a discriminator whose mapping names the branches",
+                ok(json(union("B", "#/components/schemas/B"))),
+                """"schemas":{"B":{$withX}}""",
+                """"schemas":{"B":{}}""",
+                null,
             ),
         )
 
-    private val own = "https://h.invalid/api#/components"
+    /** The [section] of the components loses `N`, which the [path] refers to by the document's own URI at [reference]. */
+    private fun removedComponent(
+        section: String,
+        reference: String,
+        path: (String) -> String,
+    ) = Row(
+        "a removed one of the $section",
+        path(ref("https://h.invalid/api#/components/$section/N")),
+        """"$section":{"N":{}}""",
+        """"$section":{}""",
+        "$reference/${'$'}ref",
+    )
 
     private val otherComponents =
         listOf(
+            removedComponent("pathItems", "/paths/~1a") { it },
+            removedComponent("parameters", "/paths/~1a/get/parameters/0") { """{"get":{"parameters":[$it]}}""" },
+            removedComponent("requestBodies", "/paths/~1a/get/requestBody") { """{"get":{"requestBody":$it}}""" },
+            removedComponent("responses", "/paths/~1a/get/responses/200") { ok(it) },
+            removedComponent("mediaTypes", "/paths/~1a/get/responses/200/content/a~1b") { ok("""{"content":{"a/b":$it}}""") },
+            removedComponent("headers", "/paths/~1a/get/responses/200/headers/H") { ok("""{"headers":{"H":$it}}""") },
+            removedComponent("callbacks", "/paths/~1a/get/callbacks/c") { """{"get":{"callbacks":{"c":$it}}}""" },
+            removedComponent("x-schemas", "$media/schema") { ok(json(it)) },
             Row(
-                "a path item",
-                ref("$own/pathItems/I"),
-                """"pathItems":{"I":{"get":{}}}""",
-                """"pathItems":{"I":{}}""",
-                listOf("B /components/pathItems/I/get"),
-            ),
-            Row(
-                "a parameter",
-                """{"get":{"parameters":[${ref("$own/parameters/P")}]}}""",
-                """"parameters":{"P":{"name":"p","in":"query"}}""",
-                """"parameters":{"P":{"name":"q","in":"query"}}""",
-                listOf("B /components/parameters/P", "C /components/parameters/P"),
-            ),
-            Row(
-                "a request body",
-                """{"post":{"requestBody":${ref("$own/requestBodies/R")}}}""",
-                """"requestBodies":{"R":{"content":{}}}""",
-                """"requestBodies":{"R":{"content":{},"required":true}}""",
-                listOf("B /components/requestBodies/R/required"),
-            ),
-            Row(
-                "a response",
-                ok(ref("$own/responses/R")),
-                """"responses":{"R":${json("{}")}}""",
-                """"responses":{"R":{}}""",
-                listOf("B /components/responses/R/content/application~1json"),
-            ),
-            Row(
-                "a removed response",
-                ok(ref("$own/responses/R")),
-                """"responses":{"R":{}}""",
-                """"responses":{}""",
-                listOf("B /components/responses/R"),
-            ),
-            Row(
-                "a media type",
-                ok("""{"content":{"application/json":${ref("$own/mediaTypes/M")}}}"""),
-                """"mediaTypes":{"M":{"schema":{$withX}}}""",
-                """"mediaTypes":{"M":{"schema":{}}}""",
-                listOf("B /components/mediaTypes/M/schema/properties/x"),
-            ),
-            Row(
-                "a schema of an unchanged response",
-                ok(ref("$own/responses/R")),
-                """"responses":{"R":${json(ref("#/components/schemas/B"))}},"schemas":{"B":{$withX}}""",
-                """"responses":{"R":${json(ref("#/components/schemas/B"))}},"schemas":{"B":{}}""",
-                changed,
+                "a removed security scheme that another one refers to",
+                "{}",
+                """"securitySchemes":{"A":${ref("https://h.invalid/api#/components/securitySchemes/B")},"B":{}}""",
+                """"securitySchemes":{"A":${ref("https://h.invalid/api#/components/securitySchemes/B")}}""",
+                "/components/securitySchemes/A/${'$'}ref",
             ),
         )
 
     @TestFactory
-    fun `a changed component is compared when a reference that is not followed may lead to it`(): List<DynamicTest> =
-        (schemas + unaffected + followedToo + otherComponents).map { row ->
+    fun `any change is breaking once a document holds a reference that is not followed`(): List<DynamicTest> =
+        (schemas + otherComponents + unaffected).map { row ->
             dynamicTest(row.name) {
                 val changes = OpenApiComparison(document(row.path, row.baseline), document(row.path, row.current)).compare()
 
-                assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
+                val unfollowed = changes.filter { it.severity == ChangeSeverity.BREAKING && "not followed" in it.message }
+                assertEquals(listOfNotNull(row.reference), unfollowed.map { it.pointer })
             }
         }
+
+    @TestFactory
+    fun `a compatible change of a document that http4k rendered stays compatible`(): List<DynamicTest> =
+        listOf("basic", "serializable")
+            .flatMap { name -> listOf("3.0", "3.0.current", "3.1", "3.1.current").map { "contract-$name-$it" } }
+            .map { name ->
+                dynamicTest(name) {
+                    val golden = checkNotNull(javaClass.getResource("/golden/$name.json")).readText()
+                    val baseline = Json.parseToJsonElement(golden).jsonObject
+                    val paths = baseline.getValue("paths").jsonObject + ("/added" to JsonObject(emptyMap()))
+
+                    val changes = OpenApiComparison(baseline, JsonObject(baseline + ("paths" to JsonObject(paths)))).compare()
+
+                    assertEquals(listOf("COMPATIBLE /paths/~1added"), changes.map { "${it.severity} ${it.pointer}" })
+                }
+            }
 }

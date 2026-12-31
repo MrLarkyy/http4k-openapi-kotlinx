@@ -22,13 +22,13 @@ import java.nio.file.Files
  * `x-` extensions are ignored.
  *
  * A `$ref` is followed within its document, also when it names a schema there by its `$id`. One to anything else is never
- * opened and only compared by its text.
+ * opened.
  *
- * An unchanged reference that is not followed may still lead to a component of the document, for example through `$self`,
- * by an `$id` written in another way or as a `$dynamicRef`; so may a `discriminator` without `oneOf` or `anyOf`. As soon
- * as a compared part has one, every changed component is compared with the one of the same name too, a schema as part of
- * both a request and a response, and a removed one counts as breaking. A change of a component that nothing uses can then
- * fail the task.
+ * Limitation: while the baseline or the generated document holds a reference that is not followed, anywhere, every
+ * difference between the two outside `info` fails the task until the baseline is updated, even a new description. Such a
+ * reference may lead to any part of the document, so the change cannot be classified. It is a `$ref` to another document,
+ * to `#`, through `$self` or by an `$id` written in another way, any `$dynamicRef` or `$recursiveRef`, and a
+ * `discriminator` that has no `oneOf` or `anyOf` beside it or maps a value to a schema that is not one of their `$ref`s.
  *
  * The comparison runs in a JVM of its own, limited to 2 GiB of heap and 2 minutes; the task fails at either limit.
  */

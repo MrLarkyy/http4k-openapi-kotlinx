@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import io.github.mrlarkyy.http4k.openapi.gradle.internal.OpenApiDocument
 import java.io.File
+import kotlin.concurrent.thread
 
 /**
  * Entry point of the JVM that [ComparisonProcess] starts. The paths of the two documents and the result are in files
@@ -21,13 +22,26 @@ internal object ComparisonMain {
     /** No path can contain it. */
     const val SEPARATOR: Char = '\u0000'
 
+    /** The exit code when the time limit was reached. */
+    const val TIMED_OUT: Int = 4
+
+    /** The only argument is the time limit in milliseconds. */
     @JvmStatic
     fun main(args: Array<String>) {
+        stopAfter(args.single().toLong())
         val (baseline, document) = File(DOCUMENTS).readText().split(SEPARATOR).map(::File)
         try {
             compare(baseline, document).write(File(REPORT))
         } catch (failed: DocumentException) {
             File(FAILURE).writeText(failed.message.orEmpty())
+        }
+    }
+
+    /** [ComparisonProcess] stops this JVM at the limit too, but not when the Gradle daemon was killed. */
+    private fun stopAfter(milliseconds: Long) {
+        thread(isDaemon = true, name = "time limit") {
+            Thread.sleep(milliseconds)
+            Runtime.getRuntime().halt(TIMED_OUT)
         }
     }
 

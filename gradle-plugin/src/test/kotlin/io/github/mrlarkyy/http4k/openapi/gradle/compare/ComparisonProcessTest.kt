@@ -6,9 +6,11 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.time.Duration
 import java.util.stream.Collectors
+import java.util.zip.ZipInputStream
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 
 class ComparisonProcessTest {
     @TempDir
@@ -42,6 +44,41 @@ class ComparisonProcessTest {
         assertContains(failure.message.orEmpty(), baseline.path)
         assertContains(failure.message.orEmpty(), "limit of 1 ms")
         assertEquals(emptySet(), children() - before)
+    }
+
+    @Test
+    fun `the comparison stops itself at the time limit when nobody else does`() {
+        // Takes far longer than a millisecond to read.
+        val baseline = document("approved.json", (0..200_000).joinToString(",") { """"/$it":{}""" })
+        val work = work()
+        work.resolve("documents.txt").writeText("$baseline\u0000$baseline")
+        val java = File(System.getProperty("java.home"), "bin/java").path
+
+        val process =
+            ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), ComparisonMain::class.java.name, "1")
+                .directory(work)
+                .redirectErrorStream(true)
+                .redirectOutput(directory.resolve("output.txt"))
+                .start()
+
+        assertEquals(4, process.waitFor(), directory.resolve("output.txt").readText())
+    }
+
+    @Test
+    fun `the jar with the bundled libraries holds their licence and names`() {
+        val texts = HashMap<String, String>()
+
+        ZipInputStream(assertNotNull(ComparisonProcess::class.java.getResourceAsStream("checker.jar"))).use { jar ->
+            generateSequence(jar::getNextEntry)
+                .filter { it.name in setOf("META-INF/LICENSE", "META-INF/THIRD-PARTY.txt") }
+                .forEach { texts[it.name] = jar.readBytes().decodeToString() }
+        }
+
+        assertContains(texts["META-INF/LICENSE"].orEmpty(), "Apache License")
+        val libraries = texts["META-INF/THIRD-PARTY.txt"].orEmpty()
+        assertContains(libraries, "org.jetbrains.kotlin:kotlin-stdlib:")
+        assertContains(libraries, "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:")
+        assertContains(libraries, "org.jetbrains:annotations:")
     }
 
     @Test

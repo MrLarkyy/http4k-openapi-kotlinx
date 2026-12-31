@@ -34,7 +34,7 @@ internal class ComparisonProcess(
 
         val stopped = "The comparison with the OpenAPI baseline $baseline was stopped: it needs more than the limit of"
         return when {
-            exitCode == null -> {
+            exitCode == null || exitCode == ComparisonMain.TIMED_OUT -> {
                 throw GradleException("$stopped ${timeLimit.toMillis()} ms")
             }
 
@@ -72,6 +72,7 @@ internal class ComparisonProcess(
                 "-cp",
                 CHECKER,
                 ComparisonMain::class.java.name,
+                timeLimit.toMillis().toString(),
             )
         // They could change the limits.
         builder.environment().keys.removeAll(setOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"))

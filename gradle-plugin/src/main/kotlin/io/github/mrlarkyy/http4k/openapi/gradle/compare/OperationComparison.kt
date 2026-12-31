@@ -13,42 +13,11 @@ internal class OperationComparison(
 ) {
     private val before = collector.before
     private val after = collector.after
-    private var unfollowed = false
 
     private data class Parameter(
         val node: JsonObject,
         val pointer: String,
     )
-
-    /** Compares the components other than schemas when some reference to one was not followed: it may lead to any of them. */
-    fun components() {
-        if (!unfollowed) return
-        components("pathItems", ::pathItem)
-        components("parameters") { old, new, at -> parameters(mapOf(parameter(before, old, at)), mapOf(parameter(after, new, at))) }
-        components("requestBodies", ::requestBody)
-        components("responses") { old, new, at -> response(before.dereference(old, at), after.dereference(new, at), at) }
-        components("mediaTypes") { old, new, at ->
-            val oldMedia = before.dereference(old, at)
-            val newMedia = after.dereference(new, at)
-            Direction.entries.forEach { mediaType(oldMedia, newMedia, it, at) }
-        }
-    }
-
-    private fun components(
-        section: String,
-        compare: (JsonElement, JsonElement, String) -> Unit,
-    ) {
-        val current = after.components(section)
-        for ((name, old) in before.components(section)) {
-            val new = current[name]
-            val pointer = "/components/$section/${escaped(name)}"
-            if (new == null) {
-                collector.breaking(pointer, SchemaComparison.COMPONENT_REMOVED)
-            } else if (old != new) {
-                compare(old, new, pointer)
-            }
-        }
-    }
 
     fun pathItem(
         old: JsonElement,
@@ -98,29 +67,21 @@ internal class OperationComparison(
         for ((holder, pointer) in listOf(item to itemPointer, operation to operationPointer)) {
             val list = holder["parameters"] ?: continue
             side.array(list, "$pointer/parameters").forEachIndexed { index, element ->
-                parameters += parameter(side, element, "$pointer/parameters/$index")
+                val at = "$pointer/parameters/$index"
+                val node = side.dereference(element, at)
+                val key =
+                    if ("\$ref" in node) {
+                        "referenced by ${node["\$ref"]}"
+                    } else {
+                        val location = side.string(node["in"], "$at/in")
+                        val name = side.string(node["name"], "$at/name")
+                        // Header names are case insensitive.
+                        "'${if (location == "header") name.lowercase() else name}' in $location"
+                    }
+                parameters[key] = Parameter(node, at)
             }
         }
         return parameters
-    }
-
-    /** A parameter with its location and name. */
-    private fun parameter(
-        side: DocumentSide,
-        element: JsonElement,
-        at: String,
-    ): Pair<String, Parameter> {
-        val node = side.dereference(element, at)
-        val key =
-            if ("\$ref" in node) {
-                "referenced by ${node["\$ref"]}"
-            } else {
-                val location = side.string(node["in"], "$at/in")
-                val name = side.string(node["name"], "$at/name")
-                // Header names are case insensitive.
-                "'${if (location == "header") name.lowercase() else name}' in $location"
-            }
-        return key to Parameter(node, at)
     }
 
     private fun parameters(
@@ -321,12 +282,7 @@ internal class OperationComparison(
         pointer: String,
     ): Boolean {
         val refers = listOf(old, new).any { (it["\$ref"] as? JsonPrimitive)?.isString == true }
-        if (refers && old != new) {
-            collector.breaking(pointer, "refers outside the document and cannot be compared")
-        } else if (refers) {
-            unfollowed = true
-            schemas.markUnfollowed()
-        }
+        if (refers && old != new) collector.breaking(pointer, "refers outside the document and cannot be compared")
         return refers
     }
 

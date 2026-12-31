@@ -291,7 +291,7 @@ class OpenApiComparisonTest {
                 "a removed scheme beside an external callback",
                 get("""{"callbacks":{"c":{"${'$'}ref":"https://api.invalid/c.json"}}}""") + ",$keyScheme",
                 get("""{"callbacks":{"c":{"${'$'}ref":"https://api.invalid/c.json"}}}""") + ""","components":{}""",
-                listOf("C /components/securitySchemes/key"),
+                listOf("C /components/securitySchemes/key", "B $at/callbacks/c/${'$'}ref"),
             ),
             Row(
                 "a removed scheme a described callback reference still requires",
@@ -381,7 +381,7 @@ class OpenApiComparisonTest {
                 "a reference by an id that no schema has any more",
                 byId(""""${'$'}id":"https://a.invalid/b","type":"string""""),
                 byId(""""type":"string""""),
-                listOf("B #/components/schemas/A/properties/p"),
+                listOf("B #/components/schemas/A/properties/p", "B /components/schemas/A/properties/p/${'$'}ref"),
             ),
             Row(
                 "an unchanged recursive schema with an id written out twice",
@@ -436,13 +436,13 @@ class OpenApiComparisonTest {
                 "another external parameter",
                 get("""{"parameters":[{"${'$'}ref":"https://api.invalid/p.json"}]}"""),
                 get("""{"parameters":[{"${'$'}ref":"https://api.invalid/q.json"}]}"""),
-                listOf("B $at/parameters/0", "B $at/parameters/0"),
+                listOf("B $at/parameters/0", "B $at/parameters/0", "B $at/parameters/0/${'$'}ref"),
             ),
             Row(
                 "a header's reference by an id that only the generated document has",
                 header + ""","components":{"schemas":{"B":{}}}""",
                 header + ""","components":{"schemas":{"B":{"${'$'}id":"https://a.invalid/b"}}}""",
-                listOf("N https://a.invalid/b"),
+                listOf("B $at/responses/200/headers/h/schema/${'$'}ref", "N https://a.invalid/b"),
             ),
             Row(
                 "an unchanged external response",
