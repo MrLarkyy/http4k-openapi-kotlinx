@@ -83,6 +83,23 @@ class SchemaComparisonTest {
             row("a removed enum value", """{"enum":["a","b"]}""", """{"enum":["a"]}""", broken, "/enum"),
             row("an added enum value", """{"enum":["a"]}""", """{"enum":["a","b"]}""", widened, "/enum"),
             row("an added enum", "{}", """{"enum":["a"]}""", narrowed, "/enum"),
+            row("enum numbers written differently", """{"enum":[1,100,0]}""", """{"enum":[1.0,1e2,-0.0]}""", same),
+            row("a const number written differently", """{"const":1}""", """{"const":1.0}""", same),
+            row("nested enum numbers written differently", """{"enum":[{"a":[1]}]}""", """{"enum":[{"a":[1.0]}]}""", same),
+            row(
+                "an enum number replaced by its text",
+                """{"enum":[1]}""",
+                """{"enum":["1"]}""",
+                listOf("B", "C") to listOf("B", "B"),
+                "/enum",
+            ),
+            row(
+                "an enum number with a huge exponent",
+                """{"enum":[1e-1000000000,1]}""",
+                """{"enum":[1]}""",
+                broken,
+                "/enum",
+            ),
             row("a removed property", """{"properties":{"a":{}}}""", """{"properties":{}}""", broken, "/properties/a"),
             row(
                 "an added optional property",
@@ -368,6 +385,13 @@ class SchemaComparisonTest {
                 }
             }
         }
+
+    @Test
+    fun `a removed round enum number is reported without an exponent`() {
+        val changes = compare("""{"enum":[1,100]}""", """{"enum":[1]}""", Direction.REQUEST, "{}", "{}")
+
+        assertEquals(listOf("the enum value 100 was removed"), changes.map { it.message })
+    }
 
     @TestFactory
     fun `a reference that cannot be followed fails naming it`(): List<DynamicTest> =

@@ -72,6 +72,7 @@ internal data class SchemaShape(
         val ANY: SchemaShape = SchemaShape()
 
         private const val MAX_NUMBER_LENGTH = 1000
+        private const val MAX_WRITTEN_ZEROS = 20
         private const val NULL = "null"
         private val NULL_ONLY = SchemaShape(nullable = true, types = emptySet())
         private val COUNTS =
@@ -203,8 +204,11 @@ internal data class SchemaShape(
             when (value) {
                 is JsonObject -> JsonObject(value.toSortedMap().mapValues { ordered(it.value) })
                 is JsonArray -> JsonArray(value.map(::ordered))
-                else -> value
+                else -> number(value)?.let { JsonPrimitive(readable(it)) } ?: value
             }
+
+        /** Writes 100 as `100` instead of `1E+2`, but does not write out the zeros of a huge exponent. */
+        private fun readable(number: BigDecimal): BigDecimal = if (number.scale() in -MAX_WRITTEN_ZEROS..-1) number.setScale(0) else number
 
         private fun branches(value: JsonElement): List<SchemaShape>? = (value as? JsonArray)?.map(::of)
 
