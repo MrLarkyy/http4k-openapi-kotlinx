@@ -14,7 +14,8 @@ import kotlin.test.assertEquals
 
 /**
  * Changes one keyword at a time, at every place of a document, and compares which changes pass with the lists below. The
- * lists are the contract: a change that they do not name fails the check.
+ * lists are the contract: a change that they do not name fails the check, and one that they name passes at every place
+ * but its [BreakingPlaces].
  */
 class OpenApiMutationTest {
     /** Schema changes after which more values are accepted: harmless in a request, breaking in a response. */
@@ -96,7 +97,9 @@ class OpenApiMutationTest {
         )
 
     /** Schema changes that pass in both directions. */
-    private val harmless = setOf("add an optional property") + SchemaMutations.ANNOTATIONS + SchemaMutations.REWRITES
+    private val harmless =
+        setOf("add an optional property", "add a property to an inline allOf branch") +
+            SchemaMutations.ANNOTATIONS + SchemaMutations.REWRITES
 
     /** What only OpenAPI 3.1 has: a keyword beside a `$ref` counts, and `const`. */
     private val narrowingsOf31 = setOf("add a sibling of \$ref", "add const")
@@ -258,22 +261,31 @@ class OpenApiMutationTest {
             .compare()
             .any { it.severity == ChangeSeverity.BREAKING }
 
-    /** The names of the [mutations] that pass at one of the places of [document] at least, each with the first such place. */
-    private fun passing(
+    /** What became of one mutation at one place. */
+    private data class Outcome(
+        val mutation: String,
+        val place: String,
+        val passes: Boolean,
+    )
+
+    /** The outcome of each of the [mutations] at every place of [document] where it applies. */
+    private fun outcomes(
         document: JsonElement,
         mutations: List<Mutation>,
-    ): Map<String, String> {
-        val passing = LinkedHashMap<String, String>()
-        for (path in placesIn(document)) {
+    ): List<Outcome> =
+        placesIn(document).flatMap { path ->
             val union = if (path.last() is Int) document.at(path.dropLast(1)) as JsonArray else JsonArray(emptyList())
-            for (mutation in mutations) {
-                if (mutation.name in passing || !SchemaMutations.changesUnion(mutation, document.at(path), union)) continue
-                val current = mutated(document, path, listOf(mutation)) ?: continue
-                if (!isBreaking(document, current)) passing[mutation.name] = path.drop(2).joinToString("/")
-            }
+            mutations
+                .filter { SchemaMutations.changesUnion(it, document.at(path), union) }
+                .mapNotNull { mutation ->
+                    mutated(document, path, listOf(mutation))?.let { current ->
+                        Outcome(mutation.name, path.drop(2).joinToString("/"), !isBreaking(document, current))
+                    }
+                }
         }
-        return passing
-    }
+
+    private fun List<Outcome>.placesByMutation(): Map<String, Set<String>> =
+        groupBy({ it.mutation }, { it.place }).mapValues { (_, places) -> places.toSet() }.toSortedMap()
 
     private fun mutated(
         document: JsonElement,
@@ -315,9 +327,19 @@ class OpenApiMutationTest {
             val document = document(version, direction, richSchemas(version))
             val allowed = allowed(version, direction)
 
-            val passing = passing(document, SchemaMutations.all(version))
+            val (passing, breaking) = outcomes(document, SchemaMutations.all(version)).partition { it.passes }
 
-            assertEquals(allowed.sorted(), passing.keys.sorted(), "passed at ${passing - allowed}, never at ${allowed - passing.keys}")
+            val passed = passing.placesByMutation()
+            assertEquals(allowed.sorted(), passed.keys.sorted(), "passed at ${passed - allowed}, never at ${allowed - passed.keys}")
+            val broken = breaking.filter { it.mutation in allowed }.placesByMutation()
+            val expected = BreakingPlaces.of(version, direction)
+            val differences =
+                (expected.keys + broken.keys).sorted().flatMap { mutation ->
+                    val listed = expected[mutation].orEmpty()
+                    val actual = broken[mutation].orEmpty()
+                    (listed - actual).map { "$mutation passes at $it" } + (actual - listed).map { "$mutation breaks at $it" }
+                }
+            assertEquals(emptyList(), differences)
         }
 
     @TestFactory
@@ -327,7 +349,9 @@ class OpenApiMutationTest {
             val passed =
                 SchemaMutations.entangled(version).flatMap { root ->
                     val document = document(version, direction, schemasOf("""{"components":{"schemas":$root}}"""))
-                    (passing(document, mutations) - SchemaMutations.ANNOTATIONS).map { (name, place) -> "$name at $place of $root" }
+                    outcomes(document, mutations)
+                        .filter { it.passes && it.mutation !in SchemaMutations.ANNOTATIONS }
+                        .map { "${it.mutation} at ${it.place} of $root" }
                 }
 
             assertEquals(emptyList(), passed)

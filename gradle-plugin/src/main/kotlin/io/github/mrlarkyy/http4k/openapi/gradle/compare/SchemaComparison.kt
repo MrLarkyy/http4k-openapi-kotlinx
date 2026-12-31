@@ -173,8 +173,7 @@ internal class SchemaComparison(
             new: SchemaShape,
         ): Boolean =
             !old.isModelled || !new.isModelled || partsBefore.overlap(old) || partsAfter.overlap(new) ||
-                // Named by the schema itself now, but by a part of it before.
-                partsBefore.speakOf(old, new.properties.keys - old.properties.keys)
+                partsBefore.moved(old, new, partsAfter)
 
         private fun isExternal(
             ref: String?,
@@ -279,7 +278,16 @@ internal class SchemaComparison(
             )
             oneOf(old, new)
             branches(old.anyOf.orEmpty(), new.anyOf.orEmpty(), "anyOf", ::narrowing, ::widening)
-            branches(old.allOf, new.allOf, "allOf", ::widening, ::narrowing)
+            branches(
+                old.allOf,
+                new.allOf,
+                "allOf",
+                ::widening,
+                ::narrowing,
+                // Fewer rules, but a property that the client sends is not known any more.
+                removedBreaks = { partsBefore.mayDeclareProperties(old.allOf[it]) },
+                pairsInline = true,
+            )
             discriminator(old.discriminator, new.discriminator)
             other(old.other, new.other)
             conflicts(old.conflicts, new.conflicts)
@@ -483,8 +491,8 @@ internal class SchemaComparison(
                 "oneOf",
                 removed = { at, message -> narrowing(at, message) },
                 added = { at, message -> widening(at, message) },
-                removedMayOverlap = { !removable.isApart(it) },
-                addedMayOverlap = { !addable.isApart(it) },
+                removedBreaks = { !removable.isApart(it) },
+                addedBreaks = { !addable.isApart(it) },
             )
         }
 
@@ -502,30 +510,29 @@ internal class SchemaComparison(
             descend("$pointer/$keyword").compare(old ?: SchemaShape.ANY, new ?: SchemaShape.ANY)
         }
 
-        /** Branches are matched by their `$ref`, the others by equality. */
+        /** [removedBreaks] and [addedBreaks] tell of a branch whether [removed] and [added] are too lenient for it. */
         private fun branches(
             old: List<SchemaShape>,
             new: List<SchemaShape>,
             keyword: String,
             removed: (String, String) -> Unit,
             added: (String, String) -> Unit,
-            removedMayOverlap: (Int) -> Boolean = { false },
-            addedMayOverlap: (Int) -> Boolean = { false },
+            removedBreaks: (Int) -> Boolean = { false },
+            addedBreaks: (Int) -> Boolean = { false },
+            pairsInline: Boolean = false,
         ) {
-            val unmatched = LinkedHashMap<Any, ArrayDeque<Int>>()
-            old.forEachIndexed { index, branch -> unmatched.getOrPut(branch.ref ?: branch) { ArrayDeque() }.add(index) }
-            new.forEachIndexed { index, branch ->
-                val match = unmatched[branch.ref ?: branch]?.removeFirstOrNull()
+            val matches = BranchMatches(old, new, pairsInline)
+            matches.origins.forEachIndexed { index, origin ->
                 val at = "$pointer/$keyword/$index"
-                if (match != null) {
-                    descend(at).compare(old[match], branch)
+                if (origin != null) {
+                    descend(at).compare(old[origin], new[index])
                 } else {
-                    val report: (String, String) -> Unit = if (addedMayOverlap(index)) ::breaking else added
+                    val report: (String, String) -> Unit = if (addedBreaks(index)) ::breaking else added
                     report(at, "a '$keyword' branch was added")
                 }
             }
-            for (index in unmatched.values.flatten()) {
-                val report: (String, String) -> Unit = if (removedMayOverlap(index)) ::breaking else removed
+            for (index in matches.removed) {
+                val report: (String, String) -> Unit = if (removedBreaks(index)) ::breaking else removed
                 report("$pointer/$keyword/$index", "a '$keyword' branch was removed")
             }
         }

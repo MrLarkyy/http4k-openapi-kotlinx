@@ -348,14 +348,20 @@ and `Compatible`. It is written whether the check passes or fails. Each change i
 that the comparison finds for it; a change that is compatible where the comparison reads it is under `Not compared` when
 a part that is not compared refers to its place, such as a callback, a response header or the `operationRef` of a link.
 
+Not every change of the contract is judged. Changes of callbacks, webhooks, response headers and links, server variables,
+security scheme flows, `operationId` and members that the comparison does not know are only listed under `Not compared`:
+the check passes, although such a change can break a client, for example one generated from the `operationId`s. Look
+through that section when you review a change.
+
 Besides removals, the check fails on changes that only look harmless: a schema that no longer accepts null, 3.0 keywords
 left in a document that moves to 3.1, keywords beside a `$ref` that conflict with its target, a changed `xml` object, a
-property added where `additionalProperties` gives it another meaning, any change in or below a schema that uses keywords
-such as `patternProperties`, `unevaluatedProperties` or `not` or describes one property, the items of a list or the
-values of a map in several parts of an `allOf`, a `oneOf` branch added to a request or removed from a response that may
-share values with another, a status, media type or path that contradicts the range, default, template or media type
-without parameters which covered it, a changed `encoding`, and a changed list that holds a parameter or a server URL
-twice. See the [changelog](CHANGELOG.md) for all of them and for what the comparison does not
+property added where `additionalProperties` gives it another meaning, an `allOf` member that declares properties removed
+from a request, a property that moves from one part of an `allOf`, `oneOf` or `anyOf` to another, any change in or below
+a schema that uses keywords such as `patternProperties`, `unevaluatedProperties` or `not` or describes one property, the
+items of a list or the values of a map in several parts of an `allOf`, a `oneOf` branch added to a request or removed
+from a response that may share values with another, a status, media type or path that contradicts the range, default,
+template or media type without parameters which covered it, a changed `encoding`, and a changed list that holds a
+parameter or a server URL twice. See the [changelog](CHANGELOG.md) for all of them and for what the comparison does not
 follow. One limit to know: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it
 can alter which branch a value matches.
 

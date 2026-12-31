@@ -20,6 +20,8 @@ internal class SchemaParts(
 
         /** Whether it has a schema for the elements of an array. */
         var hasItems = false
+
+        val ofProperties: Boolean get() = isOpen || names.isNotEmpty()
     }
 
     /**
@@ -28,9 +30,9 @@ internal class SchemaParts(
      * part then says too little about the values the schema accepts.
      */
     fun overlap(shape: SchemaShape): Boolean {
-        if (shape.ref == null && shape.allOf.isEmpty() && shape.oneOf == null && shape.anyOf == null) return false
+        if (!isComposed(shape)) return false
         val parts = ArrayList<List<SchemaShape>>()
-        val own = shape.copy(ref = null, allOf = emptyList(), oneOf = null, anyOf = null)
+        val own = own(shape)
         if (own.properties.isNotEmpty() || own.required.isNotEmpty() || own.items != null || isOpen(own)) parts.add(listOf(own))
         shape.ref?.let { parts.add(listOf(SchemaShape(ref = it))) }
         shape.allOf.forEach { parts.add(listOf(it)) }
@@ -47,21 +49,120 @@ internal class SchemaParts(
             seen.addAll(subjects.names)
             hasItems = hasItems || subjects.hasItems
             hasOpen = hasOpen || subjects.isOpen
-            if (subjects.isOpen || subjects.names.isNotEmpty()) ofProperties++
+            if (subjects.ofProperties) ofProperties++
         }
         return hasOpen && ofProperties > 1
     }
 
-    /** Whether an `allOf`, `oneOf` or `anyOf` of the [shape] says something about a property with one of the [names]. */
-    fun speakOf(
-        shape: SchemaShape,
-        names: Set<String>,
+    /**
+     * Whether a part of [new], of the document that [after] is for, speaks of a value inside that another part of [old]
+     * spoke of and this one did not. Comparing each part with what it was before then takes the value for a new one.
+     */
+    fun moved(
+        old: SchemaShape,
+        new: SchemaShape,
+        after: SchemaParts,
     ): Boolean {
-        val parts = shape.allOf + shape.oneOf.orEmpty() + shape.anyOf.orEmpty()
-        if (names.isEmpty() || parts.isEmpty()) return false
-        val subjects = subjects(parts)
-        return subjects.isOpen || names.any { it in subjects.names }
+        if (!isComposed(old) && !isComposed(new)) return false
+        // The reference that only one of them has is replaced by its target, and the result compared, later.
+        if ((old.ref == null) != (new.ref == null)) return false
+        val was = ArrayList<Subjects>()
+        val now = ArrayList<Subjects>()
+
+        fun part(
+            before: List<SchemaShape>,
+            current: List<SchemaShape>,
+        ) {
+            was.add(subjects(before))
+            now.add(after.subjects(current))
+        }
+
+        part(listOf(own(old)), listOf(own(new)))
+        part(listOfNotNull(old.ref?.let { SchemaShape(ref = it) }), listOfNotNull(new.ref?.let { SchemaShape(ref = it) }))
+        val members = BranchMatches(old.allOf, new.allOf, pairsInline = true)
+        members.origins.forEachIndexed { index, origin -> part(listOfNotNull(origin?.let(old.allOf::get)), listOf(new.allOf[index])) }
+        members.removed.forEach { part(listOf(old.allOf[it]), emptyList()) }
+        val unions = listOf(old.oneOf.orEmpty() to new.oneOf.orEmpty(), old.anyOf.orEmpty() to new.anyOf.orEmpty())
+        unions.forEach { (before, current) -> part(before, current) }
+
+        val names = was.flatMapTo(HashSet()) { it.names }
+        val open = was.count { it.isOpen }
+        val ofProperties = was.count { it.ofProperties }
+        val withItems = was.count { it.hasItems }
+        return was.indices.any { index ->
+            val part = was[index]
+            now[index].gains(
+                part,
+                names,
+                isOpen = open > if (part.isOpen) 1 else 0,
+                ofProperties = ofProperties > if (part.ofProperties) 1 else 0,
+                hasItems = withItems > if (part.hasItems) 1 else 0,
+            )
+        } || unions.any { (before, current) -> movedInUnion(before, current, after) }
     }
+
+    /** Whether a branch of a union now speaks of what a removed one did; that two of them do so at once is common. */
+    private fun movedInUnion(
+        old: List<SchemaShape>,
+        new: List<SchemaShape>,
+        after: SchemaParts,
+    ): Boolean {
+        val matches = BranchMatches(old, new, pairsInline = false)
+        if (matches.removed.isEmpty()) return false
+        val removed = subjects(matches.removed.map(old::get))
+        return matches.origins.withIndex().any { (index, origin) ->
+            origin != null &&
+                after.subjects(listOf(new[index])).gains(
+                    subjects(listOf(old[origin])),
+                    removed.names,
+                    removed.isOpen,
+                    removed.ofProperties,
+                    removed.hasItems,
+                )
+        }
+    }
+
+    /** Whether these subjects have one that [was] lacks and others had, which spoke of [names] and the rest. */
+    private fun Subjects.gains(
+        was: Subjects,
+        names: Set<String>,
+        isOpen: Boolean,
+        ofProperties: Boolean,
+        hasItems: Boolean,
+    ): Boolean {
+        val gained = this.names.filter { it !in was.names }
+        return gained.any { it in names } || (isOpen && gained.isNotEmpty()) ||
+            (ofProperties && this.isOpen && !was.isOpen) || (hasItems && this.hasItems && !was.hasItems)
+    }
+
+    /**
+     * Whether leaving the [shape] out can take a property away: it, a schema below it or one that they refer to declares
+     * one, or cannot be read.
+     */
+    fun mayDeclareProperties(shape: SchemaShape): Boolean {
+        val pending = ArrayDeque(listOf(shape))
+        val followed = HashSet<String>()
+        while (pending.isNotEmpty()) {
+            val next = pending.removeLast()
+            step(1)
+            if (next.properties.isNotEmpty() || !next.isModelled) return true
+            pending.addAll(next.allOf)
+            next.oneOf?.let(pending::addAll)
+            next.anyOf?.let(pending::addAll)
+            next.items?.let(pending::add)
+            next.additionalProperties?.let(pending::add)
+            val ref = next.ref ?: continue
+            if (!resolver.isLocal(ref)) return true
+            if (followed.add(ref)) pending.add(resolver.resolve(ref))
+        }
+        return false
+    }
+
+    private fun isComposed(shape: SchemaShape): Boolean =
+        shape.ref != null || shape.allOf.isNotEmpty() || shape.oneOf != null || shape.anyOf != null
+
+    /** What the [shape] says without its other parts. */
+    private fun own(shape: SchemaShape): SchemaShape = shape.copy(ref = null, allOf = emptyList(), oneOf = null, anyOf = null)
 
     /** What [part] and all its parts speak of. */
     private fun subjects(part: List<SchemaShape>): Subjects {

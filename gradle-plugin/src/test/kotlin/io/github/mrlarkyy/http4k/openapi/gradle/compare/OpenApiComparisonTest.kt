@@ -890,12 +890,11 @@ class OpenApiComparisonTest {
                 body(json("""{"allOf":[{"type":"object"},{"properties":{"y":{}}}]}""")),
                 body(json("""{"allOf":[{"type":"object"},{"properties":{"y":{}},"required":["y"]}]}""")),
                 listOf(
-                    "Breaking (2)",
-                    "$requested/allOf/1: a 'allOf' branch was added",
-                    "$requested/allOf/1/required: part of the change at $requested/allOf/1",
-                    "Not compared (0)",
-                    "Compatible (1)",
-                    "$requested/allOf/1: a 'allOf' branch was removed",
+                    "Breaking (1)",
+                    "$requested/allOf/1/properties/y: the property became required",
+                    "Not compared (1)",
+                    "$requested/allOf/1/required: $unjudged",
+                    "Compatible (0)",
                 ),
             ),
         )

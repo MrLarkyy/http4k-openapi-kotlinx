@@ -93,6 +93,10 @@ internal object SchemaMutations {
             "any":{"anyOf":[{"type":"string"},{"type":"integer"},{"type":"boolean"}]},
             "one":{"oneOf":[{"type":"string"},{"type":"integer"},{"type":"boolean"}]},
             "all":{"allOf":[{"type":"string"},{"maxLength":9},{"minLength":2}]},
+            "parts":{"allOf":[{"${'$'}ref":"#/components/schemas/Owner"},
+                {"type":"object","properties":{"size":{"type":"integer"}}},{"type":"object","maxProperties":9}]},
+            "shapes":{"anyOf":[{"type":"object","properties":{"side":{"type":"integer"}}},
+                {"type":"object","properties":{"radius":{"type":"integer"}}},{"type":"object","minProperties":2}]},
             "map":{"type":"object","additionalProperties":{"type":"string"}},
             "open":{"type":"object","additionalProperties":true},
             "closed":{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":false},
@@ -296,6 +300,19 @@ internal object SchemaMutations {
             }
         } +
             listOf(
+                Mutation("drop an allOf branch with a property", "allOf") { schema ->
+                    val branches = schema.list("allOf")
+                    val dropped = branches.lastOrNull { (it as JsonObject).properties().isNotEmpty() }
+                    dropped?.takeIf { branches.size > 2 }?.let { schema.with("allOf", JsonArray(branches - it)) }
+                },
+                Mutation("add a property to an inline allOf branch", "allOf") { schema ->
+                    val branches = schema.list("allOf")
+                    val edited = branches.lastOrNull { (it as JsonObject).properties().isNotEmpty() } as JsonObject?
+                    edited?.let { branch ->
+                        val added = branch.withProperty("added", """{"type":"string"}""")
+                        schema.with("allOf", JsonArray(branches.map { if (it == branch) added else it }))
+                    }
+                },
                 Mutation("add a oneOf branch of another type", "oneOf") { schema -> withBranch(schema, "oneOf", """{"type":"array"}""") },
                 Mutation("add an overlapping oneOf branch", "oneOf") { schema -> withBranch(schema, "oneOf", """{"maxLength":3}""") },
                 Mutation("add an anyOf branch", "anyOf") { schema -> withBranch(schema, "anyOf", """{"type":"array"}""") },
