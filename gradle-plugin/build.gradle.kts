@@ -5,6 +5,14 @@ plugins {
     `java-gradle-plugin`
     id("h4oa.kotlin-jvm")
     id("org.jetbrains.kotlin.plugin.serialization")
+    alias(libs.plugins.plugin.publish)
+}
+
+val publishedName = "http4k-openapi-gradle-plugin"
+val pluginDescription = "Generates the OpenAPI document of an http4k contract at build time."
+
+base {
+    archivesName.set(publishedName)
 }
 
 val gradleLowest =
@@ -128,13 +136,42 @@ kotlin {
 }
 
 gradlePlugin {
+    website.set("https://github.com/MrLarkyy/http4k-openapi-kotlinx")
+    vcsUrl.set("https://github.com/MrLarkyy/http4k-openapi-kotlinx.git")
     plugins {
         create("http4kOpenApi") {
             id = "io.github.mrlarkyy.http4k-openapi"
             implementationClass = "io.github.mrlarkyy.http4k.openapi.gradle.Http4kOpenApiPlugin"
             displayName = "http4k OpenAPI"
-            description = "Generates the OpenAPI document of an http4k contract at build time."
+            description = pluginDescription
+            tags.set(listOf("http4k", "openapi", "kotlinx-serialization"))
         }
+    }
+}
+
+publishing {
+    repositories {
+        // A local target, to look at what a release would publish.
+        maven {
+            name = "functionalTest"
+            url = uri(layout.buildDirectory.dir("functional-test-repository"))
+        }
+    }
+    // The publication of the plugin jar may be created after this script has run.
+    publications.withType<MavenPublication>().matching { it.name == "pluginMaven" }.configureEach {
+        artifactId = publishedName
+        pom.description.set(pluginDescription)
+    }
+}
+
+// The portal plugin also reads Gradle properties, but a variable of the environment wins over them: with both variables
+// required, the credentials come from the environment only.
+tasks.named("publishPlugins") {
+    val credentials =
+        listOf("GRADLE_PUBLISH_KEY", "GRADLE_PUBLISH_SECRET").associateWith { providers.environmentVariable(it) }
+    doFirst {
+        val missing = credentials.filterValues { it.orNull.isNullOrBlank() }.keys
+        check(missing.isEmpty()) { "publishPlugins needs these environment variables: ${missing.joinToString()}" }
     }
 }
 
