@@ -14,11 +14,14 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.modules.SerializersModule
+import kotlinx.serialization.modules.polymorphic
+import kotlinx.serialization.modules.subclass
 import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
 import org.junit.jupiter.api.DynamicTest
@@ -38,8 +41,12 @@ import kotlin.test.assertTrue
 
 class DefaultValuesTest {
     private companion object {
+        const val FIXED = """{"fixed":7}"""
+
         val constructed = AtomicInteger()
         val counted = AtomicInteger()
+
+        fun Plant?.shape(): String = if ((this as? Bough)?.left == null) "flat" else "deep"
     }
 
     @Serializable
@@ -1406,6 +1413,739 @@ class DefaultValuesTest {
         val items: List<Listing>,
     )
 
+    // The subclass that does not contain itself is the first by serial name here and in the next hierarchies.
+    @Serializable
+    sealed interface Plant
+
+    @Serializable
+    @SerialName("Acorn")
+    data class Acorn(
+        val weight: Int = 1,
+    ) : Plant
+
+    @Serializable
+    @SerialName("Bough")
+    data class Bough(
+        val left: Plant? = null,
+        val label: String = "bough",
+    ) : Plant
+
+    @Serializable
+    data class PlantOrNull(
+        val plant: Plant?,
+        val shape: String = plant.shape(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class PlantList(
+        val plants: List<Plant>,
+        val shape: String = plants.firstOrNull().shape(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class PlantListOrNull(
+        val plants: List<Plant>?,
+        val shape: String = plants?.firstOrNull().shape(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class PlantMap(
+        val plants: Map<String, Plant>,
+        val shape: String = plants.values.firstOrNull().shape(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class PlantMapOfLists(
+        val plants: Map<String, List<Plant>>,
+        val shape: String =
+            plants.values
+                .firstOrNull()
+                ?.firstOrNull()
+                .shape(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class OptionalPlantList(
+        val name: String,
+        val plants: List<Plant> = emptyList(),
+        val shape: String = plants.firstOrNull().shape(),
+        val fixed: Int = 7,
+    )
+
+    @JvmInline
+    @Serializable
+    value class Plants(
+        val all: List<Plant>,
+    )
+
+    @Serializable
+    data class WrappedPlantList(
+        val plants: Plants,
+        val shape: String = plants.all.firstOrNull().shape(),
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Trunk(
+        val left: Wood? = null,
+    )
+
+    @Serializable
+    sealed interface Wood
+
+    @Serializable
+    @SerialName("Bark")
+    data class Bark(
+        val weight: Int = 1,
+    ) : Wood
+
+    @Serializable
+    @SerialName("Branch")
+    data class Branch(
+        val trunk: Trunk? = null,
+        val label: String = "branch",
+    ) : Wood
+
+    @Serializable
+    data class WoodList(
+        val woods: List<Wood>,
+        val shape: String = if ((woods.firstOrNull() as? Branch)?.trunk?.left == null) "flat" else "deep",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Payee
+
+    @Serializable
+    @SerialName("Bank")
+    data class Bank(
+        val iban: String = "x",
+    ) : Payee
+
+    @Serializable
+    @SerialName("Person")
+    data class Person(
+        val parent: Person? = null,
+        val name: String = "none",
+    ) : Payee
+
+    @Serializable
+    data class PayeeList(
+        val payees: List<Payee>,
+        val label: String = (payees.firstOrNull() as? Person)?.parent?.parent?.name ?: "none",
+        val fixed: Int = 7,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    @JsonClassDiscriminator("kind")
+    sealed interface Figure
+
+    @Serializable
+    @SerialName("Blot")
+    data object Blot : Figure
+
+    @Serializable
+    @SerialName("Ring")
+    data class Ring(
+        val unit: String = "cm",
+        val inner: Figure? = null,
+    ) : Figure
+
+    @Serializable
+    data class FigureList(
+        val figures: List<Figure>,
+        val unit: String = ((figures.firstOrNull() as? Ring)?.inner as? Ring)?.unit ?: "cm",
+        val fixed: Int = 7,
+    )
+
+    interface Extension
+
+    @Serializable
+    @SerialName("Alpha")
+    data class Alpha(
+        val zone: String = "eu",
+    ) : Extension
+
+    @Serializable
+    @SerialName("Gamma")
+    data class Gamma(
+        val zone: String = "eu",
+        val next: Extension? = null,
+    ) : Extension
+
+    @Serializable
+    data class ExtensionList(
+        val extensions: List<Extension>,
+        val zone: String = ((extensions.firstOrNull() as? Gamma)?.next as? Gamma)?.zone ?: "eu",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class ListNode(
+        val name: String = "none",
+        val children: List<List<ListNode>> = emptyList(),
+    ) {
+        fun child(): ListNode? = children.firstOrNull()?.firstOrNull()
+    }
+
+    @Serializable
+    data class ListNodes(
+        val nodes: List<List<ListNode>>,
+        val label: String =
+            nodes
+                .firstOrNull()
+                ?.firstOrNull()
+                ?.child()
+                ?.name ?: "none",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class MapNode(
+        val name: String = "none",
+        val children: Map<String, List<MapNode>> = emptyMap(),
+    ) {
+        fun child(): MapNode? = children.values.firstOrNull()?.firstOrNull()
+    }
+
+    @Serializable
+    data class MapNodes(
+        val nodes: Map<String, List<MapNode>>,
+        val label: String =
+            nodes.values
+                .firstOrNull()
+                ?.firstOrNull()
+                ?.child()
+                ?.name ?: "none",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Slot<out T>
+
+    @Serializable
+    @SerialName("Filled")
+    data class Filled<T>(
+        val value: T,
+        val label: String = "filled",
+    ) : Slot<T>
+
+    @Serializable
+    @SerialName("Vacant")
+    data class Vacant(
+        val label: String = "vacant",
+    ) : Slot<Nothing>
+
+    @Serializable
+    data class InnerSlot(
+        val slot: Slot<Int>? = null,
+        val name: String = "none",
+    )
+
+    @Serializable
+    data class MiddleSlot(
+        val slot: Slot<InnerSlot>? = null,
+        val name: String = "none",
+    )
+
+    @Serializable
+    data class OuterSlot(
+        val slot: Slot<MiddleSlot>?,
+        val shown: String = (((slot as? Filled)?.value?.slot as? Filled)?.value?.slot as? Filled)?.label ?: "filled",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Cost
+
+    /** Its required classes are nested too deeply for a made-up value. */
+    @Serializable
+    @SerialName("DeepCost")
+    data class DeepCost(
+        val level: Level1,
+        val currency: String = "EUR",
+    ) : Cost
+
+    @Serializable
+    @SerialName("FlatCost")
+    data class FlatCost(
+        val amount: Int,
+    ) : Cost
+
+    @Serializable
+    @SerialName("NoCost")
+    data object NoCost : Cost
+
+    @Serializable
+    data class CostOrNull(
+        val cost: Cost?,
+        val currency: String = (cost as? DeepCost)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class RequiredCost(
+        val cost: Cost,
+        val currency: String = (cost as? DeepCost)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class CostList(
+        val costs: List<Cost>,
+        val currency: String = (costs.firstOrNull() as? DeepCost)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class OptionalCost(
+        val cost: Cost = NoCost,
+        val currency: String = (cost as? DeepCost)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class OptionalCostList(
+        val costs: List<Cost> = listOf(NoCost),
+        val currency: String = (costs.firstOrNull() as? DeepCost)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Event
+
+    @Serializable
+    @SerialName("Custom")
+    data class Custom(
+        val payload: JsonElement,
+        val source: String = "api",
+    ) : Event
+
+    @Serializable
+    @SerialName("Ping")
+    data class Ping(
+        val at: Int,
+    ) : Event
+
+    @Serializable
+    @SerialName("Started")
+    data object Started : Event
+
+    @Serializable
+    data class EventOrNull(
+        val event: Event?,
+        val source: String = (event as? Custom)?.source ?: "api",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class OptionalEvent(
+        val event: Event = Started,
+        val source: String = (event as? Custom)?.source ?: "api",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Load
+
+    /** Has more than 256 choices of subclasses. */
+    @Serializable
+    @SerialName("Crate")
+    data class Crate(
+        val tiers: ManyTiers,
+        val label: String = "crate",
+    ) : Load
+
+    @Serializable
+    @SerialName("Parcel")
+    data class Parcel(
+        val weight: Int,
+    ) : Load
+
+    @Serializable
+    @SerialName("Unloaded")
+    data object Unloaded : Load
+
+    @Serializable
+    data class OptionalLoad(
+        val load: Load = Unloaded,
+        val label: String = (load as? Crate)?.label ?: "crate",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Line(
+        val sku: String,
+        val country: String = "US",
+        val rate: Int = if (country == "CZ") 21 else 0,
+    )
+
+    @Serializable
+    data class Basket(
+        val lines: List<Line>,
+    )
+
+    @Serializable
+    data class Vendor(
+        val country: String = "US",
+        val vat: String? = null,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    ) {
+        init {
+            require(country != "CZ" || vat != null)
+        }
+    }
+
+    @Serializable
+    data class Sale(
+        val country: String = "US",
+        val business: Boolean = false,
+        val rate: Int = if (country == "CZ" && business) 0 else 21,
+    )
+
+    @Serializable
+    data class ClampedLine(
+        @Serializable(with = ClampingSerializer::class)
+        val amount: Int,
+        val country: String,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    )
+
+    @Serializable
+    data class ClampedLines(
+        val lines: Set<ClampedLine>,
+    )
+
+    @Serializable
+    data class TaxTree(
+        val next: List<TaxTree>,
+        val item: Taxed?,
+    )
+
+    object ShortTextSerializer : TextSerializer<String>("ShortText", { text -> text.also { require(it.length < 5) } })
+
+    @Serializable
+    data class Note(
+        val country: String,
+        @Serializable(with = ShortTextSerializer::class)
+        val note: String = "",
+        val rate: Int = if (country == "CZ") 21 else 0,
+    )
+
+    @Serializable
+    data class Notes(
+        val notes: List<Note>,
+    )
+
+    @Serializable
+    data class DailyLimit(
+        val limits: Map<String, Int> = mapOf("monthly" to 1000),
+        val daily: Int = limits["daily"] ?: 100,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class ChargeList(
+        val charges: List<Charge> = listOf(Gratis),
+        val currency: String = (charges.getOrNull(1) as? Levy)?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Residence(
+        val city: String = "Brno",
+        val country: String = "CZ",
+        val note: String? = null,
+    )
+
+    @Serializable
+    data class Resident(
+        val home: Residence = Residence(note = "hq"),
+        val note: String = home.note?.takeIf { home.city == "Praha" } ?: "none",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class CheckedDailyLimit(
+        val limits: Map<String, Int> = mapOf("monthly" to 1000),
+        val tier: String = "free",
+        val daily: Int = limits["daily"] ?: 100,
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(tier == "pro" || "daily" !in limits)
+        }
+    }
+
+    @Serializable
+    data class Doc(
+        val tags: Map<String, String>,
+        val lang: String = tags["lang"] ?: "en",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Docs(
+        val docs: List<Doc>,
+    )
+
+    @Serializable
+    sealed interface Method
+
+    @Serializable
+    @SerialName("BankPay")
+    data class BankPay(
+        val account: String = "a",
+    ) : Method
+
+    @Serializable
+    @SerialName("CardPay")
+    data class CardPay(
+        val pan: String = "p",
+    ) : Method
+
+    @Serializable
+    data class Settlement(
+        val method: Method,
+        val currency: String = "EUR",
+    )
+
+    @Serializable
+    data class SettlementOrNull(
+        val settlement: Settlement?,
+        val shown: String = settlement?.takeIf { it.method is CardPay }?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class SettlementList(
+        val settlements: List<Settlement>,
+        val shown: String = settlements.firstOrNull()?.takeIf { it.method is CardPay }?.currency ?: "EUR",
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    enum class Period { MONTH, WEEK, DAY }
+
+    @Serializable
+    data class Quota(
+        val amount: Int = 100,
+    )
+
+    @Serializable
+    data class QuotaByPeriod(
+        val limits: Map<Period, Quota>,
+        val day: Int = limits[Period.DAY]?.amount ?: 100,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class QuotaPlan(
+        val quotas: Map<Period, Quota>,
+    )
+
+    @Serializable
+    data class QuotaPlans(
+        val plans: List<QuotaPlan>,
+        val day: Int =
+            plans
+                .firstOrNull()
+                ?.quotas
+                ?.get(Period.DAY)
+                ?.amount ?: 100,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class QuotaByFlag(
+        val plans: Map<String, Map<Boolean, Quota>>,
+        val day: Int = plans["a"]?.get(true)?.amount ?: 100,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Toggle(
+        val enabled: Boolean? = null,
+    )
+
+    @Serializable
+    data class Features(
+        val toggles: Map<Period, Toggle>,
+    )
+
+    @Serializable
+    data class FeatureList(
+        val features: List<Features>,
+        val daily: Boolean =
+            features
+                .firstOrNull()
+                ?.toggles
+                ?.get(Period.DAY)
+                ?.enabled ?: true,
+        val fixed: Int = 7,
+    )
+
+    @JvmInline
+    @Serializable
+    value class PeriodKey(
+        val period: Period,
+    )
+
+    @Serializable
+    data class QuotaByKey(
+        val limits: Map<PeriodKey, Quota>,
+        val day: Int = limits[PeriodKey(Period.DAY)]?.amount ?: 100,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class MixedRates(
+        val rates: Map<String, Int>,
+        val mixed: Boolean = rates.values.toSet().size > 1,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class TwoQuotas(
+        val limits: Map<Period, Quota>,
+        val name: String = "x",
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(limits.size <= 2)
+        }
+    }
+
+    @Serializable
+    data class Interval(
+        val from: Int = 0,
+        val to: Int = 10,
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(from < to)
+        }
+    }
+
+    @Serializable
+    data class Window(
+        val days: List<Int> = listOf(1),
+        val max: Int = 1,
+        val step: Int = 5,
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(days.size <= max)
+        }
+    }
+
+    @Serializable
+    @SerialName("Contact")
+    data class Contact(
+        val email: String? = null,
+        val phone: String? = null,
+        val region: String = "eu-internal-1",
+    ) {
+        init {
+            require(email != null || phone != null)
+        }
+    }
+
+    @Serializable
+    @SerialName("Restricted")
+    data class Restricted(
+        val name: String,
+        val region: String = "eu-internal-1",
+    ) {
+        init {
+            require(region != "eu-internal-1")
+        }
+    }
+
+    @Serializable
+    data class Cargo(
+        val id: String,
+        val origin: String = "eu-internal-1",
+        val weight: Int = 1,
+    )
+
+    @Serializable
+    data class Delivery(
+        val contact: Contact,
+        val cargo: Cargo,
+    )
+
+    @Serializable
+    data class RestrictedDelivery(
+        val contact: Restricted,
+        val cargo: Cargo,
+    )
+
+    /** Cannot be initialized, like one that reads the environment of another machine. */
+    object Unavailable {
+        val bucket: String = System.getProperty("http4k.openapi.test.unset") ?: error("not set")
+    }
+
+    @Serializable
+    sealed interface Store
+
+    @Serializable
+    @SerialName("CloudStore")
+    data class CloudStore(
+        val key: String,
+        val bucket: String = Unavailable.bucket,
+    ) : Store
+
+    @Serializable
+    @SerialName("DiskStore")
+    data class DiskStore(
+        val path: String,
+    ) : Store
+
+    @Serializable
+    data class RequiredStore(
+        val store: Store,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class OptionalStoreList(
+        val stores: List<Store> = emptyList(),
+        val fixed: Int = 7,
+    )
+
+    /** Calls itself without end for a negative [depth]. */
+    @Serializable
+    data class Countdown(
+        val depth: Int,
+        val children: List<Countdown> = if (depth == 0) emptyList() else listOf(Countdown(depth - 1)),
+        val fixed: Int = 7,
+    )
+
+    private class Case(
+        val name: String,
+        val expected: String,
+        val example: Any,
+        val type: String,
+        val renderer: KotlinxApiRenderer = KotlinxApiRenderer(),
+    )
+
+    object ExtensionFormat : ConfigurableKotlinxSerialization({
+        serializersModule =
+            SerializersModule {
+                polymorphic(Extension::class) {
+                    subclass(Alpha::class)
+                    subclass(Gamma::class)
+                }
+            }
+    })
+
     object ContextualFormat : ConfigurableKotlinxSerialization({
         serializersModule =
             SerializersModule {
@@ -1591,7 +2331,7 @@ class DefaultValuesTest {
 
     @Test
     fun `an example that is too large to probe renders without defaults after a bounded number of decodings`() {
-        val example = Counters(List(3_000) { Counted(it) })
+        val example = Counters(List(100_000) { Counted(it) })
         counted.set(0)
 
         assertEquals(parse("{}"), defaults(example, "Counted"))
@@ -2096,6 +2836,177 @@ class DefaultValuesTest {
         assertEquals(parse("""{"sort":"name"}"""), defaults(Labels(), "Labels", rendererWithout("Labels", "texts")))
         assertEquals(parse("""{"kind":"Levy","sort":"currency"}"""), defaults(Till(), "Till", rendererWithout("Till", "charge")))
     }
+
+    @TestFactory
+    fun `a default whose fallback equals one inside a made-up value of a type that contains itself is left out`(): List<DynamicTest> =
+        tests(
+            Case("a null", FIXED, PlantOrNull(plant = null), "PlantOrNull"),
+            Case("an empty list", FIXED, PlantList(emptyList()), "PlantList"),
+            Case("a null list", FIXED, PlantListOrNull(plants = null), "PlantListOrNull"),
+            Case("an empty map", FIXED, PlantMap(emptyMap()), "PlantMap"),
+            Case("an empty list in a map", FIXED, PlantMapOfLists(mapOf("a" to emptyList())), "PlantMapOfLists"),
+            Case("an optional list", """{"plants":[],"fixed":7}""", OptionalPlantList("a"), "OptionalPlantList"),
+            Case("a list in a value class", FIXED, WrappedPlantList(Plants(emptyList())), "WrappedPlantList"),
+            Case("a type that contains itself through a class", FIXED, WoodList(emptyList()), "WoodList"),
+            Case("a subclass that contains only itself", FIXED, PayeeList(emptyList()), "PayeeList"),
+            Case("a discriminator of its own", FIXED, FigureList(emptyList()), "FigureList"),
+            Case("open polymorphism", FIXED, ExtensionList(emptyList()), "ExtensionList", KotlinxApiRenderer(ExtensionFormat)),
+            Case("lists of lists", FIXED, ListNodes(emptyList()), "ListNodes"),
+            Case("maps of lists", FIXED, MapNodes(emptyMap()), "MapNodes"),
+            Case("a sealed type with other type arguments", FIXED, OuterSlot(slot = null), "OuterSlot"),
+        )
+
+    @TestFactory
+    fun `a default next to a value that may be a subclass without a made-up value is left out`(): List<DynamicTest> {
+        val overrides = SchemaOverrides.Builder().serialName("kotlinx.serialization.json.JsonElement", schema("object")).build()
+        val anyJson = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        return tests(
+            Case("a null", "{}", CostOrNull(cost = null), "CostOrNull"),
+            Case("another subclass", "{}", RequiredCost(NoCost), "RequiredCost"),
+            Case("an empty list", "{}", CostList(emptyList()), "CostList"),
+            Case("a subclass with an overridden type", "{}", EventOrNull(event = null), "EventOrNull", anyJson),
+            Case("two other subclasses", """{"cost":{"type":"NoCost"}}""", OptionalCost(FlatCost(1)), "OptionalCost"),
+            Case(
+                "two other subclasses in lists",
+                """{"costs":[{"type":"NoCost"}]}""",
+                OptionalCostList(listOf(FlatCost(1))),
+                "OptionalCostList",
+            ),
+            Case(
+                "two others than the one with an overridden type",
+                """{"event":{"type":"Started"}}""",
+                OptionalEvent(Ping(1)),
+                "OptionalEvent",
+                anyJson,
+            ),
+            Case(
+                "two others than the one with too many choices",
+                """{"load":{"type":"Unloaded"}}""",
+                OptionalLoad(Parcel(1)),
+                "OptionalLoad",
+            ),
+        )
+    }
+
+    @TestFactory
+    fun `a default that some object of the example contradicts is left out`(): List<DynamicTest> {
+        val deepTree = (1..20).fold(TaxTree(emptyList(), Taxed("CZ"))) { child, _ -> TaxTree(listOf(child), item = null) }
+
+        return tests(
+            Case("by an optional value", """{"country":"US"}""", Basket(listOf(Line("a"), Line("b", "CZ"))), "Line"),
+            Case("by two values accepted only together", """{"country":"US","vat":null}""", Vendor("CZ", "CZ1"), "Vendor"),
+            Case("by two values that count only together", """{"country":"US","business":false}""", Sale("CZ", true), "Sale"),
+            Case(
+                "in a set that its serializer reorders",
+                "{}",
+                ClampedLines(linkedSetOf(ClampedLine(101, "US"), ClampedLine(5, "CZ"))),
+                "ClampedLine",
+            ),
+            Case("deeper than the schema may nest", "{}", deepTree.copy(item = Taxed("US")), "Taxed"),
+            Case(
+                "next to one that cannot be read back",
+                """{"note":""}""",
+                Notes(listOf(Note("US", note = "too long"), Note("CZ"))),
+                "Note",
+            ),
+        )
+    }
+
+    @TestFactory
+    fun `a default read from inside a value of the example is left out`(): List<DynamicTest> {
+        val limits = mapOf("monthly" to 1000, "daily" to 100)
+        val onlyLimits = """{"limits":{"monthly":1000},"fixed":7}"""
+
+        return tests(
+            Case("an entry of an optional map", onlyLimits, DailyLimit(limits), "DailyLimit"),
+            Case(
+                "an item of an optional list",
+                """{"charges":[{"type":"Gratis"}],"fixed":7}""",
+                ChargeList(listOf(Gratis, Levy(5))),
+                "ChargeList",
+            ),
+            Case(
+                "a property of an optional object",
+                """{"home":{"city":"Brno","country":"CZ","note":"hq"},"fixed":7}""",
+                Resident(Residence("Praha")),
+                "Resident",
+            ),
+            Case("a value accepted only with another one", onlyLimits, CheckedDailyLimit(limits, "pro"), "CheckedDailyLimit"),
+            Case("a value next to a given one", onlyLimits, CheckedDailyLimit(limits, "pro", daily = 5), "CheckedDailyLimit"),
+            Case("an entry in one of two objects", FIXED, Docs(listOf(Doc(emptyMap()), Doc(mapOf("lang" to "en")))), "Doc"),
+        )
+    }
+
+    @TestFactory
+    fun `a default whose fallback equals a value beside a made-up subclass is left out`(): List<DynamicTest> =
+        tests(
+            Case("a null", FIXED, SettlementOrNull(settlement = null), "SettlementOrNull"),
+            Case("an empty list", FIXED, SettlementList(emptyList()), "SettlementList"),
+        )
+
+    @TestFactory
+    fun `a default whose fallback equals a value under a key that the example does not have is left out`(): List<DynamicTest> {
+        val month = mapOf(Period.MONTH to Quota())
+        val plans = listOf(QuotaPlan(emptyMap()), QuotaPlan(month))
+        val byFlag = mapOf("a" to emptyMap(), "b" to mapOf(false to Quota()))
+        val features = listOf(Features(emptyMap()), Features(mapOf(Period.MONTH to Toggle())))
+
+        return tests(
+            Case("an empty map", FIXED, QuotaByPeriod(emptyMap()), "QuotaByPeriod"),
+            Case("an empty map next to a filled one", FIXED, QuotaPlans(plans), "QuotaPlans"),
+            Case("Boolean keys", FIXED, QuotaByFlag(byFlag), "QuotaByFlag"),
+            Case("a null in the filled map", FIXED, FeatureList(features), "FeatureList"),
+            Case("value class keys", FIXED, QuotaByKey(emptyMap()), "QuotaByKey"),
+            Case("a filled map", FIXED, QuotaByPeriod(month), "QuotaByPeriod"),
+            Case("a filled map with value class keys", FIXED, QuotaByKey(mapOf(PeriodKey(Period.MONTH) to Quota())), "QuotaByKey"),
+            Case("another value under a new key", FIXED, MixedRates(mapOf("EUR" to 1)), "MixedRates"),
+        )
+    }
+
+    @TestFactory
+    fun `constant defaults next to values that are checked together are found`(): List<DynamicTest> =
+        tests(
+            Case("a range", """{"from":0,"to":10,"fixed":7}""", Interval(20, 30), "Interval"),
+            Case("a limited list", """{"days":[1],"max":1,"step":5,"fixed":7}""", Window(), "Window"),
+            // `max` is constant too, but the given days are accepted only with the given `max`.
+            Case("a limited list that needs its limit", """{"days":[1],"step":5,"fixed":7}""", Window(listOf(1, 2), 3, 6), "Window"),
+            Case("a map of at most two keys", """{"name":"x","fixed":7}""", TwoQuotas(mapOf(Period.MONTH to Quota())), "TwoQuotas"),
+        )
+
+    @TestFactory
+    fun `withoutDefault leaves out the omitted text also when its class needs an optional value`(): List<DynamicTest> =
+        tests(
+            Case(
+                "accepted without the omitted one",
+                """{"weight":1}""",
+                Delivery(Contact(email = "a@b.c"), Cargo("a")),
+                "Cargo",
+                rendererWithout("Contact", "region"),
+            ),
+            Case(
+                "rejected without the omitted one",
+                """{"weight":1}""",
+                RestrictedDelivery(Restricted("a", "us"), Cargo("a")),
+                "Cargo",
+                rendererWithout("Restricted", "region"),
+            ),
+        )
+
+    @TestFactory
+    fun `a made-up value that ends in an Error costs only defaults`(): List<DynamicTest> =
+        tests(
+            Case("a class that cannot be initialized", "{}", RequiredStore(DiskStore("a")), "RequiredStore"),
+            Case("the same class once more", """{"stores":[]}""", OptionalStoreList(), "OptionalStoreList"),
+            Case("a constructor that calls itself without end", FIXED, Countdown(2), "Countdown"),
+        )
+
+    private fun tests(vararg cases: Case): List<DynamicTest> =
+        cases.map { case ->
+            dynamicTest(case.name) {
+                assertEquals(parse(case.expected), defaults(case.example, case.type, case.renderer))
+            }
+        }
 
     private fun rendererWithout(
         type: String,

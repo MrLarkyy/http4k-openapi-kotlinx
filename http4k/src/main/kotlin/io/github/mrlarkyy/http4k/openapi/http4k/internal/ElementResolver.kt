@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.descriptors.capturedKClass
 import kotlinx.serialization.descriptors.nonNullOriginal
 import kotlinx.serialization.json.JsonObject
@@ -57,6 +58,14 @@ internal class ElementResolver(
         }
         return overridden?.copy(nullable = nullable) ?: Resolved(current, nullable, inline)
     }
+
+    /** The type of the items of the list or the values of the map [collection], or null for any other type. */
+    fun entryOf(collection: SerialDescriptor): SerialDescriptor? =
+        when (collection.kind) {
+            StructureKind.LIST -> resolve(collection.getElementDescriptor(0)).descriptor
+            StructureKind.MAP -> resolve(collection.getElementDescriptor(1)).descriptor
+            else -> null
+        }
 
     /** The override of [descriptor] itself: by the class of a contextual one, otherwise by its serial name. */
     fun overrideOf(descriptor: SerialDescriptor): JsonObject? {

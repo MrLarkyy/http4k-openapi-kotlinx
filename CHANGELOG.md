@@ -34,7 +34,7 @@ and Security. Entries are written for users of the library and name every breaki
     types referring to their own schema.
   - Optional properties are not `required`; their constant default values, read from the body's example, are written as
     `default`. A default that may depend on another value of the object, also on one inside a value that is `null`,
-    empty or left out in the example, is not written.
+    empty or left out in the example, or that differs between two objects of the example, is not written.
   - Instantiations of a generic class or generic sealed type get their own schemas, named after their element types
     when there are several. A type argument that the Kotlin compiler drops (described as `kotlin.Unit`) accepts any
     JSON.
@@ -53,7 +53,8 @@ and Security. Entries are written for users of the library and name every breaki
     examples, is left out.
   - `SchemaOverrides`, passed to the renderer, gives the schema of a class or serial name, for instance of a contextual
     serializer, a custom serializer or a `JsonElement` type. It can also leave out the `default` of a property, with
-    every `default` that holds, or may hold, a value of its class or shows the omitted text, or all of them.
+    every `default` that holds, or may hold, a value of its class or shows, or may show, the omitted text, or all of
+    them.
   - An example whose JSON types contradict its schema, as written by a serializer that differs from its descriptor,
     fails with an `IllegalArgumentException` naming the path instead of giving a wrong schema.
   - Other constructs (`JsonElement` types and contextual serializers without an override, and so on) and polymorphism

@@ -15,24 +15,30 @@ import kotlinx.serialization.json.JsonPrimitive
  * show one of them without reading the property, for instance through a shared constant. Numbers and the empty text are
  * too common to tell. The names of properties and subclasses are no texts of a value, but the keys of a map are. Where
  * the descriptor does not tell them apart, all count.
+ *
+ * @param isIncomplete whether the value of some omitted property could not be read, so any text may be from it.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class OmittedTexts(
     values: List<Pair<SerialDescriptor, JsonElement>>,
     private val polymorphic: PolymorphicDescriptors,
     private val resolver: ElementResolver,
+    private val isIncomplete: Boolean,
 ) {
     private val texts = values.flatMapTo(HashSet()) { (element, value) -> textsOf(element, value) }.apply { remove("") }
     private val long = texts.filter { it.length >= MIN_PART_LENGTH }
 
     /**
      * Whether [default], written for [element], holds one of the texts, or a text with one of at least
-     * [MIN_PART_LENGTH] characters in it.
+     * [MIN_PART_LENGTH] characters in it, or any text at all when the omitted ones are not all known.
      */
     fun areIn(
         element: SerialDescriptor,
         default: JsonElement,
-    ): Boolean = texts.isNotEmpty() && textsOf(element, default).any { it in texts || long.any(it::contains) }
+    ): Boolean {
+        if (!isIncomplete && texts.isEmpty()) return false
+        return textsOf(element, default).any { it.isNotEmpty() && (isIncomplete || it in texts || long.any(it::contains)) }
+    }
 
     private fun textsOf(
         element: SerialDescriptor,

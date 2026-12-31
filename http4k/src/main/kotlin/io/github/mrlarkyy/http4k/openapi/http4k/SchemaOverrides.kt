@@ -70,8 +70,9 @@ public class SchemaOverrides private constructor(
          * `default` that holds a value of that class, also inside a list, a map, a value class or a subclass of a sealed
          * or open hierarchy. A `default` whose contents the descriptors do not tell, such as that of a contextual or
          * overridden type that is no primitive or enum, is left out too. So is one with the same text as the omitted
-         * one, or with that text in it when it has at least 4 characters, when an example holds both classes. The
-         * example of a body is published as given.
+         * one, or with that text in it when it has at least 4 characters, when an example holds both classes; when the
+         * class rejects its objects in that example without the property, the text is not known and every `default` with
+         * a text in it is left out. The example of a body is published as given.
          *
          * [serialName] is that of the concrete class; an unknown one, or that of a sealed or open base, has no effect.
          * A class of that serial name without the property fails the rendering. A serializer with another serial name

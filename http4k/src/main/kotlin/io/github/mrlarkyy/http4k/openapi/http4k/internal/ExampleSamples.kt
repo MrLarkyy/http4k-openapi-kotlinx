@@ -20,10 +20,11 @@ internal class ExampleSamples(
 ) {
     /**
      * Values of [element] that are not null, in one group for each choice of subclasses in it: both of a Boolean, every
-     * entry of an enum, otherwise the same value with each of [TEXTS] as its strings. Every subclass of each polymorphic
-     * type in it is in some group, but not every combination of two of them, and inside a type that contains itself only
-     * the first one that can be built. Empty when its required classes are nested too deeply or there are more than
-     * [MAX_CHOICES] groups.
+     * entry of an enum, otherwise the same value with each of [TEXTS] as its strings. A collection has one entry, or in a
+     * map one under every key when the keys are an enum or a Boolean. Every subclass of each polymorphic type in it is in
+     * some group, but not every combination of two of them, and inside a type that contains itself only the first one that
+     * can be built. Empty when its required classes are nested too deeply, when that leaves out a subclass that [element]
+     * or its entry may be, or when there are more than [MAX_CHOICES] groups.
      */
     fun groupsOf(element: SerialDescriptor): List<List<JsonElement>> {
         val resolved = resolver.resolve(element)
@@ -43,11 +44,31 @@ internal class ExampleSamples(
                 val byText = TEXTS.map { samples(type, it, 0, emptySet()).take(MAX_CHOICES + 1).toList() }
                 val choices = byText.first().indices
                 // Without any sample no default passes as constant, while some of them would leave others unseen.
-                if (choices.count() > MAX_CHOICES) return emptyList()
+                if (choices.count() > MAX_CHOICES || !haveEverySubclass(byText.first(), type)) return emptyList()
                 choices.map { index -> byText.map { it[index] }.distinct() }
             }
         }
     }
+
+    /** Whether the [samples] of [type] have each subclass that a value of it, or an entry of a collection, may be. */
+    private fun haveEverySubclass(
+        samples: List<JsonElement>,
+        type: SerialDescriptor,
+    ): Boolean {
+        val entry = resolver.entryOf(type)
+        val base = entry ?: type
+        if (base.kind !is PolymorphicKind) return true
+        val values = if (entry == null) samples else samples.flatMap(::entriesOf)
+        val found = values.mapNotNullTo(HashSet()) { value -> (value as? JsonObject)?.let { polymorphic.subclassOf(base, it) }?.serialName }
+        return polymorphic.subclasses(base).all { it.serialName in found }
+    }
+
+    private fun entriesOf(collection: JsonElement): Collection<JsonElement> =
+        when (collection) {
+            is JsonArray -> collection
+            is JsonObject -> collection.values
+            is JsonPrimitive -> emptyList()
+        }
 
     /** One value of [element] for each choice of subclasses; those of the types in [outer] are not chosen again. */
     private fun samples(
@@ -91,9 +112,18 @@ internal class ExampleSamples(
         outer: Set<String>,
     ): Sequence<JsonObject> {
         if (depth > 0) return sequenceOf(JsonObject(emptyMap()))
-        // A key is a scalar, so it has no choices.
-        val key = samples(map.getElementDescriptor(0), text, 1, outer).firstOrNull() as? JsonPrimitive ?: return emptySequence()
-        return samples(map.getElementDescriptor(1), text, 1, outer).map { JsonObject(mapOf(key.content to it)) }
+        val key = map.getElementDescriptor(0)
+        val samplesOfKey =
+            when (resolver.resolve(key).descriptor.kind) {
+                // A default may ask for any one of them.
+                PrimitiveKind.BOOLEAN, SerialKind.ENUM -> groupsOf(key).flatten()
+
+                // Any other key is a scalar too, so it has no choices.
+                else -> samples(key, text, 1, outer).take(1).toList()
+            }
+        val keys = samplesOfKey.filterIsInstance<JsonPrimitive>().map { it.content }
+        if (keys.isEmpty()) return emptySequence()
+        return samples(map.getElementDescriptor(1), text, 1, outer).map { value -> JsonObject(keys.associateWith { value }) }
     }
 
     private fun subclassSamples(

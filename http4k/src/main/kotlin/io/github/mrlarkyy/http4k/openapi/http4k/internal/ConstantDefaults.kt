@@ -5,11 +5,16 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Tells which defaults of one object are constant. A default is kept only when it never moved, although every other
- * value seen in the object was gone from its place in some decoding that was accepted and left something there, or has
- * no other value.
+ * Tells which defaults of the objects of one class are constant. A default is kept only when it never moved in any of
+ * them, although every other value seen in the objects was gone from its place in some decoding that was accepted and
+ * left something there, or has no other value. The objects change together, as the items of one list do, so that their
+ * number does not multiply the decodings.
+ *
+ * An optional property is changed from its default and from the value that the example gives it. When that value is
+ * rejected alone, the other given values are put beside it, and each of them is left out in turn.
  *
  * The same holds inside a value that was put in place of a null, an empty collection, a left out property or another
  * subclass, by a sample or by the example, because a default may fall back to what that value happens to have, and
@@ -18,35 +23,38 @@ import kotlinx.serialization.json.JsonObject
  * accepted, and when the budget ends.
  *
  * Not seen is what no value shows: a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type
- * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, a part
- * of a text that every accepted change keeps, and a source outside the object.
+ * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, such as
+ * two parts of a second item that is made up, a part of a text that every accepted change keeps, and a source outside
+ * the object.
  *
- * @param descriptor the class of the object.
- * @param example the object as the example has it.
- * @param stripped [example] without its optional properties.
- * @param first what [stripped] is decoded to.
+ * @param descriptor the class of the objects.
+ * @param examples the objects as the example has them, none inside another one.
+ * @param stripped the [examples] without their optional properties.
+ * @param first what [stripped] is decoded to; fewer when a set merged some.
  * @param candidates the defaults to judge, by property.
- * @param decode decodes other JSON of the object, or returns null when that is rejected or the budget is spent.
+ * @param equivalence tells whether a value is put inside one of its own type.
+ * @param decode decodes other JSON of the objects, or returns null when that is rejected or the budget is spent.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class ConstantDefaults(
     private val descriptor: SerialDescriptor,
-    private val example: JsonObject,
-    private val stripped: JsonObject,
-    private val first: JsonObject,
+    private val examples: List<JsonObject>,
+    private val stripped: List<JsonObject>,
+    private val first: List<JsonObject>,
     candidates: Map<String, JsonElement>,
     private val leaves: ExampleLeaves,
+    private val equivalence: DescriptorEquivalence,
     private val budget: DecodingBudget,
-    private val decode: (JsonObject) -> JsonObject?,
+    private val decode: (List<JsonObject>) -> List<JsonObject>?,
 ) {
     private val kept = LinkedHashMap(candidates)
 
-    // Every element with all its leaves changed at once.
-    private val changed = LinkedHashMap<String, JsonElement>()
+    // What each object has in an element with all its leaves changed at once.
+    private val changed = LinkedHashMap<String, List<JsonElement?>>()
 
     /** The candidates that are constant; none when the budget ends before all is tried. */
     fun find(): Map<String, JsonElement> {
-        run(stripped, emptySet())
+        run(JsonArray(stripped), emptySet())
         for (index in 0 until descriptor.elementsCount) {
             if (kept.isEmpty()) return kept
             vary(index)
@@ -57,63 +65,122 @@ internal class ConstantDefaults(
 
     /** Decodes [input], in which the optional properties [supplied] have a value, and drops the defaults that differ. */
     private fun run(
-        input: JsonObject,
+        input: JsonArray,
         supplied: Set<String>,
-    ): DecodedObject? {
-        val result = decode(input)
+    ): DecodedObjects? {
+        val result = decode(objectsIn(input))
         if (budget.isSpent) kept.clear()
         if (result == null) return null
-        kept.entries.removeIf { (name, value) -> name !in supplied && result[name] != value }
-        return DecodedObject(input, result)
+        kept.entries.removeIf { (name, value) -> name !in supplied && result.any { it[name] != value } }
+        return DecodedObjects(input, JsonArray(result))
     }
 
-    /** Changes the leaves of element [index] one at a time. */
+    private fun objectsIn(array: JsonArray): List<JsonObject> = array.map { it as JsonObject }
+
+    /** The stripped objects, each with the [values] for its index. */
+    private fun strippedWith(values: (Int) -> Map<String, JsonElement>): JsonArray =
+        JsonArray(stripped.mapIndexed { at, value -> JsonObject(value + values(at)) })
+
+    /** Changes the leaves of element [index] one at a time, from its default and from what the example has there. */
     private fun vary(index: Int) {
         val name = descriptor.getElementName(index)
         val optional = descriptor.isElementOptional(index)
         val supplied = if (optional) setOf(name) else emptySet()
-        val default = if (optional) first[name] else null
-        val base = if (default == null) stripped else JsonObject(stripped + (name to default))
+
+        fun valueIn(value: JsonObject?): Map<String, JsonElement> = value?.get(name)?.let { mapOf(name to it) }.orEmpty()
+
+        fun defaultAt(at: Int): Map<String, JsonElement> = valueIn(first.getOrNull(at))
+
+        val base = if (optional) strippedWith(::defaultAt) else JsonArray(stripped)
+        val asGiven = if (optional) strippedWith { at -> valueIn(examples[at]).ifEmpty { defaultAt(at) } } else base
+        val unchanged = DecodedObjects(base, JsonArray(first))
         // The value of the example is known to be accepted, which a changed one may not be.
-        val given = if (optional) example[name] else null
-        val asGiven = if (given == null || given == default) base else JsonObject(stripped + (name to given))
         val shown = if (asGiven == base) null else run(asGiven, supplied)
 
-        val combined = varyEach(leaves.of(descriptor, index, base), DecodedObject(base, first), shown, FillSearch(index, supplied))
-        if (combined != base) combined[name]?.let { changed[name] = it }
+        val combined = varyElement(index, unchanged, shown, supplied)
+        if (combined != base) changed[name] = objectsIn(combined).map { it[name] }
+        if (shown != null) {
+            varyElement(index, shown, unchanged, supplied)
+        } else if (asGiven != base && !budget.isSpent) {
+            varyWithOthers(index)
+        }
+    }
+
+    private fun varyElement(
+        index: Int,
+        unchanged: DecodedObjects,
+        shown: DecodedObjects?,
+        supplied: Set<String>,
+    ): JsonArray {
+        val found = leaves.of(descriptor, index, objectsIn(unchanged.input))
+        return varyEach(found, unchanged, shown, FillSearch(index, supplied, equivalence))
+    }
+
+    /**
+     * Changes the leaves of the value that the example has in the optional element [index] and that is rejected without
+     * the other values of the example, with which it is known to be accepted.
+     */
+    private fun varyWithOthers(index: Int) {
+        val given =
+            examples.mapIndexed { at, example ->
+                example.filter { (name, value) -> name !in stripped[at] && value != first.getOrNull(at)?.get(name) }
+            }
+        val names = given.flatMapTo(LinkedHashSet()) { it.keys }
+        varyAsGiven(index, given, kept.keys - names)
+        val name = descriptor.getElementName(index)
+        if (given.all { it[name] == null || it[name] is JsonPrimitive }) return
+        // The default of one of the others may come from what is inside the value, and shows only while that one is absent.
+        for (other in names - name) {
+            if (other in kept) varyAsGiven(index, given.map { it - other }, setOf(other))
+        }
+    }
+
+    /** Judges the defaults [judged] by the leaves of element [index] while the optional properties have the values [given]. */
+    private fun varyAsGiven(
+        index: Int,
+        given: List<Map<String, JsonElement>>,
+        judged: Set<String>,
+    ) {
+        val supplied = given.flatMapTo(HashSet()) { it.keys } + (kept.keys - judged)
+        val unchanged = run(strippedWith { at -> given[at] }, supplied)
+        if (unchanged == null) {
+            kept.keys.removeAll(judged)
+        } else {
+            varyElement(index, unchanged, null, supplied)
+        }
     }
 
     /**
      * Changes each of the [found] leaves of the input of [unchanged] and drops the defaults that are not supplied when a
-     * value of one of them is gone neither then nor in [shown], or when a fill was not looked into. Every accepted object
+     * value of one of them is gone neither then nor in [shown], or when a fill was not looked into. Every accepted input
      * in which a leaf was filled is looked into by [varyInside], one for each group of fills. Returns that input with all
      * of the leaves changed.
      */
     private fun varyEach(
         found: List<ExampleLeaf>,
-        unchanged: DecodedObject,
-        shown: DecodedObject?,
+        unchanged: DecodedObjects,
+        shown: DecodedObjects?,
         search: FillSearch,
-    ): JsonObject {
+    ): JsonArray {
         val supplied = search.supplied
         val base = unchanged.input
         val present = found.mapTo(HashSet()) { it.place }
-        var combined: JsonElement = base
+        var combined = base
         for (leaf in found) {
             val reach = search.reachOf(leaf)
             val fills = if (reach == FillSearch.Reach.FILLED) leaf.fills.orEmpty() else emptyList()
-            val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObject>()
+            val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObjects>()
             for (variant in leaf.changes + fills.flatten()) {
                 if (isDecided(supplied)) break
-                val input = leaf.change(base, variant) as JsonObject
+                val input = leaf.changed(base, variant)
                 if (input != base) run(input, supplied)?.let { accepted[variant] = it }
             }
             // A variant may change only some of the items at the place, so all of them together have to reach each value.
             val gone = HashSet<Any?>()
             val moving = accepted.filterValues { leaf.gone(unchanged, it).also(gone::addAll).isNotEmpty() }.keys
-            val goneInShown = shown?.let { leaf.gone(unchanged, it) }.orEmpty()
-            gone.addAll(goneInShown)
+            if (shown != null) gone.addAll(leaf.gone(unchanged, shown))
             val seen = leaf.seen(unchanged)
+            gone.addAll(goneAlone(leaf, unchanged, seen - gone, supplied))
             val hasNoOther = leaf.finite && leaf.variants.isEmpty()
             val isSettled = hasNoOther || (seen.isNotEmpty() && gone.containsAll(seen))
             // No value of a group, which may be the only one with some subclass, was accepted and looked into.
@@ -126,7 +193,7 @@ internal class ConstantDefaults(
                     FillSearch.Reach.TOO_DEEP -> true
                 }
             if (isUncertain) kept.keys.retainAll(supplied)
-            if (leaf.combines && moving.isNotEmpty()) combined = leaf.change(combined, moving.first())
+            if (leaf.combines && moving.isNotEmpty()) combined = leaf.changed(combined, moving.first())
 
             if (leaf.fills == null || reach != FillSearch.Reach.FILLED || search.isLookedIntoAbove(leaf)) continue
             // The groups of one fill in the example share the places that they tried; the fills inside share all of them.
@@ -134,9 +201,34 @@ internal class ConstantDefaults(
             for (filled in fills.mapNotNull { group -> group.firstNotNullOfOrNull(accepted::get) }) {
                 varyInside(leaf, filled, present, search.inside(leaf, tried))
             }
-            if (shown != null && goneInShown.isNotEmpty()) varyInside(leaf, shown, present, search.inside(leaf, HashSet()))
         }
-        return combined as JsonObject
+        return combined
+    }
+
+    private fun ExampleLeaf.changed(
+        objects: JsonArray,
+        variant: (JsonElement) -> JsonElement,
+    ): JsonArray = change(objects, variant) as JsonArray
+
+    /**
+     * Those of the values [left] at the place of [leaf] that go away when nothing else at the place changes. The check of
+     * one object may reject what the others accept.
+     */
+    private fun goneAlone(
+        leaf: ExampleLeaf,
+        unchanged: DecodedObjects,
+        left: Set<Any?>,
+        supplied: Set<String>,
+    ): Set<Any?> {
+        val gone = HashSet<Any?>()
+        for (value in left.filterIsInstance<JsonElement>().take(MAX_ALONE)) {
+            for (change in leaf.changes) {
+                if (isDecided(supplied) || value in gone) break
+                val input = leaf.changed(unchanged.input) { if (it == value) change(it) else it }
+                if (input != unchanged.input) run(input, supplied)?.let { gone.addAll(leaf.gone(unchanged, it)) }
+            }
+        }
+        return gone
     }
 
     /**
@@ -144,33 +236,67 @@ internal class ConstantDefaults(
      * looks the same way into every value that a fill puts in it in turn, as far as [FillSearch.reachOf] lets fill. The
      * values that the constructors gave it are written out first, so that they change too.
      *
-     * A place that an earlier group of fills tried is left out: the groups differ in one subclass, and to change all the
-     * rest in each of them would spend the budget on large examples. One of the [present] places, which had a value
-     * before the fill, is changed again, because what was tried there may have been another item than the one filled.
+     * A place that an earlier group of fills tried is only changed together with all other such places: the groups differ
+     * in one subclass, and to change all the rest one at a time in each of them would spend the budget on large examples.
+     * One of the [present] places, which had a value before the fill, is changed again, because what was tried there may
+     * have been another item than the one filled.
      */
     private fun varyInside(
         leaf: ExampleLeaf,
-        filled: DecodedObject,
+        filled: DecodedObjects,
         present: Set<Any>,
         search: FillSearch,
     ) {
         val supplied = search.supplied
         if (isDecided(supplied)) return
         val name = descriptor.getElementName(search.index)
-        val given = filled.input[name] ?: return
-        val input = JsonObject(filled.input + (name to (filled.output[name]?.let { completed(given, it) } ?: given)))
-        val written = if (input == filled.input) filled else run(input, supplied)
+        // When a set merged some objects, it is not known which one is which.
+        val written =
+            if (filled.input.size == filled.output.size) {
+                val shown = objectsIn(filled.output)
+                val input = JsonArray(objectsIn(filled.input).mapIndexed { at, given -> writtenOut(name, given, shown[at]) })
+                if (input == filled.input) filled else run(input, supplied)
+            } else {
+                null
+            }
         if (written == null) {
             kept.keys.retainAll(supplied)
         } else {
             // Several leaves share a place, so the places are added only once all of them are chosen.
-            val inside =
-                leaves.of(descriptor, search.index, input).filter {
-                    it.isInside(leaf) && (it.place in present || it.place !in search.tried)
-                }
+            val (inside, skipped) =
+                leaves
+                    .of(descriptor, search.index, objectsIn(written.input))
+                    .filter { it.isInside(leaf) }
+                    .partition { it.place in present || it.place !in search.tried }
+            changeAgain(skipped, written.input, supplied)
             inside.mapTo(search.tried) { it.place }
             varyEach(inside, written, null, search)
         }
+    }
+
+    /** The object [given] with all that the constructors added to its property [name] in [shown], which it was decoded to. */
+    private fun writtenOut(
+        name: String,
+        given: JsonObject,
+        shown: JsonObject,
+    ): JsonObject {
+        val value = given[name] ?: return given
+        return JsonObject(given + (name to (shown[name]?.let { completed(value, it) } ?: value)))
+    }
+
+    /**
+     * Changes all of the [tried] leaves in [input] at once, or one at a time when that is rejected. A default may come
+     * from one of them only beside the subclass that this group of fills put in.
+     */
+    private fun changeAgain(
+        tried: List<ExampleLeaf>,
+        input: JsonArray,
+        supplied: Set<String>,
+    ) {
+        val changing = tried.filter { it.combines && it.fills == null && it.changes.isNotEmpty() }
+        val together = changing.fold(input) { result, leaf -> leaf.changed(result, leaf.changes.first()) }
+        if (together == input || run(together, supplied) != null) return
+        for (leaf in changing) leaf.changes.firstNotNullOfOrNull { run(leaf.changed(input, it), supplied) }
     }
 
     /** Whether only defaults that are in [supplied], which no longer show what the constructor does, are left. */
@@ -198,10 +324,18 @@ internal class ConstantDefaults(
     /** Changes everything at once, for a default that depends on two values such as `a && b`. */
     private fun varyTogether() {
         val optional = (0 until descriptor.elementsCount).filter(descriptor::isElementOptional).map(descriptor::getElementName).toSet()
-        run(JsonObject(stripped + (changed - optional)), emptySet())
+
+        fun strippedWithAll(values: Map<String, List<JsonElement?>>): JsonArray =
+            strippedWith { at -> values.mapNotNull { (name, all) -> all[at]?.let { name to it } }.toMap() }
+        run(strippedWithAll(changed - optional), emptySet())
         for (name in kept.keys.toList()) {
             val others = changed - name
-            run(JsonObject(stripped + others), others.keys)
+            run(strippedWithAll(others), others.keys)
         }
+    }
+
+    private companion object {
+        /** Bounds the decodings for one place, as every item of a list may have another value there. */
+        const val MAX_ALONE = 16
     }
 }

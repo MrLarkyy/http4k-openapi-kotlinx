@@ -91,17 +91,23 @@ import java.util.concurrent.ConcurrentHashMap
  * several times, also with values that are not in your example. A property gets no `default` (and stays optional) when
  * its class does not occur in any example that can be decoded, when the value is longer than 4096 characters of JSON
  * or is no finite number, or when it is not constant: random, clock, copied from another property, or different in two
- * examples or two classes with one serial name. A class has no defaults at all when one of its objects in an example is
- * rejected without its optional properties, when it has more than 256 different examples, or when these together are
- * too large to be read that often.
+ * objects of an example, two examples or two classes with one serial name. Each object has to get the same value also
+ * while it keeps the other values that the example gives it. A class has no defaults at all when one of its objects in
+ * an example is rejected without its optional properties, when it has more than 256 different examples, or when these
+ * together are too large to be read that often.
  *
  * A `default` is kept only when every other value of the object was seen to go away without changing it, so a value
- * that accepts no change, such as a checked plan name, removes the `default` of the other properties. The same holds
- * inside a value that takes the place of a `null`, an empty collection, a left out property or another subclass,
- * whether it is the one of your example or a made-up one, and inside every value that is made up inside a made-up one.
- * Each subclass that such a value may hold is tried. With more than 256 choices of them the value counts as one that
- * accepts no change, and so does one with a subclass of which no made-up value is accepted. With more than eight
- * made-up values inside each other, the properties of the object have no `default`.
+ * that accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional
+ * property is changed from its default and from the value in your example. When a class occurs several times in an
+ * example, its objects change together.
+ *
+ * The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
+ * subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
+ * made-up one. Each subclass that such a value may hold is tried, and in a map each key of an enum or a `Boolean`. With
+ * more than 256 choices of subclasses the value counts as one that accepts no change, and so does one with a subclass
+ * of which no value can be made up, because its required classes are nested too deeply or have an overridden type, or
+ * of which none is accepted. With more than eight made-up values inside each other, the properties of the object have
+ * no `default`.
  *
  * A type that contains itself has no last value to make up, so a value is made up inside one of its own type once, and
  * the places inside that one stay as they are: with `val parent: Person? = null` and no parent in the example,
@@ -113,19 +119,20 @@ import java.util.concurrent.ConcurrentHashMap
  * not, therefore removes the `default` of every other property of its class.
  *
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
- * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, a part of a
- * text that a check keeps the same in every accepted value, a fallback behind a place that stays as it is inside a type
- * that contains itself, random values with few outcomes, a coarse clock such as the current date, and anything from
- * outside the object, such as the environment. The document then shows the value of that moment, so keep secrets out of
- * default arguments, or leave their `default` out with [SchemaOverrides.Builder.withoutDefault] or
- * [SchemaOverrides.Builder.withoutDefaults].
+ * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
+ * inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
+ * every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, random values
+ * with few outcomes, a coarse clock such as the current date, and anything from outside the object, such as the
+ * environment. The document then shows the value of that moment, so keep secrets out of default arguments, or leave
+ * their `default` out with [SchemaOverrides.Builder.withoutDefault] or [SchemaOverrides.Builder.withoutDefaults].
  *
  * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
  * base, has no effect. It also leaves out every `default` that holds a value of that class, such as that of a
  * property `val item: Item = Item()`, also inside a list, a map, a value class or a subclass of a sealed or open
  * hierarchy, and every `default` in the same example with the text of the omitted one, or with that text in it when it
  * has at least 4 characters. Of an object, a list or a map, the texts are the values and the keys of a map, not the
- * names of properties and subclasses.
+ * names of properties and subclasses. When the class rejects its objects in an example without the omitted property,
+ * its text is not known, so every `default` with a text in it is left out.
  *
  * Where the descriptors do not tell what a `default` holds, `withoutDefault` leaves it out as well: one with a value of
  * a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
@@ -190,7 +197,7 @@ public class KotlinxApiRenderer
                 limits.maxDefinitions,
                 DescriptorEquivalence(PolymorphicDescriptors(json.json), limits.maxDepth, limits.maxDefinitions),
             )
-        private val defaultValues = DefaultValues(json.json, limits.maxDepth, overrides)
+        private val defaultValues = DefaultValues(json.json, limits.maxDepth, limits.maxDefinitions, overrides)
         private val resolver = ElementResolver(limits.maxDepth, overrides)
         private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json), resolver)
         private val exampleCheck = ExampleCheck(limits.maxDepth)

@@ -21,7 +21,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * leaves that were not there before; in groups that bring the same ones. Null when the place cannot be filled.
  * @property filled where the value of a fill is, when that is not the place itself.
  * @property type the type of the values that [fills] put there, or of their entries when they are collections, which
- * tells a value inside one of its own type.
+ * tells a value inside one of its own type. Null when those entries are collections too, which a fill leaves empty.
+ * @property isCollection whether [fills] put a collection there.
  * @property owns whether the leaf answers for a value that [observed] returns; the others belong to another leaf.
  * @property observed the single values that one JSON value at the place shows; none when it has nothing of the kind.
  */
@@ -34,6 +35,7 @@ internal class ExampleLeaf(
     val fills: List<List<(JsonElement) -> JsonElement>>? = null,
     private val filled: List<Step> = path,
     val type: SerialDescriptor? = null,
+    private val isCollection: Boolean = false,
     private val owns: (Any?) -> Boolean = { true },
     private val observed: (JsonElement) -> Collection<Any?> = { if (it is JsonNull) emptyList() else listOf(it) },
 ) {
@@ -46,8 +48,12 @@ internal class ExampleLeaf(
     /** Whether this leaf is a part of the value that a fill of [other] puts in its place. */
     fun isInside(other: ExampleLeaf): Boolean = filled.size >= other.filled.size && filled.subList(0, other.filled.size) == other.filled
 
-    /** Whether the fills of this leaf put their values where those of [other] do, which are then samples of one type. */
-    fun fillsLike(other: ExampleLeaf): Boolean = filled == other.filled
+    /**
+     * Whether the fills of this leaf put their values where those of [other] do, which are then samples of one type. The
+     * entries of a collection that [other] put in are such a place too.
+     */
+    fun fillsLike(other: ExampleLeaf): Boolean =
+        filled == other.filled || (!isCollection && other.isCollection && filled == other.filled + Step.Each)
 
     /** [root] with [variant] applied at the place of this leaf. */
     fun change(
@@ -56,15 +62,15 @@ internal class ExampleLeaf(
     ): JsonElement = replaced(root, 0, variant)
 
     /** The different values at the place in [decoded] that this leaf answers for. */
-    fun seen(decoded: DecodedObject): Set<Any?> = observe(decoded).filterTo(HashSet()) { it === OMITTED || owns(it) }
+    fun seen(decoded: DecodedObjects): Set<Any?> = observe(decoded).filterTo(HashSet()) { it === OMITTED || owns(it) }
 
     /**
      * Those of the values [seen] in [first] that are nowhere at the place in [second]. None when the place is not
      * [readable] or has nothing in [second], because what replaces a missing value may equal it.
      */
     fun gone(
-        first: DecodedObject,
-        second: DecodedObject,
+        first: DecodedObjects,
+        second: DecodedObjects,
     ): Set<Any?> {
         if (!readable) return emptySet()
         val left = observe(second)
@@ -72,7 +78,7 @@ internal class ExampleLeaf(
         return seen(first).filterTo(HashSet()) { it !in left }
     }
 
-    private fun observe(decoded: DecodedObject): Set<Any?> {
+    private fun observe(decoded: DecodedObjects): Set<Any?> {
         val found = HashSet<Any?>()
         collect(decoded.output, decoded.input, 0, found)
         return found
