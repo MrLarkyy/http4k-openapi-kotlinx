@@ -13,11 +13,30 @@ either changes.
 | `domain`          | order and payment model, domain events, use cases and ports                 |
 | `persistence`     | Flyway migrations, the jOOQ adapters of the ports on Postgres and the outbox |
 | `messaging`       | relay from the outbox to Kafka and the consumer that sums customer spend    |
+| `api`             | the HTTP API as an http4k contract with its OpenAPI document                |
 | `container-tests` | tests of the adapters against a real Postgres and Kafka                     |
 
 Further modules follow the boundaries described in ADR 0001.
 
 The jOOQ classes are generated from the migrations during the build, without a database.
+
+## HTTP API
+
+`referenceApi` in the `api` module builds the handler. Its OpenAPI 3.1 document is served at `/openapi.json`; the
+approved copy is [`openapi.json`](api/src/test/resources/golden/openapi.json).
+
+| Request                              | Effect                          |
+|--------------------------------------|---------------------------------|
+| `POST /orders`                       | places an order                 |
+| `GET /orders/{orderId}`              | reads an order                  |
+| `POST /orders/{orderId}/cancellation` | cancels a placed order         |
+| `POST /orders/{orderId}/payment`     | pays a placed order             |
+| `GET /orders/{orderId}/payment`      | reads the payment of an order   |
+
+- Every POST needs an `Idempotency-Key` header and a body of at most 64 KiB. Repeating a request with its key replays
+  the response. The keys are kept in memory: they are lost on restart and not shared between instances.
+- Errors are problem details (RFC 9457) and every response carries an `X-Request-Id`.
+- There is no authentication, so all callers share one idempotency key space. Do not expose the service.
 
 ## Event delivery
 
