@@ -12,6 +12,8 @@ and Security. Entries are written for users of the library and name every breaki
 ### Added
 
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
+- Both artifacts come with a sources jar and a Javadoc jar. The Javadoc jar holds the README; the KDoc is in the
+  sources jar.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or
