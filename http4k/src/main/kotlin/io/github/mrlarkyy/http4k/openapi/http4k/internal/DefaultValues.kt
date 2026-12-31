@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
  *
  * All objects of a class must agree. [ConstantDefaults] decodes them further, after the clock has moved and with changed
  * values, and drops every value that may not be a constant. What is left must also be what each object gets while it
- * keeps all other values that the example gives it.
+ * keeps all other values that the example gives it; when an object is rejected that way, the property has no default.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DefaultValues(
@@ -282,18 +282,20 @@ internal class DefaultValues(
                 }
             }
 
-        /** Those of [defaults] that each of the [occurrences] gets while it keeps all other values of the example. */
+        /**
+         * Those of [defaults] that each of the [occurrences] gets while it keeps all other values of the example. One that
+         * is rejected that way does not get them.
+         */
         fun shownByAll(
             occurrences: List<Occurrence>,
             defaults: Map<String, JsonElement>,
         ): Map<String, JsonElement> {
-            // The inner ones first, as an object may be inside another one of its class.
-            val ordered = occurrences.sortedByDescending { it.path.size }
             val shown =
                 defaults.filter { (name, value) ->
-                    val holders = ordered.filter { name in it.value }
-                    // Objects that are rejected together may be accepted alone. One that is rejected alone shows nothing.
-                    isShown(holders, name, value) ?: holders.distinctBy { it.value }.all { isShown(listOf(it), name, value) ?: true }
+                    val holders = occurrences.filter { name in it.value }
+                    // Objects that are rejected together may be accepted alone. One that is rejected alone may be so because
+                    // it gets another default.
+                    isShown(holders, name, value) ?: holders.distinctBy { it.value }.all { isShown(listOf(it), name, value) ?: false }
                 }
             return if (budget.isSpent) emptyMap() else shown
         }
@@ -304,8 +306,7 @@ internal class DefaultValues(
             name: String,
             value: JsonElement,
         ): Boolean? {
-            fun with(change: (JsonObject) -> JsonObject): JsonObject =
-                holders.fold(root) { result, holder -> changedAt(result, holder.path, 0, change) as JsonObject }
+            fun with(change: (JsonObject) -> JsonObject): JsonObject = changedAll(root, holders.map { it.path to change }, 0) as JsonObject
 
             val decoded = recode(with { JsonObject(it - name) }) ?: return null
             val expected = with { JsonObject(it + (name to value)) }
@@ -321,7 +322,7 @@ internal class DefaultValues(
             occurrences: List<Occurrence>,
             values: List<JsonObject>,
         ): List<JsonObject>? {
-            val input = replacedAll(root, occurrences.map { it.path }.zip(values), 0)
+            val input = changedAll(root, occurrences.zip(values) { occurrence, value -> occurrence.path to { value } }, 0)
             val output = recode(input as JsonObject) ?: return null
             val inOrder = occurrences.mapNotNull { objectAt(it, output, input) }
             return if (inOrder.size == occurrences.size) inOrder else objectsAnywhere(occurrences, output, input)
@@ -407,44 +408,30 @@ internal class DefaultValues(
             is JsonPrimitive -> element.isString || element.content.toDoubleOrNull()?.isFinite() != false
         }
 
-    /** [element], which is at [depth] of [path], with [change] applied to the object at the end of the path. */
-    private fun changedAt(
+    /**
+     * [element], which is at [depth] of the paths in [changes], with each change applied to the object at the end of its
+     * path. The inner ones go first, as an object may be inside another one of its class.
+     */
+    private fun changedAll(
         element: JsonElement,
-        path: List<String>,
-        depth: Int,
-        change: (JsonObject) -> JsonObject,
-    ): JsonElement {
-        if (depth == path.size) return change(element as JsonObject)
-        val key = path[depth]
-        if (element is JsonArray) {
-            val items = element.toMutableList()
-            val index = key.toInt()
-            items[index] = changedAt(items[index], path, depth + 1, change)
-            return JsonArray(items)
-        }
-        val properties = element as JsonObject
-        return JsonObject(properties + (key to changedAt(properties.getValue(key), path, depth + 1, change)))
-    }
-
-    /** [element], which is at [depth] of the paths in [values], with each value at the end of its path. */
-    private fun replacedAll(
-        element: JsonElement,
-        values: List<Pair<List<String>, JsonObject>>,
+        changes: List<Pair<List<String>, (JsonObject) -> JsonObject>>,
         depth: Int,
     ): JsonElement {
-        // No path goes through another one, so a path that ends here is the only one.
-        values.firstOrNull { (path, _) -> path.size == depth }?.let { (_, value) -> return value }
-        val byKey = values.groupBy { (path, _) -> path[depth] }
+        val (here, inside) = changes.partition { (path, _) -> path.size == depth }
+        val byKey = inside.groupBy { (path, _) -> path[depth] }
 
         fun next(
             key: String,
             child: JsonElement,
-        ): JsonElement = byKey[key]?.let { replacedAll(child, it, depth + 1) } ?: child
-        return when (element) {
-            is JsonArray -> JsonArray(element.mapIndexed { index, item -> next(index.toString(), item) })
-            is JsonObject -> JsonObject(element.mapValues { (key, child) -> next(key, child) })
-            is JsonPrimitive -> element
-        }
+        ): JsonElement = byKey[key]?.let { changedAll(child, it, depth + 1) } ?: child
+        val changed =
+            when {
+                byKey.isEmpty() -> element
+                element is JsonArray -> JsonArray(element.mapIndexed { index, item -> next(index.toString(), item) })
+                element is JsonObject -> JsonObject(element.mapValues { (key, child) -> next(key, child) })
+                else -> element
+            }
+        return here.fold(changed) { result, (_, change) -> change(result as JsonObject) }
     }
 
     // So that a default read from the clock differs between the two decodings.

@@ -1803,6 +1803,17 @@ class DefaultValuesTest {
     }
 
     @Serializable
+    data class Reservation(
+        val kind: String = "standard",
+        val deposit: Int = if (kind == "group") 100 else 0,
+        val guarantee: String? = null,
+    ) {
+        init {
+            require(deposit < 50 || guarantee != null)
+        }
+    }
+
+    @Serializable
     data class Sale(
         val country: String = "US",
         val business: Boolean = false,
@@ -2895,7 +2906,14 @@ class DefaultValuesTest {
 
         return tests(
             Case("by an optional value", """{"country":"US"}""", Basket(listOf(Line("a"), Line("b", "CZ"))), "Line"),
-            Case("by two values accepted only together", """{"country":"US","vat":null}""", Vendor("CZ", "CZ1"), "Vendor"),
+            // `vat` is constant, but the given country is rejected without it, which looks the same as a contradiction.
+            Case("by two values accepted only together", """{"country":"US"}""", Vendor("CZ", "CZ1"), "Vendor"),
+            Case(
+                "by a default that its class rejects",
+                """{"kind":"standard","guarantee":null}""",
+                Reservation("group", deposit = 20),
+                "Reservation",
+            ),
             Case("by two values that count only together", """{"country":"US","business":false}""", Sale("CZ", true), "Sale"),
             Case(
                 "in a set that its serializer reorders",
@@ -2967,7 +2985,8 @@ class DefaultValuesTest {
     @TestFactory
     fun `constant defaults next to values that are checked together are found`(): List<DynamicTest> =
         tests(
-            Case("a range", """{"from":0,"to":10,"fixed":7}""", Interval(20, 30), "Interval"),
+            // `to` is constant too, but the given `from` is rejected with it.
+            Case("a range", """{"from":0,"fixed":7}""", Interval(20, 30), "Interval"),
             Case("a limited list", """{"days":[1],"max":1,"step":5,"fixed":7}""", Window(), "Window"),
             // `max` is constant too, but the given days are accepted only with the given `max`.
             Case("a limited list that needs its limit", """{"days":[1],"step":5,"fixed":7}""", Window(listOf(1, 2), 3, 6), "Window"),

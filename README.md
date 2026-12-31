@@ -157,9 +157,10 @@ defined once. `required` lists the properties in declaration order.
 - There is no `default` when the class does not occur in any example that can be decoded, when the value is longer
   than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
   property, or different in two objects of an example, two examples or two classes with one serial name. Each object
-  has to get the same value also while it keeps the other values that the example gives it. A class has no defaults at
-  all when one of its objects in an example is rejected without its optional properties, when it has more than 256
-  different examples, or when these together are too large to be read that often.
+  has to get the same value also while it keeps the other values that the example gives it, so a property without which
+  its object is then rejected has no `default`, even when it is constant. A class has no defaults at all when one of
+  its objects in an example is rejected without its optional properties, when it has more than 256 different examples,
+  or when these together are too large to be read that often.
 - A `default` is kept only when every other value of the object was seen to go away without changing it, so a value that
   accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional property is
   changed from its default and from the value in your example. When a class occurs several times in an example, its
