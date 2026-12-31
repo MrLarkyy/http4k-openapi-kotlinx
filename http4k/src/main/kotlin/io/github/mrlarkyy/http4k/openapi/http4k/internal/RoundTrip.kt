@@ -8,8 +8,11 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * Follows objects of the JSON [input] to what they became in [output], the JSON of what [input] was decoded to. A
  * serializer may skip or replace what it cannot decode, and a set drops an object that its class calls equal to another.
+ *
+ * @param example what [input] was made from by changing some of its values.
  */
 internal class RoundTrip(
+    private val example: JsonElement,
     private val input: JsonElement,
     private val output: JsonElement,
 ) {
@@ -19,12 +22,16 @@ internal class RoundTrip(
      */
     fun objectsAt(paths: List<List<String>>): Map<List<String>, JsonObject> {
         val found = HashMap<List<String>, JsonObject>()
-        follow(input, output, paths, 0, found)
+        follow(example, input, output, paths, 0, found)
         return found
     }
 
-    /** Adds to [found] the objects at those of the [paths] that lead through [given], which became [shown], at [depth]. */
+    /**
+     * Adds to [found] the objects at those of the [paths] that lead through [given], which became [shown], at [depth].
+     * The example has [source] there, or nothing.
+     */
     private fun follow(
+        source: JsonElement?,
         given: JsonElement,
         shown: JsonElement,
         paths: List<List<String>>,
@@ -32,69 +39,82 @@ internal class RoundTrip(
         found: MutableMap<List<String>, JsonObject>,
     ) {
         val (here, inside) = paths.partition { it.size == depth }
-        if (here.isNotEmpty() && shown is JsonObject && isKept(given, shown)) here.associateWithTo(found) { shown }
+        if (here.isNotEmpty() && shown is JsonObject && isKept(source, given, shown)) here.associateWithTo(found) { shown }
         if (inside.isEmpty()) return
         val byKey = inside.groupBy { it[depth] }
         if (given is JsonArray && shown is JsonArray) {
-            val items = itemsOf(given, shown) ?: return
-            byKey.forEach { (key, next) -> follow(given[key.toInt()], items[key.toInt()], next, depth + 1, found) }
+            val sources = source as? JsonArray
+            val items = inOrder(given, shown) ?: return
+            val kept = if (areKept(sources, given, items)) items else reordered(given, shown) ?: items
+            byKey.forEach { (key, next) ->
+                val at = key.toInt()
+                follow(sources?.getOrNull(at), given[at], kept[at], next, depth + 1, found)
+            }
         } else if (given is JsonObject && shown is JsonObject) {
-            byKey.forEach { (key, next) -> shown[key]?.let { follow(given.getValue(key), it, next, depth + 1, found) } }
+            val sources = source as? JsonObject
+            byKey.forEach { (key, next) ->
+                shown[key]?.let { follow(sources?.get(key), given.getValue(key), it, next, depth + 1, found) }
+            }
         }
     }
 
-    /** What each item of [given] became in [shown], or null when it is not known because some are missing. */
-    private fun itemsOf(
+    /**
+     * What each item of [given] became when [shown] has them in the same order, where a set may have merged equal ones.
+     * Null when others are missing.
+     */
+    private fun inOrder(
         given: JsonArray,
         shown: JsonArray,
     ): List<JsonElement>? {
-        val different = differentItems(given, shown) ?: return null
-        val isInOrder = different.indices.all { isKept(different[it], shown[it]) }
-        val items = if (isInOrder) shown else reordered(different, shown) ?: shown
-        if (different.size == given.size) return items
-        val byItem = different.zip(items).toMap()
+        if (given.size == shown.size) return shown
+        val different = given.distinct()
+        if (different.size != shown.size || shown.distinct().size != shown.size) return null
+        val byItem = different.zip(shown).toMap()
         return given.map(byItem::getValue)
     }
 
-    /** The items of [given] without repeated ones when a set merged these to get [shown]; null when others are missing. */
-    private fun differentItems(
-        given: JsonArray,
-        shown: JsonArray,
-    ): List<JsonElement>? {
-        if (given.size == shown.size) return given
-        return given.distinct().takeIf { it.size == shown.size && shown.distinct().size == shown.size }
-    }
-
     /**
-     * The items of [shown] in the order of [given], for a set that has no order of its own. Null when they cannot be told
-     * by the properties of the first given one.
+     * What each item of [given] became when [shown] has them in another order, for a set that has none of its own. Null
+     * when they cannot be told by the properties of the first given one.
      */
     private fun reordered(
-        given: List<JsonElement>,
+        given: JsonArray,
         shown: JsonArray,
     ): List<JsonElement>? {
         val names = (given.firstOrNull() as? JsonObject)?.keys.orEmpty()
         val byGiven = shown.associateBy { if (it is JsonObject) JsonObject(it.filterKeys(names::contains)) else it }
-        if (byGiven.size != shown.size || given.distinct().size != given.size) return null
+        if (byGiven.size != shown.size || given.distinct().size != shown.size) return null
         return given.map { byGiven[it] ?: return null }
     }
 
+    private fun areKept(
+        sources: JsonArray?,
+        given: JsonArray,
+        shown: List<JsonElement>,
+    ): Boolean = given.indices.all { isKept(sources?.getOrNull(it), given[it], shown[it]) }
+
     /**
-     * Whether [shown] has all that is [given]. It may have more, which the constructors added, and lack a property that is
-     * not written while it has its default.
+     * Whether [shown] has all that is [given]. It may have more, which the constructors added, and lack a made-up value,
+     * which is not written when it happens to be a default. A value of the [source] in the example was written, so it is
+     * none, and an object without it is another one.
      */
     private fun isKept(
+        source: JsonElement?,
         given: JsonElement,
         shown: JsonElement,
     ): Boolean =
         when {
             given is JsonObject && shown is JsonObject -> {
-                given.all { (name, value) -> shown[name]?.let { isKept(value, it) } ?: true }
+                val sources = source as? JsonObject
+                given.all { (name, value) ->
+                    val before = sources?.get(name)
+                    shown[name]?.let { isKept(before, value, it) } ?: !hasAnyOf(before, value)
+                }
             }
 
             given is JsonArray && shown is JsonArray -> {
-                val different = differentItems(given, shown)
-                different != null && (different.indices.all { isKept(different[it], shown[it]) } || reordered(different, shown) != null)
+                val items = inOrder(given, shown)
+                items != null && (areKept(source as? JsonArray, given, items) || reordered(given, shown) != null)
             }
 
             given is JsonPrimitive && shown is JsonPrimitive -> {
@@ -105,6 +125,18 @@ internal class RoundTrip(
                 false
             }
         }
+
+    /** Whether [given] still has a value that the [source] in the example has at the same place. */
+    private fun hasAnyOf(
+        source: JsonElement?,
+        given: JsonElement,
+    ): Boolean =
+        source == given ||
+            when {
+                source is JsonObject && given is JsonObject -> given.any { (name, value) -> hasAnyOf(source[name], value) }
+                source is JsonArray && given is JsonArray -> source.zip(given).any { (before, value) -> hasAnyOf(before, value) }
+                else -> false
+            }
 
     /** Whether both are one number in two notations, such as `1` and `1.0`, or rounded to a `Float`. */
     private fun isSameNumber(

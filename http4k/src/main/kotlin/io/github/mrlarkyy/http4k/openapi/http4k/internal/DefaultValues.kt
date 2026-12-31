@@ -69,8 +69,7 @@ internal class DefaultValues(
     ): Map<String, Map<String, JsonElement>> {
         val occurrences = sortedMapOf<String, MutableList<Occurrence>>()
         find(schema, schema.root, encoded, emptyList(), occurrences)
-        val discriminators = schema.definitions.values.mapNotNullTo(HashSet()) { (it.model as? SchemaModel.OneOf)?.discriminator }
-        val probe = Probe(serializer, encoded, discriminators, budget)
+        val probe = Probe(serializer, encoded, budget)
         val decoded = occurrences.mapValues { (_, found) -> probe.decodeStripped(found) }
         if (budget.isSpent) return emptyMap()
         val rejected = decoded.filterValues { it.isRejected }.mapValues { emptyMap<String, JsonElement>() }
@@ -211,7 +210,6 @@ internal class DefaultValues(
     private inner class Probe<T>(
         private val serializer: KSerializer<T>,
         private val root: JsonObject,
-        private val discriminators: Set<String>,
         private val budget: DecodingBudget,
     ) {
         private val rootSize = sizeOf(root)
@@ -236,9 +234,9 @@ internal class DefaultValues(
             var kept = decoded.first().filter { (name, value) -> name in optional && decoded.all { it[name] == value } }
             val seen = HashSet<List<String>>()
             for (layer in layers) {
-                val places = layer.occurrences.flatMapTo(HashSet()) { placesIn(it.value, emptyList()) }
-                // The objects of a deep tree look alike, and to change each layer of it would spend the budget.
-                if (!seen.addAll(places) || kept.isEmpty()) continue
+                val values = layer.occurrences.flatMapTo(HashSet()) { valuesIn(it.value, emptyList()) }
+                // The objects of a deep tree may all be alike, and to change each layer of it would spend the budget.
+                if (!seen.addAll(values) || kept.isEmpty()) continue
                 kept =
                     ConstantDefaults(
                         definition.descriptor,
@@ -254,25 +252,18 @@ internal class DefaultValues(
             return kept
         }
 
-        /**
-         * The ways to all values in [value] by keys and indices. A null, an empty collection and the name of a subclass
-         * are part of the way, because other leaves are found there.
-         */
-        private fun placesIn(
+        /** The ways to all values in [value] by keys and indices, each with the value at its end. */
+        private fun valuesIn(
             value: JsonElement,
             path: List<String>,
         ): List<List<String>> =
             when {
                 value is JsonObject && value.isNotEmpty() -> {
-                    value.flatMap { (key, child) -> placesIn(child, path + key) }
+                    value.flatMap { (key, child) -> valuesIn(child, path + key) }
                 }
 
                 value is JsonArray && value.isNotEmpty() -> {
-                    value.flatMapIndexed { index, child -> placesIn(child, path + index.toString()) }
-                }
-
-                value is JsonPrimitive && value !is JsonNull && path.last() !in discriminators -> {
-                    listOf(path)
+                    value.flatMapIndexed { index, child -> valuesIn(child, path + index.toString()) }
                 }
 
                 else -> {
@@ -353,22 +344,22 @@ internal class DefaultValues(
         ): List<JsonObject>? = decodeAny(occurrences, values)?.takeIf { it.isComplete }?.output?.map { it as JsonObject }
 
         /**
-         * Like [decode], but with the objects that are left when one does not come out as itself. A set may have dropped
-         * it because its class calls it equal to one that was given otherwise, so each of a few values is then decoded
-         * without the others, in all of the places.
+         * Like [decode], but with all objects that were seen when one is rejected or does not come out as itself. Such a
+         * one may hide what the others become, and a set may have dropped it because its class calls it equal to one that
+         * was given otherwise, so each of a few values is then decoded without the others, in all of the places.
          */
         private fun decodeAny(
             occurrences: List<Occurrence>,
             values: List<JsonObject>,
         ): DecodedObjects? {
-            val together = decodeTogether(occurrences, values) ?: return null
+            val together = decodeTogether(occurrences, values)
             val different = values.distinct()
-            if (together.isComplete || different.size !in 2..MAX_ALONE) return together
-            val alone =
-                different.associateWith { value ->
-                    decodeTogether(occurrences, values.map { value })?.takeIf { it.isComplete }?.output?.first() ?: return together
-                }
-            return DecodedObjects(together.input, JsonArray(values.map(alone::getValue)))
+            if (together?.isComplete == true || different.size !in 2..MAX_ALONE) return together
+            val alone = different.associateWith { value -> decodeTogether(occurrences, values.map { value }) }
+            val shown = values.mapNotNull { value -> alone[value]?.takeIf { it.isComplete }?.output?.first() }
+            if (together != null && shown.size == values.size) return DecodedObjects(together.input, JsonArray(shown))
+            val seen = (alone.values + together).flatMap { it?.output.orEmpty() }
+            return DecodedObjects(JsonArray(values), JsonArray(seen), isComplete = false)
         }
 
         private fun decodeTogether(
@@ -394,7 +385,7 @@ internal class DefaultValues(
             input: JsonElement,
             output: JsonElement,
         ): List<JsonObject>? {
-            val found = RoundTrip(input, output).objectsAt(occurrences.map { it.path })
+            val found = RoundTrip(root, input, output).objectsAt(occurrences.map { it.path })
             return occurrences.map { found[it.path]?.takeIf(it::isSameClass) ?: return null }
         }
 

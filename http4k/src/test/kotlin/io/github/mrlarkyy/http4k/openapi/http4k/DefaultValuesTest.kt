@@ -9,6 +9,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -2266,6 +2267,62 @@ class DefaultValuesTest {
         val duties: List<Duty>,
     )
 
+    /** Its country is left out of the JSON while it has its default, so a replacement does not show that it has another. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    data class HiddenDuty(
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val country: String = "US",
+        val fixed: Int = if (country == "CZ") 9 else 7,
+    ) {
+        init {
+            require(country != "CZ" || fixed < 5)
+        }
+    }
+
+    object ReplacingHiddenDuties : LenientListSerializer<HiddenDuty>(HiddenDuty.serializer(), listOf(HiddenDuty()))
+
+    @Serializable
+    data class ReplacedHiddenDuties(
+        @Serializable(with = ReplacingHiddenDuties::class)
+        val duties: List<HiddenDuty>,
+    )
+
+    @Serializable
+    data class Visa(
+        val country: String,
+        val n: Int,
+        val id: Long = 0,
+        val fixed: Int = if (country == "CZ" && n == 0) 9 else 7,
+    ) {
+        init {
+            require(country != "DE" || n != 0)
+        }
+
+        override fun equals(other: Any?): Boolean = other is Visa && other.id == id
+
+        override fun hashCode(): Int = id.hashCode()
+    }
+
+    object SkippingVisas : KSerializer<Set<Visa>> {
+        private object Items : LenientListSerializer<Visa>(Visa.serializer(), emptyList())
+
+        override val descriptor: SerialDescriptor = SetSerializer(Visa.serializer()).descriptor
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Set<Visa>,
+        ) = Items.serialize(encoder, value.toList())
+
+        override fun deserialize(decoder: Decoder): Set<Visa> = Items.deserialize(decoder).toSet()
+    }
+
+    @Serializable
+    data class SkippedVisas(
+        @Serializable(with = SkippingVisas::class)
+        val visas: Set<Visa>,
+    )
+
     @Serializable
     data class Toll(
         val country: String = "US",
@@ -3120,6 +3177,18 @@ class DefaultValuesTest {
         return tests(
             Case("skipped by its list", "{}", SkippedFreights(freights), "Freight"),
             Case("replaced by an ordinary one", "{}", ReplacedDuties(listOf(Duty("US"), Duty("CZ", 3))), "Duty"),
+            Case(
+                "replaced by one that hides its value",
+                "{}",
+                ReplacedHiddenDuties(listOf(HiddenDuty("DE"), HiddenDuty("CZ", 3))),
+                "HiddenDuty",
+            ),
+            Case(
+                "merged and skipped",
+                """{"id":0}""",
+                SkippedVisas(linkedSetOf(Visa("US", 5, 1), Visa("CZ", 5, 2), Visa("DE", 5, 3))),
+                "Visa",
+            ),
             Case("replaced by a null", "{}", NulledFreights(freights), "Freight"),
             // The others are constant, which the objects show when each is decoded without the other one.
             Case(

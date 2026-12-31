@@ -165,8 +165,8 @@ defined once. `required` lists the properties in declaration order.
   accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional property is
   changed from its default and from the value in your example. When a class occurs several times in an example, its
   objects change together. An object that does not come back with the values it was given counts as rejected, such as
-  one that a serializer skips, replaces or corrects. When a set drops one for another with different values, each of
-  them is decoded without the others, unless there are more than 16 different ones.
+  one that a serializer skips, replaces or corrects. When one of several is rejected, or a set drops one for another
+  with different values, each of them is decoded without the others, unless there are more than 16 different ones.
 - The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
   subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
   made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other properties have no `default`.
