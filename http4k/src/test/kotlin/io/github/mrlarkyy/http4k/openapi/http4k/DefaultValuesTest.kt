@@ -2,21 +2,37 @@ package io.github.mrlarkyy.http4k.openapi.http4k
 
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class DefaultValuesTest {
     private companion object {
         val constructed = AtomicInteger()
+        val counted = AtomicInteger()
     }
 
     @Serializable
@@ -209,6 +225,317 @@ class DefaultValuesTest {
         val caption: String = shape.toString(),
     )
 
+    // An item with another id moves behind the second one within a hash set.
+    @Serializable
+    data class Ranked(
+        val id: String,
+        val mode: String = "auto",
+    ) {
+        override fun hashCode(): Int = listOf("first", "second", id).indexOf(id)
+    }
+
+    @Serializable
+    data class Ranking(
+        val items: HashSet<Ranked>,
+    )
+
+    abstract class TextSerializer<T : Any>(
+        name: String,
+        private val read: (String) -> T,
+    ) : KSerializer<T> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("test.$name", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: T,
+        ) = encoder.encodeString(value.toString())
+
+        override fun deserialize(decoder: Decoder): T = read(decoder.decodeString())
+    }
+
+    object DateSerializer : TextSerializer<LocalDate>("Date", LocalDate::parse)
+
+    object DateTimeSerializer : TextSerializer<LocalDateTime>("DateTime", LocalDateTime::parse)
+
+    object InstantSerializer : TextSerializer<Instant>("Instant", Instant::parse)
+
+    object UuidSerializer : TextSerializer<UUID>("Uuid", UUID::fromString)
+
+    object ClampingSerializer : KSerializer<Int> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("test.Clamping", PrimitiveKind.INT)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Int,
+        ) = encoder.encodeInt(value)
+
+        override fun deserialize(decoder: Decoder): Int = decoder.decodeInt().coerceAtMost(100)
+    }
+
+    @Serializable
+    data class Plugin(
+        val type: String? = null,
+    ) {
+        init {
+            type?.let { Class.forName(it) }
+        }
+    }
+
+    @Serializable
+    data class Digest(
+        val algorithm: String,
+        val rounds: Int = 1,
+    ) {
+        init {
+            MessageDigest.getInstance(algorithm)
+        }
+    }
+
+    @Serializable
+    data class Computed(
+        val email: String,
+        val date: String,
+        val from: Int,
+        val to: Int,
+        val total: Int,
+        val count: Int,
+        val tags: List<String>,
+        val text: String?,
+        val prices: List<Int>,
+        val labels: Map<String, Int>,
+        val yes: Boolean,
+        val no: Boolean,
+        val never: Boolean,
+        val size: Int = 20,
+        val user: String = email.substringBefore('@'),
+        val year: String = date.take(4),
+        val length: Int = to - from,
+        val pages: Int = total / 10,
+        val available: Boolean = count > 0,
+        val tagged: Boolean = tags.isNotEmpty(),
+        val hasText: Boolean = text != null,
+        val cheapest: Int = prices.min(),
+        val mainKey: String = labels.keys.first(),
+        val differing: Boolean = yes && no,
+        val equal: Boolean = no && never,
+        val half: Int = size / 10,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Flags(
+        val left: Boolean = false,
+        val right: Boolean = false,
+        val both: Boolean = left && right,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Initialed(
+        val name: String,
+        val initial: String = name.take(1),
+        val fixed: Int = 7,
+    ) {
+        init {
+            require(name.isNotEmpty()) { "name is empty" }
+        }
+    }
+
+    @Serializable
+    data class Customer(
+        val name: String,
+        val currency: String,
+    ) {
+        init {
+            require(currency in setOf("CZK", "EUR")) { "unknown currency" }
+        }
+    }
+
+    @Serializable
+    data class Order(
+        val customer: Customer,
+        val currency: String = customer.currency,
+    )
+
+    @Serializable
+    data class Priced(
+        val currency: String = "CZK",
+        val shown: String = currency,
+    ) {
+        init {
+            require(currency in setOf("CZK", "EUR")) { "unknown currency" }
+        }
+    }
+
+    @Serializable
+    data class Vat(
+        val country: String,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    ) {
+        init {
+            require(country in setOf("CZ", "SK")) { "unknown country" }
+        }
+    }
+
+    @Serializable
+    data class Due(
+        @Serializable(with = DateSerializer::class)
+        val dueDate: LocalDate? = null,
+        val overdue: Boolean = dueDate != null,
+    )
+
+    @Serializable
+    data class Active(
+        @Serializable(with = InstantSerializer::class)
+        val deletedAt: Instant?,
+        val isActive: Boolean = deletedAt == null,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Booking(
+        @Serializable(with = DateSerializer::class)
+        val date: LocalDate,
+        val seats: Int = 1,
+    )
+
+    @Serializable
+    data class Links(
+        @Serializable(with = UuidSerializer::class)
+        val parent: UUID?,
+        @Serializable(with = DateTimeSerializer::class)
+        val at: LocalDateTime?,
+        val seats: Int = 1,
+    )
+
+    @Serializable
+    data class Orders(
+        val items: List<Taxed>,
+    )
+
+    @Serializable
+    data class TaxedByKey(
+        val items: Map<String, Taxed>,
+    )
+
+    @Serializable
+    data class Level1(
+        val next: Level2,
+    )
+
+    @Serializable
+    data class Level2(
+        val next: Level3,
+    )
+
+    @Serializable
+    data class Level3(
+        val next: Level4,
+    )
+
+    @Serializable
+    data class Level4(
+        val next: Owner,
+    )
+
+    @Serializable
+    data class Adopted(
+        val owner: Level1?,
+        val hasOwner: Boolean = owner != null,
+    )
+
+    @Serializable
+    data class Labelled(
+        val owner: Owner,
+        val label: String = owner.name,
+    )
+
+    @Serializable
+    data class Clamped(
+        @Serializable(with = ClampingSerializer::class)
+        val size: Int,
+        val limit: Int = size,
+        val fixed: Int = 7,
+    )
+
+    // Reads every unknown currency as CZK.
+    object CurrencySerializer : TextSerializer<String>("Currency", { if (it == "EUR") it else "CZK" })
+
+    @Serializable
+    data class Corrected(
+        @Serializable(with = CurrencySerializer::class)
+        val currency: String,
+        val shown: String = currency,
+    )
+
+    @Serializable
+    enum class Plan { FREE, BASIC, PRO }
+
+    @Serializable
+    data class Planned(
+        val plan: Plan,
+        val limit: Int = if (plan == Plan.PRO) 100 else 10,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    sealed interface Tier
+
+    @Serializable
+    @SerialName("a-basic")
+    data class Basic(
+        val id: String,
+    ) : Tier
+
+    @Serializable
+    @SerialName("b-plus")
+    data class Plus(
+        val id: String,
+    ) : Tier
+
+    @Serializable
+    @SerialName("c-pro")
+    data class Pro(
+        val id: String,
+    ) : Tier
+
+    @Serializable
+    data class Subscribed(
+        val tier: Tier,
+        val limit: Int = if (tier is Pro) 100 else 10,
+        val fixed: Int = 7,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    data class Hidden(
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val size: Int = 20,
+        val limit: Int = size,
+        val fixed: Int = 7,
+    )
+
+    @Serializable
+    data class Unbounded(
+        val max: Double = Double.POSITIVE_INFINITY,
+        val min: Double = 0.5,
+    )
+
+    @Serializable
+    data class Counted(
+        val id: Int,
+        val mark: Int = 1,
+    ) {
+        init {
+            counted.incrementAndGet()
+        }
+    }
+
+    @Serializable
+    data class Counters(
+        val items: List<Counted>,
+    )
+
     @Test
     fun `a default of a sealed subclass is found and one read from that subclass is left out`() {
         val schemas = definitions(KotlinxApiRenderer(), Canvas(Circle(1, "mm")))
@@ -277,11 +604,120 @@ class DefaultValuesTest {
     }
 
     @Test
-    fun `a constructor that rejects changed values still gives the constant defaults`() {
-        val schemas = definitions(KotlinxApiRenderer(), Checked("ok"))
+    fun `a value that accepts no change leaves out the other defaults`() {
+        assertEquals(parse("{}"), defaults(Checked("ok"), "Checked"))
+        assertEquals(parse("{}"), defaults(Unfinished("ok"), "Unfinished"))
+        assertEquals(parse("{}"), defaults(Vat("CZ"), "Vat"))
+        assertEquals(parse("{}"), defaults(Order(Customer("Ada", "CZK")), "Order"))
+        assertEquals(parse("""{"currency":"CZK"}"""), defaults(Priced(), "Priced"))
+    }
 
-        assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Checked", "fixed"))
-        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Checked", "copy"))
+    @Test
+    fun `a constructor that throws a checked exception costs only the default`() {
+        assertEquals(parse("""{"type":null}"""), defaults(Plugin(), "Plugin"))
+        assertEquals(parse("{}"), defaults(Digest("SHA-256"), "Digest"))
+    }
+
+    @Test
+    fun `a default computed from other values is left out next to constant ones`() {
+        val example =
+            Computed(
+                email = "ada@example.com",
+                date = "2026-12-31",
+                from = 1,
+                to = 5,
+                total = 42,
+                count = 3,
+                tags = listOf("new"),
+                text = "t",
+                prices = listOf(3, 5),
+                labels = mapOf("a" to 1),
+                yes = true,
+                no = false,
+                never = false,
+            )
+
+        assertEquals(parse("""{"size":20,"fixed":7}"""), defaults(example, "Computed"))
+        assertEquals(parse("""{"left":false,"right":false,"fixed":7}"""), defaults(Flags(), "Flags"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Initialed("Žofie"), "Initialed"))
+    }
+
+    @Test
+    fun `a default computed from a null or a checked date is left out`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Active(deletedAt = null), "Active"))
+        assertEquals(parse("""{"dueDate":null}"""), defaults(Due(), "Due"))
+        assertEquals(parse("""{"dueDate":null}"""), defaults(Due(LocalDate.parse("2026-12-31")), "Due"))
+    }
+
+    @Test
+    fun `a constant default does not depend on the date of the example`() {
+        assertEquals(parse("""{"seats":1}"""), defaults(Booking(LocalDate.parse("2026-12-31")), "Booking"))
+        assertEquals(parse("""{"seats":1}"""), defaults(Booking(LocalDate.parse("2026-02-05")), "Booking"))
+    }
+
+    @Test
+    fun `a constant default next to null values of checked text types is found`() {
+        assertEquals(parse("""{"seats":1}"""), defaults(Links(parent = null, at = null), "Links"))
+    }
+
+    @Test
+    fun `a default that two objects of one example disagree on is left out whatever their order`() {
+        assertEquals(parse("{}"), defaults(Orders(listOf(Taxed("US"), Taxed("CZ"))), "Taxed"))
+        assertEquals(parse("{}"), defaults(Orders(listOf(Taxed("CZ"), Taxed("US"))), "Taxed"))
+    }
+
+    @Test
+    fun `the order of map entries does not change the document`() {
+        val first = TaxedByKey(linkedMapOf("a" to Taxed("US"), "b" to Taxed("CZ")))
+        val second = TaxedByKey(linkedMapOf("b" to Taxed("CZ"), "a" to Taxed("US")))
+        val renderer = KotlinxApiRenderer()
+        val other = KotlinxApiRenderer()
+
+        definitions(renderer, first)
+        definitions(other, second)
+
+        assertEquals(definitions(renderer, second), definitions(other, first))
+    }
+
+    @Test
+    fun `a default is left out when another value cannot be varied`() {
+        val shallow = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(maxDepth = 1))
+
+        assertEquals(parse("{}"), defaults(Adopted(owner = null), "Adopted"))
+        assertEquals(parse("{}"), defaults(Labelled(Owner("a")), "Labelled", shallow))
+    }
+
+    @Test
+    fun `a default copied from a value that its serializer corrects is left out`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Clamped(100), "Clamped"))
+        assertEquals(parse("{}"), defaults(Corrected("CZK"), "Corrected"))
+    }
+
+    @Test
+    fun `a default that depends on the last enum entry or subclass is left out`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Planned(Plan.FREE), "Planned"))
+        assertEquals(parse("""{"fixed":7}"""), defaults(Subscribed(Basic("a")), "Subscribed"))
+    }
+
+    @Test
+    fun `a default copied from a property that is never encoded with its default is left out`() {
+        assertEquals(parse("""{"fixed":7}"""), defaults(Hidden(), "Hidden"))
+    }
+
+    @Test
+    fun `a default that is no JSON number is left out`() {
+        val format = ConfigurableKotlinxSerialization(json = { allowSpecialFloatingPointValues = true })
+
+        assertEquals(parse("""{"min":0.5}"""), defaults(Unbounded(), "Unbounded", KotlinxApiRenderer(format)))
+    }
+
+    @Test
+    fun `an example that is too large to probe renders without defaults after a bounded number of decodings`() {
+        val example = Counters(List(3_000) { Counted(it) })
+        counted.set(0)
+
+        assertEquals(parse("{}"), defaults(example, "Counted"))
+        assertTrue(counted.get() < 2_000_000, "constructed ${counted.get()} objects")
     }
 
     @Test
@@ -302,13 +738,6 @@ class DefaultValuesTest {
 
             assertEquals(parse("""{"type":"integer","format":"int32"}"""), property(schemas, "Taxed", "rate"))
         }
-    }
-
-    @Test
-    fun `a constructor with a TODO for other values still renders the constant defaults`() {
-        val schemas = definitions(KotlinxApiRenderer(), Unfinished("ok"))
-
-        assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Unfinished", "fixed"))
     }
 
     @Test
@@ -386,12 +815,12 @@ class DefaultValuesTest {
     }
 
     @Test
-    fun `a set that reorders its items gives no default read from another item`() {
-        val example = Bag(hashSetOf(Hashed("a", "x"), Hashed("b", "yy")))
+    fun `a set that reorders its items still tells the default of the moved item`() {
+        val moved = Bag(hashSetOf(Hashed("a", "x"), Hashed("b", "yy")))
+        val movedByChange = Ranking(hashSetOf(Ranked("first", "x"), Ranked("second", "x")))
 
-        val schemas = definitions(KotlinxApiRenderer(), example)
-
-        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Hashed", "mode"))
+        assertEquals(parse("""{"mode":"auto"}"""), defaults(moved, "Hashed"))
+        assertEquals(parse("""{"mode":"auto"}"""), defaults(movedByChange, "Ranked"))
     }
 
     @Test
@@ -409,6 +838,21 @@ class DefaultValuesTest {
 
             assertEquals(expected, schemas.getValue("Twin").jsonObject.getValue("properties"))
         }
+    }
+
+    /** The defaults in the schema called [type] of a document with [example], by property. */
+    private fun defaults(
+        example: Any,
+        type: String,
+        renderer: KotlinxApiRenderer = KotlinxApiRenderer(),
+    ): JsonObject {
+        val properties =
+            definitions(renderer, example)
+                .getValue(type)
+                .jsonObject
+                .getValue("properties")
+                .jsonObject
+        return JsonObject(properties.filterValues { "default" in it.jsonObject }.mapValues { it.value.jsonObject.getValue("default") })
     }
 
     private fun definitions(
