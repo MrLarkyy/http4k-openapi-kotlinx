@@ -62,13 +62,13 @@ this list changes with it.
 | --- | --- | --- | --- | --- |
 | Object schemas built by http4k carry `"required": []` | 6.0.0.0 | 3.0 | invalid document | `KotlinxApiRenderer`, or a body without an example |
 | A route without `description` renders `"description": null` | 6.0.0.0 | 3.0, 3.1 | invalid document | set `description` |
-| A route without `returning` renders `"responses": {}` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | invalid document | declare a response |
-| One tag name with two descriptions is listed twice | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | tag names must be unique; the schema does not check it | one description per tag name |
-| An example holding an empty list fails with `Cannot use an empty list to generate a schema!` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | no document | non-empty lists in examples |
-| Several examples for one status, or for the request body, render a `oneOf` with one branch per example; http4k's branches require nothing, so they can accept the same value, for one type or different types | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | `oneOf` needs exactly one match, so the examples can fail their own schema; the OpenAPI schema does not check it | one example per status and per request body |
-| The example of a number property is rendered as a string (`"1.5"`) | 6.0.0.0, 6.61.0.0 | 3.0, 3.1 | example contradicts its schema | `KotlinxApiRenderer`, or a body without an example |
+| A route without `returning` renders `"responses": {}` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | invalid document | declare a response |
+| One tag name with two descriptions is listed twice | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | tag names must be unique; the schema does not check it | one description per tag name |
+| An example holding an empty list fails with `Cannot use an empty list to generate a schema!` | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | no document | non-empty lists in examples |
+| Several examples for one status, or for the request body, render a `oneOf` with one branch per example; http4k's branches require nothing, so they can accept the same value, for one type or different types | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | `oneOf` needs exactly one match, so the examples can fail their own schema; the OpenAPI schema does not check it | one example per status and per request body |
+| The example of a number property is rendered as a string (`"1.5"`) | 6.0.0.0, 6.61.0.0 | 3.0, 3.1, 3.2 | example contradicts its schema | `KotlinxApiRenderer`, or a body without an example |
 
-The OpenAPI column lists every affected version.
+The OpenAPI column lists every affected version; only 6.61.0.0 renders 3.2.
 
 `KotlinxApiRenderer` inherits the `oneOf`: two examples of one type reference the same schema twice. Two types are
 told apart when each example lacks a property the other type requires, but not when the required properties of one

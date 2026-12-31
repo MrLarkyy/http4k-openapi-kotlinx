@@ -7,7 +7,8 @@ import java.nio.file.StandardCopyOption
 
 /**
  * Approved golden files of one matrix entry. `<name>.json` is the shared baseline; `<name>.current.json` and
- * `<name>.newest.json` override it for that entry only, where the rendering of a newer http4k differs.
+ * `<name>.newest.json` override it for that entry only, where the rendering of a newer http4k differs. A golden that
+ * the lowest entry cannot render has no shared file, only the override of the first entry that can.
  *
  * @param dir directory holding the approved files
  * @param receivedDir directory that receives the actual output of a failing run
