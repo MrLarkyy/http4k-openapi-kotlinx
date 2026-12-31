@@ -1,0 +1,503 @@
+package io.github.mrlarkyy.http4k.openapi.gradle.compare
+
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class OpenApiComparisonTest {
+    /** [expected] lists the changes as `<B, C or N> <pointer>`. */
+    private data class Row(
+        val name: String,
+        val baseline: String,
+        val current: String,
+        val expected: List<String>,
+    )
+
+    private fun document(members: String): JsonObject = Json.parseToJsonElement("""{"openapi":"3.1.0",$members}""") as JsonObject
+
+    private fun path(item: String): String = """"paths":{"/a":$item}"""
+
+    private fun get(operation: String): String = path("""{"get":$operation}""")
+
+    private fun parameter(members: String): String = get("""{"parameters":[{$members}]}""")
+
+    private fun body(members: String): String = get("""{"requestBody":{$members}}""")
+
+    private fun ok(response: String): String = get("""{"responses":{"200":$response}}""")
+
+    private fun json(schema: String): String = """"content":{"application/json":{"schema":$schema}}"""
+
+    private val at = "/paths/~1a/get"
+    private val media = "content/application~1json"
+    private val query = """"name":"q","in":"query""""
+
+    private val structure =
+        listOf(
+            Row("a removed path", path("{}"), """"paths":{}""", listOf("B /paths/~1a")),
+            Row("an added path", """"paths":{}""", path("{}"), listOf("C /paths/~1a")),
+            Row(
+                "a renamed template",
+                """"paths":{"/a/{x}":{}}""",
+                """"paths":{"/a/{y}":{}}""",
+                listOf("B /paths/~1a~1{x}", "C /paths/~1a~1{y}"),
+            ),
+            Row("a removed operation", path("""{"get":{},"put":{}}"""), get("{}"), listOf("B /paths/~1a/put")),
+            Row("an added operation", get("{}"), path("""{"get":{},"put":{}}"""), listOf("C /paths/~1a/put")),
+            Row("a removed query operation", path("""{"query":{}}"""), path("{}"), listOf("B /paths/~1a/query")),
+            Row(
+                "a removed additional operation",
+                path("""{"additionalOperations":{"COPY":{}}}"""),
+                path("{}"),
+                listOf("B /paths/~1a/additionalOperations/COPY"),
+            ),
+        )
+
+    private val parameters =
+        listOf(
+            Row("a removed parameter", parameter(query), get("{}"), listOf("B $at/parameters/0")),
+            Row("an added optional parameter", get("{}"), parameter(query), listOf("C $at/parameters/0")),
+            Row("an added required parameter", get("{}"), parameter("""$query,"required":true"""), listOf("B $at/parameters/0")),
+            Row(
+                "a parameter made required",
+                parameter(query),
+                parameter("""$query,"required":true"""),
+                listOf("B $at/parameters/0/required"),
+            ),
+            Row(
+                "a parameter made optional",
+                parameter("""$query,"required":true"""),
+                parameter(query),
+                listOf("C $at/parameters/0/required"),
+            ),
+            Row(
+                "a narrowed parameter type",
+                parameter("""$query,"schema":{"type":"number"}"""),
+                parameter("""$query,"schema":{"type":"integer"}"""),
+                listOf("B $at/parameters/0/schema/type"),
+            ),
+            Row(
+                "another style",
+                parameter(query),
+                parameter("""$query,"style":"spaceDelimited""""),
+                listOf("B $at/parameters/0/explode", "B $at/parameters/0/style"),
+            ),
+            Row(
+                "a parameter moved to the path",
+                parameter(query),
+                path("""{"parameters":[{$query}],"get":{}}"""),
+                emptyList(),
+            ),
+            Row(
+                "a header written in another case",
+                parameter(""""name":"X-Id","in":"header""""),
+                parameter(""""name":"x-id","in":"header""""),
+                emptyList(),
+            ),
+            Row(
+                "a narrowed querystring parameter",
+                parameter(""""name":"all","in":"querystring",${json("""{"type":"number"}""")}"""),
+                parameter(""""name":"all","in":"querystring",${json("""{"type":"integer"}""")}"""),
+                listOf("B $at/parameters/0/$media/schema/type"),
+            ),
+        )
+
+    private val bodies =
+        listOf(
+            Row("a removed request body", body(json("{}")), get("{}"), listOf("B $at/requestBody")),
+            Row("an added optional request body", get("{}"), body(json("{}")), listOf("C $at/requestBody")),
+            Row("an added required request body", get("{}"), body(""""required":true"""), listOf("B $at/requestBody")),
+            Row(
+                "a request body made required",
+                body(""""required":false"""),
+                body(""""required":true"""),
+                listOf("B $at/requestBody/required"),
+            ),
+            Row(
+                "a removed request media type",
+                body(""""content":{"application/json":{},"text/plain":{}}"""),
+                body(""""content":{"application/json":{}}"""),
+                listOf("B $at/requestBody/content/text~1plain"),
+            ),
+            Row(
+                "an added request media type",
+                body(""""content":{"application/json":{}}"""),
+                body(""""content":{"application/json":{},"text/plain":{}}"""),
+                listOf("C $at/requestBody/content/text~1plain"),
+            ),
+            Row(
+                "a narrowed item schema",
+                body(""""content":{"application/jsonl":{"itemSchema":{"type":"number"}}}"""),
+                body(""""content":{"application/jsonl":{"itemSchema":{"type":"integer"}}}"""),
+                listOf("B $at/requestBody/content/application~1jsonl/itemSchema/type"),
+            ),
+            Row(
+                "a changed encoding",
+                body(""""content":{"multipart/form-data":{"encoding":{"a":{"contentType":"text/plain"}}}}"""),
+                body(""""content":{"multipart/form-data":{"encoding":{"a":{"contentType":"image/png"}}}}"""),
+                listOf("B $at/requestBody/content/multipart~1form-data/encoding"),
+            ),
+            Row(
+                "a changed item encoding",
+                body(""""content":{"multipart/mixed":{"itemEncoding":{"contentType":"text/plain"}}}"""),
+                body(""""content":{"multipart/mixed":{"itemEncoding":{"contentType":"image/png"}}}"""),
+                listOf("B $at/requestBody/content/multipart~1mixed/itemEncoding"),
+            ),
+            Row(
+                "a changed prefix encoding",
+                body(""""content":{"multipart/mixed":{"prefixEncoding":[{"contentType":"text/plain"}]}}"""),
+                body(""""content":{"multipart/mixed":{"prefixEncoding":[{"contentType":"image/png"}]}}"""),
+                listOf("B $at/requestBody/content/multipart~1mixed/prefixEncoding"),
+            ),
+        )
+
+    private val responses =
+        listOf(
+            Row("a removed success response", ok("{}"), get("{}"), listOf("B $at/responses/200")),
+            Row("a removed error response", get("""{"responses":{"404":{}}}"""), get("{}"), listOf("C $at/responses/404")),
+            Row("an added response", get("{}"), ok("{}"), listOf("C $at/responses/200")),
+            Row(
+                "a removed response property",
+                ok("""{${json("""{"properties":{"p":{}}}""")}}"""),
+                ok("""{${json("""{"properties":{}}""")}}"""),
+                listOf("B $at/responses/200/$media/schema/properties/p"),
+            ),
+            Row(
+                "a widened response type",
+                ok("""{${json("""{"type":"integer"}""")}}"""),
+                ok("""{${json("""{"type":"number"}""")}}"""),
+                listOf("B $at/responses/200/$media/schema/type"),
+            ),
+            Row(
+                "changed headers and links",
+                ok("""{"headers":{"a":{}},"links":{"b":{}}}"""),
+                ok("{}"),
+                listOf("N $at/responses/200/headers", "N $at/responses/200/links"),
+            ),
+            Row(
+                "a changed target of an unchanged header",
+                ok("""{"headers":{"a":{"${'$'}ref":"#/components/headers/H"}}}""") +
+                    ""","components":{"headers":{"H":{"required":true}}}""",
+                ok("""{"headers":{"a":{"${'$'}ref":"#/components/headers/H"}}}""") +
+                    ""","components":{"headers":{"H":{}}}""",
+                listOf("N #/components/headers/H"),
+            ),
+            Row("changed callbacks", get("""{"callbacks":{"a":{}}}"""), get("{}"), listOf("N $at/callbacks")),
+            Row("changed webhooks", """"webhooks":{"a":{}}""", """"webhooks":{}""", listOf("N /webhooks")),
+        )
+
+    private fun servers(url: String): String = """"servers":[{"url":"$url"}]"""
+
+    private val serverRows =
+        listOf(
+            Row("a changed server", servers("/v1"), servers("/v2"), listOf("B /servers", "C /servers")),
+            Row("the default server written out", get("{}"), get("{}") + "," + servers("/"), emptyList()),
+            Row(
+                "a changed server of a path",
+                path("""{${servers("/v1")}}"""),
+                path("""{${servers("/v2")}}"""),
+                listOf("B /paths/~1a/servers", "C /paths/~1a/servers"),
+            ),
+            Row(
+                "a server declared for one operation",
+                get("{}") + "," + servers("/v1"),
+                get("""{${servers("/v2")}}""") + "," + servers("/v1"),
+                listOf("B $at/servers", "C $at/servers"),
+            ),
+            Row(
+                "changed server variables",
+                """"servers":[{"url":"/{v}","variables":{"v":{"default":"a"}}}]""",
+                """"servers":[{"url":"/{v}","variables":{"v":{"default":"b"}}}]""",
+                listOf("N /servers/variables"),
+            ),
+            Row(
+                "a renamed operation id",
+                get("""{"operationId":"a"}"""),
+                get("""{"operationId":"b"}"""),
+                listOf("N $at/operationId"),
+            ),
+            Row(
+                "reserved characters no longer allowed",
+                parameter("""$query,"allowReserved":true"""),
+                parameter(query),
+                listOf("B $at/parameters/0/allowReserved"),
+            ),
+        )
+
+    private val bearer = """"security":[{"bearer":[]}]"""
+
+    private val keyScheme = """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"a"}}}"""
+    private val bearerScheme = """"components":{"securitySchemes":{"bearer":{"type":"http","scheme":"bearer"}}}"""
+
+    // The operation of the callback refers to the callback again.
+    private val recursiveWebhook =
+        """"webhooks":{"w":{"post":{"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C"}}}}}"""
+    private val callbacks =
+        """{"C":{"{url}":{"post":{$bearer,"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C"}}}}}}"""
+
+    private val describedCallback =
+        """{"callbacks":{"c":{"${'$'}ref":"#/components/callbacks/C","summary":"s","description":"d","x-a":1}}}"""
+
+    private val securityRows =
+        listOf(
+            Row("security added to an open operation", get("{}"), get("{$bearer}"), listOf("B $at/security")),
+            Row("security removed", get("{$bearer}"), get("""{"security":[]}"""), listOf("C $at/security")),
+            Row("security inherited from the document", get("{}"), get("{}") + ",$bearer", listOf("B $at/security")),
+            Row("the same security declared on the operation", get("{}") + ",$bearer", get("{$bearer}"), emptyList()),
+            Row(
+                "another accepted alternative",
+                get("{$bearer}"),
+                get("""{"security":[{"bearer":[]},{"key":[]}]}"""),
+                listOf("C $at/security"),
+            ),
+            Row(
+                "an additional scope",
+                get("""{"security":[{"oauth":["read"]}]}"""),
+                get("""{"security":[{"oauth":["read","write"]}]}"""),
+                listOf("B $at/security"),
+            ),
+            Row(
+                "a renamed key header",
+                """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"a"}}}""",
+                """"components":{"securitySchemes":{"key":{"type":"apiKey","in":"header","name":"b"}}}""",
+                listOf("B /components/securitySchemes/key/name"),
+            ),
+            Row(
+                "a removed scheme the document still requires",
+                """"security":[{"key":[]}],$keyScheme""",
+                """"security":[{"key":[]}]""",
+                listOf("B /components/securitySchemes/key"),
+            ),
+            Row(
+                "a removed scheme an operation still requires",
+                get("{$bearer}") + ",$bearerScheme",
+                get("{$bearer}"),
+                listOf("B /components/securitySchemes/bearer"),
+            ),
+            Row(
+                "a removed scheme a callback of a webhook still requires",
+                """$recursiveWebhook,"components":{"callbacks":$callbacks,"securitySchemes":{"bearer":{}}}""",
+                """$recursiveWebhook,"components":{"callbacks":$callbacks}""",
+                listOf("B /components/securitySchemes/bearer"),
+            ),
+            Row("a removed scheme nothing requires", keyScheme, """"components":{}""", listOf("C /components/securitySchemes/key")),
+            Row(
+                "a removed scheme beside an external callback",
+                get("""{"callbacks":{"c":{"${'$'}ref":"https://api.invalid/c.json"}}}""") + ",$keyScheme",
+                get("""{"callbacks":{"c":{"${'$'}ref":"https://api.invalid/c.json"}}}""") + ""","components":{}""",
+                listOf("C /components/securitySchemes/key", "B $at/callbacks/c/${'$'}ref"),
+            ),
+            Row(
+                "a removed scheme a described callback reference still requires",
+                get(describedCallback) + ""","components":{"callbacks":$callbacks,"securitySchemes":{"bearer":{}}}""",
+                get(describedCallback) + ""","components":{"callbacks":$callbacks}""",
+                listOf("B /components/securitySchemes/bearer"),
+            ),
+        )
+
+    private val node = """{"properties":{"next":{"${'$'}ref":"#/components/schemas/Node"}},"type":"object"}"""
+
+    private val otherKey = """"B":{"${'$'}id":"https://a.invalid/b","${'$'}anchor":"Key","type":"string"}"""
+
+    /** Schema `A` with the [id] refers to its own anchor `Key` of the [type]; `B` has another `Key`. */
+    private fun identified(
+        id: String,
+        type: String,
+    ): String =
+        ""","components":{"schemas":{"A":{"${'$'}id":"$id","properties":{
+            "key":{"${'$'}anchor":"Key","type":"$type"},"same":{"${'$'}ref":"#Key"}}},$otherKey}}"""
+
+    /** Schema `A` without an id has the anchor `Key` of the [type]; `B` has another `Key`. */
+    private fun anchored(type: String): String = ""","components":{"schemas":{"A":{"${'$'}anchor":"Key","type":"$type"},$otherKey}}"""
+
+    /** A response of schema `A`, which has an `$id` and the [members]; [others] are further schemas. */
+    private fun resource(
+        members: String,
+        others: String,
+    ): String =
+        ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") +
+            ""","components":{"schemas":{"A":{"${'$'}id":"https://a.invalid/a",$members},$others}}"""
+
+    /** The schema has a definition of the [own] type and refers to it and to a component of the [shared] type. */
+    private fun definitions(
+        own: String,
+        shared: String,
+    ): String =
+        resource(
+            """"properties":{"own":{"${'$'}ref":"#/${'$'}defs/X"},"shared":{"${'$'}ref":"#/components/schemas/B"}},
+                "${'$'}defs":{"X":{"type":"$own"}}""",
+            """"B":{"type":"$shared"}""",
+        )
+
+    /** The schema has another one with a relative `$id`, whose anchor `Key` is of the [type]. */
+    private fun nestedResource(type: String): String =
+        resource(
+            """"properties":{"in":{"${'$'}id":"in","properties":{
+                "key":{"${'$'}anchor":"Key","type":"$type"},"same":{"${'$'}ref":"#Key"}}}}""",
+            otherKey,
+        )
+
+    /** The schema refers to `B` by its `$id`. */
+    private fun byId(other: String): String = resource(""""properties":{"p":{"${'$'}ref":"https://a.invalid/b"}}""", """"B":{$other}""")
+
+    private val inlined =
+        """{${json("""{"${'$'}id":"https://a.invalid/list","properties":{"next":{"${'$'}ref":"#"}}}""")}}"""
+
+    private val header = ok("""{"headers":{"h":{"schema":{"${'$'}ref":"https://a.invalid/b"}}}}""")
+
+    private val references =
+        listOf(
+            Row(
+                "a changed definition of a schema with an id",
+                definitions("integer", "string"),
+                definitions("number", "string"),
+                listOf("B #/components/schemas/A/${'$'}defs", "B https://a.invalid/a#/${'$'}defs/X/type"),
+            ),
+            Row(
+                "a changed component that a schema with an id refers to",
+                definitions("string", "integer"),
+                definitions("string", "number"),
+                listOf("B #/components/schemas/B/type"),
+            ),
+            Row(
+                "a changed anchor of a schema with an id in another one",
+                nestedResource("integer"),
+                nestedResource("number"),
+                listOf("B #/components/schemas/A/properties/in/properties/key/type", "B https://a.invalid/in#Key/type"),
+            ),
+            Row(
+                "a changed target of a reference by id",
+                byId(""""${'$'}id":"https://a.invalid/b","type":"string""""),
+                byId(""""${'$'}id":"https://a.invalid/b","type":"integer""""),
+                listOf("B https://a.invalid/b#/type"),
+            ),
+            Row(
+                "a reference by an id that no schema has any more",
+                byId(""""${'$'}id":"https://a.invalid/b","type":"string""""),
+                byId(""""type":"string""""),
+                listOf("B #/components/schemas/A/properties/p", "B /components/schemas/A/properties/p/${'$'}ref"),
+            ),
+            Row(
+                "an unchanged recursive schema with an id written out twice",
+                get("""{"responses":{"200":$inlined,"201":$inlined}}"""),
+                get("""{"responses":{"200":$inlined,"201":$inlined}}"""),
+                emptyList(),
+            ),
+            Row(
+                "a referenced response",
+                ok("""{"${'$'}ref":"#/components/responses/R"}""") +
+                    ""","components":{"responses":{"R":{${json("{}")}}}}""",
+                ok("""{${json("{}")}}"""),
+                emptyList(),
+            ),
+            Row(
+                "an unchanged recursive schema",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/Node"}""")}}""") + ""","components":{"schemas":{"Node":$node}}""",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/Node"}""")}}""") + ""","components":{"schemas":{"Node":$node}}""",
+                emptyList(),
+            ),
+            Row(
+                "a nullable type written as 3.0 and as 3.1",
+                ok("""{${json("""{"type":"string","nullable":true}""")}}"""),
+                ok("""{${json("""{"type":["string","null"]}""")}}"""),
+                emptyList(),
+            ),
+            Row(
+                "a changed version beside a reference to the whole document",
+                ok("""{${json("""{"${'$'}ref":"#"}""")}}""") + ""","info":{"version":"1"}""",
+                ok("""{${json("""{"${'$'}ref":"#"}""")}}""") + ""","info":{"version":"2"}""",
+                emptyList(),
+            ),
+            Row(
+                "a changed target of an anchor that two schemas with an id declare",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("https://a.invalid/a", "integer"),
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("https://a.invalid/a", "number"),
+                listOf("B #/components/schemas/A/properties/key/type", "B https://a.invalid/a#Key/type"),
+            ),
+            Row(
+                "an unchanged anchor of a schema with a percent-encoded id",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("a%20b", "integer"),
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("a%20b", "integer"),
+                emptyList(),
+            ),
+            Row(
+                "a changed target of an anchor outside the schemas with an id",
+                ok("""{${json("""{"${'$'}ref":"#Key"}""")}}""") + anchored("integer"),
+                ok("""{${json("""{"${'$'}ref":"#Key"}""")}}""") + anchored("number"),
+                listOf("B #Key/type"),
+            ),
+            Row(
+                "another external parameter",
+                get("""{"parameters":[{"${'$'}ref":"https://api.invalid/p.json"}]}"""),
+                get("""{"parameters":[{"${'$'}ref":"https://api.invalid/q.json"}]}"""),
+                listOf("B $at/parameters/0", "B $at/parameters/0", "B $at/parameters/0/${'$'}ref"),
+            ),
+            Row(
+                "a header's reference by an id that only the generated document has",
+                header + ""","components":{"schemas":{"B":{}}}""",
+                header + ""","components":{"schemas":{"B":{"${'$'}id":"https://a.invalid/b"}}}""",
+                listOf("B $at/responses/200/headers/h/schema/${'$'}ref", "N https://a.invalid/b"),
+            ),
+            Row(
+                "an unchanged external response",
+                ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
+                ok("""{"${'$'}ref":"https://api.invalid/r.json"}"""),
+                emptyList(),
+            ),
+        )
+
+    @TestFactory
+    fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
+        (structure + parameters + bodies + responses + serverRows + securityRows + references).map { row ->
+            dynamicTest(row.name) {
+                val changes = OpenApiComparison(document(row.baseline), document(row.current)).compare()
+
+                assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
+            }
+        }
+
+    private val dots = "a/../".repeat(401) + "b"
+
+    /** A schema with an `$id` of [idLength] characters around 20,000 times the [child]. */
+    private fun identifying(
+        idLength: Int,
+        child: String,
+    ): JsonObject {
+        val id = "https://a.invalid/".padEnd(idLength - 2, 'a') + "/x"
+        val children = List(20_000) { child }.joinToString(",")
+        return document(""""components":{"schemas":{"A":{"${'$'}id":"$id","allOf":[$children]}}}""")
+    }
+
+    @TestFactory
+    fun `ids that would multiply the size of the document fail`(): List<DynamicTest> =
+        listOf(
+            Triple("a long id", identifying(2001, "{}"), "longer than 2000 characters"),
+            // Resolving these takes quadratic time, although the result is short.
+            Triple("an id of many dot segments", identifying(100, """{"${'$'}id":"$dots"}"""), "longer than 2000 characters"),
+            Triple("a reference of many dot segments", identifying(100, """{"${'$'}ref":"$dots"}"""), "longer than 2000 characters"),
+            Triple("many references", identifying(2000, """{"${'$'}ref":"#a"}"""), "add more than 33554432 characters"),
+            Triple("many ids", identifying(2000, """{"${'$'}id":"b"}"""), "add more than 33554432 characters"),
+        ).map { (name, baseline, reason) ->
+            dynamicTest(name) {
+                val failure = assertFailsWith<DocumentException> { OpenApiComparison(baseline, document(""""paths":{}""")).compare() }
+
+                assertContains(failure.message.orEmpty(), "in the baseline document")
+                assertContains(failure.message.orEmpty(), reason)
+            }
+        }
+
+    @Test
+    fun `a part of the wrong shape fails instead of reading as absent`() {
+        val comparison = OpenApiComparison(document(""""paths":[]"""), document(""""paths":{}"""))
+
+        val failure = assertFailsWith<DocumentException> { comparison.compare() }
+
+        assertContains(failure.message.orEmpty(), "'/paths' in the baseline document is not an object")
+    }
+}
