@@ -662,6 +662,20 @@ class SchemaComparisonTest {
                 """{"oneOf":[{"type":"null"},{"oneOf":[{"type":"null"},{${ref("A")}}]}]}""",
                 narrowed,
             ),
+            // The union of null and one schema means that schema or null, but with null twice it stays a union.
+            Row(
+                "a second null branch in a oneOf with one other branch",
+                """{"oneOf":[{"type":"null"},{${ref("A")}}]}""",
+                """{"oneOf":[{"type":"null"},{"type":"null"},{${ref("A")}}]}""",
+                listOf("B s", "B s"),
+                listOf("C s", "B s"),
+            ),
+            row(
+                "null in one more branch beside a schema with a keyword that may reject it",
+                """{"type":["string","null"],"not":{"type":"integer"}}""",
+                """{"oneOf":[{"type":"null"},{"type":["string","null"],"not":{"type":"integer"}}]}""",
+                broken,
+            ),
             Row(
                 "a second null branch in a oneOf",
                 """{"oneOf":[{"type":"null"},{"type":"string"},{"type":"integer"}]}""",
