@@ -46,4 +46,10 @@ public abstract class Http4kOpenApiExtension {
      * [CheckOpenApiTask] for what is not compared.
      */
     public abstract val baselineFile: RegularFileProperty
+
+    /**
+     * Where `checkOpenApi` lists every difference from the baseline, `build/reports/openapi/changes.txt` by default.
+     * Another file than the [baselineFile] and the [outputFile].
+     */
+    public abstract val reportFile: RegularFileProperty
 }

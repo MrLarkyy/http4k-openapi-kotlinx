@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class CheckOpenApiTest {
     @TestFactory
@@ -68,6 +69,86 @@ class CheckOpenApiTest {
             val result = build.buildAndFail("checkOpenApi")
 
             assertContains(result.output, "BREAKING /paths/~1gone[2J: path removed")
+            assertContains(build.text(REPORT), "\n/paths/~1gone\\u001b[2J: path removed\n")
+        }
+    }
+
+    @Test
+    fun `the report lists every difference of two documents with its class`() {
+        TestBuild().use { build ->
+            build.compare(
+                """{"openapi":"3.1.0","info":{"title":"t","version":"1"},""" +
+                    """"paths":{"/items":{"get":{"description":"old"},"post":{}}},""" +
+                    """"components":{"schemas":{"Unused":{"type":"string"}}}}""",
+                """{"openapi":"3.1.0","info":{"title":"t","version":"1"},""" +
+                    """"paths":{"/items":{"get":{"description":"new",""" +
+                    """"parameters":[{"name":"q","in":"query","required":true,"schema":{}}]}},"/new":{}},""" +
+                    """"components":{"schemas":{"Unused":{"type":"integer"}}}}""",
+            )
+
+            build.buildAndFail("compare")
+
+            assertEquals(
+                """
+                Breaking (3)
+                /paths/~1items/get/parameters/0: required parameter 'q' in query added
+                /paths/~1items/post: operation removed
+                /paths/~1items/get/parameters: part of the change at /paths/~1items/get/parameters/0
+
+                Not compared (0)
+
+                Compatible (3)
+                /paths/~1new: path added
+                /components/schemas/Unused/type: differs; an effect on a client is listed at the operation that uses it
+                /paths/~1items/get/description: differs, without a meaning for a client
+
+                """.trimIndent(),
+                build.text("changes.txt"),
+            )
+        }
+    }
+
+    @Test
+    fun `equal documents pass with an empty report even when the comparison would reject them`() {
+        TestBuild().use { build ->
+            val dangling = """{"openapi":"3.1.0","paths":{"/a":{"${'$'}ref":"#/components/pathItems/Nope"}}}"""
+            build.compare(dangling, dangling)
+
+            build.build("compare")
+
+            assertEquals("No differences\n", build.text("changes.txt"))
+        }
+    }
+
+    @Test
+    fun `the report is at the configured place after a failing check and is removed when nothing is compared`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items", """http4kOpenApi { reportFile.set(file("custom/changes.txt")) }""")
+            build.write(BASELINE, """{"openapi":"3.1.0","paths":{"/gone":{}}}""")
+
+            val failed = build.buildAndFail("checkOpenApi")
+
+            assertContains(failed.output, "custom")
+            assertContains(build.text("custom/changes.txt"), "/paths/~1gone: path removed")
+
+            build.delete(BASELINE)
+            build.buildAndFail("checkOpenApi")
+
+            assertFalse(build.exists("custom/changes.txt"))
+        }
+    }
+
+    @Test
+    fun `a report file that is the baseline fails and leaves the baseline alone`() {
+        TestBuild().use { build ->
+            val baseline = """{"openapi":"3.1.0","paths":{}}"""
+            build.javaProvider("/items", """http4kOpenApi { reportFile.set(file("$BASELINE")) }""")
+            build.write(BASELINE, baseline)
+
+            val result = build.buildAndFail("checkOpenApi")
+
+            assertContains(result.output, "would replace a compared document")
+            assertEquals(baseline, build.text(BASELINE))
         }
     }
 
@@ -96,6 +177,8 @@ class CheckOpenApiTest {
             assertContains(result.output, "1001 breaking change(s)")
             assertContains(result.output, "and 1 more not listed here")
             assertContains(result.output, "COMPATIBLE /paths/~1items: path added")
+            val breaking = build.text(REPORT).substringAfter("Breaking (1001)\n").substringBefore("\n\n")
+            assertEquals(1001, breaking.lines().size)
         }
     }
 
@@ -150,7 +233,28 @@ class CheckOpenApiTest {
         }
     }
 
+    /** A task `compare` of the two documents, which writes its report to `changes.txt`. */
+    private fun TestBuild.compare(
+        baseline: String,
+        document: String,
+    ) {
+        write(
+            "build.gradle.kts",
+            """
+            plugins { id("io.github.mrlarkyy.http4k-openapi") }
+            tasks.register<io.github.mrlarkyy.http4k.openapi.gradle.CheckOpenApiTask>("compare") {
+                baselineFile.set(file("old.json"))
+                documentFile.set(file("new.json"))
+                reportFile.set(file("changes.txt"))
+            }
+            """.trimIndent(),
+        )
+        write("old.json", baseline)
+        write("new.json", document)
+    }
+
     private companion object {
         const val BASELINE = "openapi/baseline.json"
+        const val REPORT = "build/reports/openapi/changes.txt"
     }
 }

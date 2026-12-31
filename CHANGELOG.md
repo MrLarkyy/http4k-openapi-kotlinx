@@ -35,7 +35,9 @@ and Security. Entries are written for users of the library and name every breaki
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
   or `anyOf`, any change of the document outside `info` fails until the baseline is updated. The comparison runs in a
   separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or oversized baseline, or one that needs
-  more than that, fails the task; nothing is read from the network.
+  more than that, fails the task; nothing is read from the network. Every difference from the baseline, with its JSON
+  pointer and whether it is breaking, not compared or compatible, is written to `build/reports/openapi/changes.txt`
+  (`http4kOpenApi.reportFile`).
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,
   aliases of `checkKotlinAbi` and `updateKotlinAbi`), ktlint and a check that `core` stays free of http4k.
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the

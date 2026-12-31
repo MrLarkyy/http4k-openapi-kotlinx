@@ -24,6 +24,7 @@ public class Http4kOpenApiPlugin : Plugin<Project> {
         extension.documentPath.convention("/openapi.json")
         extension.outputFile.convention(target.layout.buildDirectory.file("openapi/openapi.json"))
         extension.baselineFile.convention(target.layout.projectDirectory.file("openapi/baseline.json"))
+        extension.reportFile.convention(target.layout.buildDirectory.file("reports/openapi/changes.txt"))
 
         val generate =
             target.tasks.register("generateOpenApi", GenerateOpenApiTask::class.java) { task ->
@@ -42,6 +43,7 @@ public class Http4kOpenApiPlugin : Plugin<Project> {
                 task.description = "Fails on breaking changes of the OpenAPI document against the baseline."
                 task.baselineFile.set(extension.baselineFile)
                 task.documentFile.set(generate.flatMap { it.outputFile })
+                task.reportFile.set(extension.reportFile)
             }
         // Not in the task action: a build cache hit skips it and restores the document over the output file.
         generate.configure { task ->

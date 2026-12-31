@@ -1,0 +1,197 @@
+package io.github.mrlarkyy.http4k.openapi.gradle.compare
+
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+import java.io.Writer
+import java.util.TreeMap
+
+/**
+ * The report file: every change of the comparison and every other difference of the two documents, grouped by class.
+ * Equal documents give equal bytes.
+ */
+internal object ChangeReport {
+    /** Left for the headings and the last line below 64 MiB. */
+    private const val MAX_BYTES = 64 * 1024 * 1024 - 1024
+
+    /** The sections, the strictest class first. */
+    private val SECTIONS =
+        listOf(
+            ChangeSeverity.BREAKING to "Breaking",
+            ChangeSeverity.NOT_COMPARED to "Not compared",
+            ChangeSeverity.COMPATIBLE to "Compatible",
+        )
+
+    private val STRICTEST_FIRST = SECTIONS.map { it.first }
+
+    /** A difference that no change is at; [around] is a change above or below it. */
+    private class Difference(
+        val place: DocumentDifferences.Place,
+        val severity: ChangeSeverity,
+        val meaningless: Boolean,
+        val around: Change?,
+    ) {
+        fun line(): String {
+            val message =
+                when {
+                    meaningless -> "differs, without a meaning for a client"
+                    around != null -> "part of the change at ${around.pointer}"
+                    else -> "differs; an effect on a client is listed at the operation that uses it"
+                }
+            return "${place.pointer()}: $message"
+        }
+    }
+
+    /** The changes by their places. */
+    private class Node {
+        // Not a hash map: a document can hold any number of names with one hash code.
+        val members = TreeMap<String, Node>()
+
+        /** The strictest change at this place. */
+        var here: Change? = null
+
+        /** The strictest change below this place. */
+        var below: Change? = null
+    }
+
+    fun write(
+        file: File,
+        changes: List<Change>,
+        baseline: JsonObject,
+        current: JsonObject,
+    ) {
+        val differences = differences(changes, baseline, current)
+        file.bufferedWriter(Charsets.UTF_8).use { writer ->
+            if (changes.isEmpty() && differences.isEmpty()) {
+                writer.write("No differences\n")
+            } else {
+                sections(writer, changes, differences)
+            }
+        }
+    }
+
+    private fun sections(
+        writer: Writer,
+        changes: List<Change>,
+        differences: List<Difference>,
+    ) {
+        var size = 0L
+        var missing = 0
+
+        // Once a line does not fit, none after it is listed.
+        fun list(line: () -> String) {
+            if (missing == 0) {
+                val text = escaped(line()) + "\n"
+                val bytes = text.toByteArray(Charsets.UTF_8).size
+                if (size + bytes <= MAX_BYTES) {
+                    size += bytes
+                    writer.write(text)
+                    return
+                }
+            }
+            missing++
+        }
+
+        for ((severity, title) in SECTIONS) {
+            val changed = changes.filter { it.severity == severity }
+            val other = differences.filter { it.severity == severity }
+            if (severity != SECTIONS.first().first) writer.write("\n")
+            writer.write("$title (${changed.size + other.size})\n")
+            changed.forEach { change -> list { "${change.pointer}: ${change.message}" } }
+            other.forEach { list(it::line) }
+        }
+        if (missing > 0) writer.write("and $missing more differences not listed here\n")
+    }
+
+    private fun differences(
+        changes: List<Change>,
+        baseline: JsonObject,
+        current: JsonObject,
+    ): List<Difference> {
+        val root = places(changes)
+        val differences = ArrayList<Difference>()
+        DocumentDifferences.walk(baseline, current) { place, meaningless ->
+            var node: Node? = root
+            var above: Change? = null
+            for (name in place.names()) {
+                above = stricter(node?.here, above)
+                node = node?.members?.get(name)
+            }
+            // A change at the very place has a line of its own.
+            if (node?.here == null) {
+                val around = if (meaningless) null else stricter(above, node?.below)
+                val severity = around?.severity ?: ChangeSeverity.COMPATIBLE
+                differences.add(Difference(place, severity, meaningless, around))
+            }
+        }
+        return differences
+    }
+
+    private fun places(changes: List<Change>): Node {
+        val root = Node()
+        for (change in changes) {
+            val names = names(change.pointer) ?: continue
+            var node = root
+            for (name in names) {
+                node.below = stricter(node.below, change)
+                node = node.members.getOrPut(name, ::Node)
+            }
+            node.here = stricter(node.here, change)
+        }
+        return root
+    }
+
+    /** The names that a JSON pointer or a `#/` reference goes through; `null` for a reference of another form. */
+    private fun names(pointer: String): List<String>? {
+        val tokens =
+            when {
+                pointer.isEmpty() -> {
+                    return emptyList()
+                }
+
+                pointer.startsWith("/") -> {
+                    pointer.substring(1).split('/')
+                }
+
+                pointer.startsWith("#/") -> {
+                    try {
+                        pointer.substring(2).split('/').map(RefResolver::decoded)
+                    } catch (invalid: IllegalArgumentException) {
+                        return null
+                    }
+                }
+
+                else -> {
+                    return null
+                }
+            }
+        return tokens.map { it.replace("~1", "/").replace("~0", "~") }
+    }
+
+    /** [first] when both are equally strict. */
+    private fun stricter(
+        first: Change?,
+        second: Change?,
+    ): Change? =
+        when {
+            first == null -> second
+            second == null -> first
+            STRICTEST_FIRST.indexOf(second.severity) < STRICTEST_FIRST.indexOf(first.severity) -> second
+            else -> first
+        }
+
+    /** Keys and values of the documents end up in the report: a control character must not break or hide a line. */
+    private fun escaped(line: String): String {
+        if (line.none(::isControl)) return line
+        return buildString {
+            for (character in line) {
+                if (isControl(character)) {
+                    append("\\u").append(character.code.toString(16).padStart(4, '0'))
+                } else {
+                    append(character)
+                }
+            }
+        }
+    }
+
+    private fun isControl(character: Char): Boolean = character.isISOControl() || character == '\u2028' || character == '\u2029'
+}

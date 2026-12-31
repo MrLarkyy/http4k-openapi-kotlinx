@@ -182,7 +182,7 @@ internal class RefResolver(
         }
 
         /** A `$ref` is a URI, so its fragment may be percent-encoded; a `+` in it stands for itself. */
-        private fun decoded(token: String): String = URLDecoder.decode(token.replace("+", "%2B"), Charsets.UTF_8)
+        fun decoded(token: String): String = URLDecoder.decode(token.replace("+", "%2B"), Charsets.UTF_8)
 
         /** Members that hold values, or for `links` no schema at all. */
         private val DATA_KEYWORDS = setOf("example", "examples", "default", "enum", "const", "links")

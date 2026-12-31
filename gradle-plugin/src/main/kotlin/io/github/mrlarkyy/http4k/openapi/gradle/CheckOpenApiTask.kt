@@ -1,19 +1,27 @@
 package io.github.mrlarkyy.http4k.openapi.gradle
 
+import io.github.mrlarkyy.http4k.openapi.gradle.compare.ComparisonMain
 import io.github.mrlarkyy.http4k.openapi.gradle.compare.ComparisonProcess
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
+import java.io.File
 import java.nio.file.Files
 
 /**
  * Fails when the generated document has a change that can break a client of the approved one, and lists the changes, up
  * to 1000 of each kind. Registered as `checkOpenApi` and run by `check`; see [Http4kOpenApiExtension] for the baseline.
+ * A task of this type that is registered by hand needs all its file properties, [reportFile] included.
+ *
+ * The [reportFile] lists every difference between the two documents with its JSON pointer, under `Breaking`,
+ * `Not compared` and `Compatible`. It is written whether the task passes or fails, holds up to 64 MiB, and is removed
+ * when the documents cannot be compared.
  *
  * A removed property is breaking in a request as well as in a response: a strict server rejects a request property it no
  * longer knows and a lenient one drops it. Accept the removal by updating the baseline.
@@ -37,7 +45,7 @@ import java.nio.file.Files
  *
  * The comparison runs in a JVM of its own, limited to 2 GiB of heap and 2 minutes; the task fails at either limit.
  */
-@DisableCachingByDefault(because = "It has no output")
+@DisableCachingByDefault(because = "A result from the cache would not list the changes in the log")
 public abstract class CheckOpenApiTask : DefaultTask() {
     // Not an InputFile: a missing baseline has to reach the action, which says what to commit.
 
@@ -51,15 +59,22 @@ public abstract class CheckOpenApiTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     public abstract val documentFile: RegularFileProperty
 
-    init {
-        outputs.upToDateWhen { true }
-    }
+    /**
+     * Where all differences are listed, `build/reports/openapi/changes.txt` for `checkOpenApi`. Another file than the
+     * [baselineFile] and the [documentFile].
+     */
+    @get:OutputFile
+    public abstract val reportFile: RegularFileProperty
 
     /** Compares the documents. */
     @TaskAction
     protected fun check() {
         val baseline = baselineFile.get().asFile
         val document = documentFile.get().asFile
+        val changes = reportFile.get().asFile
+        requireOwnFile(changes, baseline, document)
+        // A report of an earlier run must not pass for one of this run.
+        Files.deleteIfExists(changes.toPath())
         if (!baseline.isFile) {
             throw GradleException(
                 "There is no OpenAPI baseline at $baseline. Copy the generated document $document there and commit it.",
@@ -72,12 +87,29 @@ public abstract class CheckOpenApiTask : DefaultTask() {
             )
         }
         val report = ComparisonProcess(temporaryDir).compare(baseline, document)
+        temporaryDir.resolve(ComparisonMain.CHANGES).copyTo(changes, overwrite = true)
         (report.lines + leftOut(report.total - report.lines.size)).forEach { logger.lifecycle(it) }
+        logger.lifecycle("All differences are listed in $changes")
         if (report.totalBreaking > 0) {
             val breaking = report.breaking
             throw GradleException(
                 "The OpenAPI document $document has ${report.totalBreaking} breaking change(s) against $baseline:\n" +
-                    (breaking + leftOut(report.totalBreaking - breaking.size)).joinToString("\n"),
+                    (breaking + leftOut(report.totalBreaking - breaking.size)).joinToString("\n") +
+                    "\nAll differences are listed in $changes",
+            )
+        }
+    }
+
+    /** The report is deleted and written, which must not happen to a compared document. */
+    private fun requireOwnFile(
+        report: File,
+        vararg compared: File,
+    ) {
+        val taken = compared.firstOrNull { it.isFile && report.isFile && Files.isSameFile(it.toPath(), report.toPath()) }
+        if (taken != null) {
+            throw GradleException(
+                "The OpenAPI change report would replace a compared document, $taken. Set http4kOpenApi.reportFile to " +
+                    "another file.",
             )
         }
     }
