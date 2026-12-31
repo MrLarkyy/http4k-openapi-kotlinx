@@ -1,7 +1,11 @@
 # Changelog
 
 All notable changes to this project are documented in this file. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Changes are listed under Unreleased until they are released, grouped as Added, Changed, Deprecated, Removed, Fixed
+and Security. Entries are written for users of the library and name every breaking change.
 
 ## [Unreleased]
 
@@ -17,6 +21,7 @@ All notable changes to this project are documented in this file. The format foll
   and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
   details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
   bytes.
+- A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or
@@ -36,3 +41,5 @@ All notable changes to this project are documented in this file. The format foll
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
+
+[Unreleased]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/commits/main
