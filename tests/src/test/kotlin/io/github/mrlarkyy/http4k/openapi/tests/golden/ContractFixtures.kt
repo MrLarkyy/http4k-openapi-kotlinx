@@ -29,6 +29,10 @@ object ContractFixtures {
         routes: List<ContractRoute>,
         apiRenderer: ApiRenderer<Api<JsonElement>, JsonElement>,
     ): String {
+        val version =
+            checkNotNull(spec.http4k) {
+                "http4k of the running matrix entry ${MatrixEntry.running().id} cannot render $spec"
+            }
         val handler =
             contract {
                 renderer =
@@ -36,7 +40,7 @@ object ContractFixtures {
                         apiInfo(),
                         KotlinxSerialization,
                         apiRenderer = apiRenderer,
-                        version = spec.http4k,
+                        version = version,
                     )
                 descriptionPath = DESCRIPTION_PATH
                 this.routes += routes

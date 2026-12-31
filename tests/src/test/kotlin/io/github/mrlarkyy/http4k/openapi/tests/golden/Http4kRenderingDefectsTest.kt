@@ -58,6 +58,9 @@ class Http4kRenderingDefectsTest {
     private companion object {
         const val UNEVALUATED_PATH =
             "/paths: property '/a' is not evaluated and the schema does not allow unevaluated properties"
+
+        /** The versions the pinned defects are stated for. */
+        val defectSpecs = listOf(OpenApiSpec.V3_0, OpenApiSpec.V3_1)
     }
 
     private val version: String =
@@ -168,7 +171,7 @@ class Http4kRenderingDefectsTest {
         val routes = listOf(route("/a") { receiving(lens to Shelf(emptyList())) })
 
         val failures =
-            OpenApiSpec.entries.map { spec ->
+            defectSpecs.map { spec ->
                 assertFailsWith<Exception> { ContractFixtures.render(spec, routes) }.message
             }
 
@@ -305,7 +308,7 @@ class Http4kRenderingDefectsTest {
             mapOf("6.0.0.0" to JsonPrimitive("1.5"), "6.61.0.0" to JsonPrimitive("1.5")).getValue(version)
 
         val examples =
-            OpenApiSpec.entries.map { spec ->
+            defectSpecs.map { spec ->
                 val document = ContractFixtures.render(spec, SerializableContract.serializableRoutes())
                 schemas(document)
                     .values
@@ -342,12 +345,12 @@ class Http4kRenderingDefectsTest {
     private fun required(vararg names: String): JsonElement = JsonArray(names.map { JsonPrimitive(it) })
 
     private fun renderAll(routes: List<ContractRoute>): List<Pair<OpenApiSpec, String>> =
-        OpenApiSpec.entries.map { it to ContractFixtures.render(it, routes) }
+        defectSpecs.map { it to ContractFixtures.render(it, routes) }
 
     private fun renderAll(
         routes: List<ContractRoute>,
         renderer: KotlinxApiRenderer,
-    ): List<Pair<OpenApiSpec, String>> = OpenApiSpec.entries.map { it to ContractFixtures.render(it, routes, renderer) }
+    ): List<Pair<OpenApiSpec, String>> = defectSpecs.map { it to ContractFixtures.render(it, routes, renderer) }
 
     private fun requestReferences(document: String): List<String> =
         oneOfReferences(operation(document, "/a").getValue("requestBody").jsonObject)
