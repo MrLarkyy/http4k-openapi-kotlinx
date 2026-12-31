@@ -261,9 +261,10 @@ Java has to spell out what Kotlin leaves implicit:
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
 | `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
 
-The `tests` module holds cross-module tests and `linkage-check` the checks behind the linkage tests; neither is
-published. The modules under [`samples`](samples) hold the examples of this file; they are compiled and tested, not
-published.
+The `linkage-check` module holds the checks behind the linkage tests and is not published.
+
+The `tests` module holds cross-module tests and is not published. The modules under [`samples`](samples) hold the
+examples of this file; they are compiled and tested, not published.
 
 ## Build
 
