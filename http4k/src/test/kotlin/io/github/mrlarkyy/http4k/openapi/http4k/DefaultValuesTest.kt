@@ -2360,6 +2360,23 @@ class DefaultValuesTest {
         val stops: HashSet<Stop>,
     )
 
+    @Serializable
+    data class Shelf(
+        val zone: String,
+        val mode: String,
+        val n: Int,
+        val children: List<Shelf> = emptyList(),
+        val rate: Int = if (zone == "CZ" && mode == "food" && n != 5) 9 else 7,
+    )
+
+    @Serializable
+    data class Folder(
+        val id: Int,
+        val name: String,
+        val children: List<Folder>,
+        val color: String = "grey",
+    )
+
     private class Case(
         val name: String,
         val expected: String,
@@ -2616,6 +2633,26 @@ class DefaultValuesTest {
         val schemas = definitions(KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(maxDepth = 100)), example)
 
         assertEquals(parse("""{"type":"integer","format":"int32","default":1}"""), property(schemas, "Chain", "mark"))
+    }
+
+    @TestFactory
+    fun `a deep tree whose objects are all different is read as far as the budget goes`(): List<DynamicTest> {
+        /** A folder with four in it, of which the first has four in it as well, down to the level [last]. */
+        fun folder(
+            last: Int,
+            level: Int = 0,
+            at: Int = 0,
+        ): Folder =
+            Folder(
+                id = level * 10 + at,
+                name = "folder $level/$at",
+                children = if (level == last || at > 0) emptyList() else List(4) { folder(last, level + 1, it) },
+            )
+
+        return tests(
+            Case("eight levels", """{"color":"grey"}""", folder(last = 8), "Folder"),
+            Case("too many levels", "{}", folder(last = 13), "Folder"),
+        )
     }
 
     @Test
@@ -3124,8 +3161,15 @@ class DefaultValuesTest {
     @TestFactory
     fun `a default that some object of the example contradicts is left out`(): List<DynamicTest> {
         val deepTree = (1..20).fold(TaxTree(emptyList(), Taxed("CZ"))) { child, _ -> TaxTree(listOf(child), item = null) }
+        val shelves = listOf(Shelf("CZ", "retail", 5), Shelf("US", "food", 5, listOf(Shelf("CZ", "food", 5))))
 
         return tests(
+            Case(
+                "by values that others have only one by one",
+                """{"children":[]}""",
+                Shelf("US", "retail", 5, shelves),
+                "Shelf",
+            ),
             Case("by an optional value", """{"country":"US"}""", Basket(listOf(Line("a"), Line("b", "CZ"))), "Line"),
             // `vat` is constant, but the given country is rejected without it, which looks the same as a contradiction.
             Case("by two values accepted only together", """{"country":"US"}""", Vendor("CZ", "CZ1"), "Vendor"),
@@ -3196,6 +3240,19 @@ class DefaultValuesTest {
                 """{"id":0,"weight":null}""",
                 Permits(linkedSetOf(Permit("US", 1), Permit("CZ", 2))),
                 "Permit",
+            ),
+            // More than are decoded one by one.
+            Case(
+                "merged with one of many",
+                "{}",
+                Permits((1..17).mapTo(LinkedHashSet()) { Permit(if (it == 17) "CZ" else "C$it", it.toLong()) }),
+                "Permit",
+            ),
+            Case(
+                "skipped among many",
+                "{}",
+                SkippedVisas((1..17).mapTo(LinkedHashSet()) { Visa(if (it == 17) "DE" else "C$it", 5, it.toLong()) }),
+                "Visa",
             ),
             Case("skipped without its given value", "{}", SkippedDuties(listOf(Duty("US"), Duty("CZ", 3))), "Duty"),
             Case(

@@ -130,6 +130,7 @@ class NestedObjectDefaultsTest {
     interface Shop {
         val country: String
         val zone: String
+        val mode: String
         val n: Int
         val rate: Int
     }
@@ -139,12 +140,13 @@ class NestedObjectDefaultsTest {
     @SerialName("Shop")
     data class WrittenShop(
         override val zone: String,
+        override val mode: String,
         override val n: Int,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
         override val country: String = "US",
         val id: Long = 0,
         val content: Content? = null,
-        override val rate: Int = rateOf(country, zone, n),
+        override val rate: Int = rateOf(country, zone, mode, n),
         val open: Boolean = true,
     ) : Shop {
         init {
@@ -157,12 +159,13 @@ class NestedObjectDefaultsTest {
     @SerialName("Shop")
     data class HiddenShop(
         override val zone: String,
+        override val mode: String,
         override val n: Int,
         @EncodeDefault(EncodeDefault.Mode.NEVER)
         override val country: String = "US",
         val id: Long = 0,
         val content: Content? = null,
-        override val rate: Int = rateOf(country, zone, n),
+        override val rate: Int = rateOf(country, zone, mode, n),
         val open: Boolean = true,
     ) : Shop {
         init {
@@ -175,12 +178,13 @@ class NestedObjectDefaultsTest {
     @SerialName("Shop")
     data class WrittenKeyedShop(
         override val zone: String,
+        override val mode: String,
         override val n: Int,
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
         override val country: String = "US",
         val id: Long = 0,
         val content: Content? = null,
-        override val rate: Int = rateOf(country, zone, n),
+        override val rate: Int = rateOf(country, zone, mode, n),
         val open: Boolean = true,
     ) : Shop {
         init {
@@ -197,12 +201,13 @@ class NestedObjectDefaultsTest {
     @SerialName("Shop")
     data class HiddenKeyedShop(
         override val zone: String,
+        override val mode: String,
         override val n: Int,
         @EncodeDefault(EncodeDefault.Mode.NEVER)
         override val country: String = "US",
         val id: Long = 0,
         val content: Content? = null,
-        override val rate: Int = rateOf(country, zone, n),
+        override val rate: Int = rateOf(country, zone, mode, n),
         val open: Boolean = true,
     ) : Shop {
         init {
@@ -224,22 +229,22 @@ class NestedObjectDefaultsTest {
         WRITTEN(
             WrittenShop.serializer(),
             WRITTEN_CONSTANT,
-            { like, _, content -> WrittenShop(like.zone, NUMBER, like.country, content = content, rate = like.rate) },
+            { like, _, content -> WrittenShop(like.zone, like.mode, NUMBER, like.country, content = content, rate = like.rate) },
         ),
         HIDDEN(
             HiddenShop.serializer(),
             HIDDEN_CONSTANT,
-            { like, _, content -> HiddenShop(like.zone, NUMBER, like.country, content = content, rate = like.rate) },
+            { like, _, content -> HiddenShop(like.zone, like.mode, NUMBER, like.country, content = content, rate = like.rate) },
         ),
         WRITTEN_BY_ID(
             WrittenKeyedShop.serializer(),
             WRITTEN_CONSTANT,
-            { like, id, content -> WrittenKeyedShop(like.zone, NUMBER, like.country, id, content, like.rate) },
+            { like, id, content -> WrittenKeyedShop(like.zone, like.mode, NUMBER, like.country, id, content, like.rate) },
         ),
         HIDDEN_BY_ID(
             HiddenKeyedShop.serializer(),
             HIDDEN_CONSTANT,
-            { like, id, content -> HiddenKeyedShop(like.zone, NUMBER, like.country, id, content, like.rate) },
+            { like, id, content -> HiddenKeyedShop(like.zone, like.mode, NUMBER, like.country, id, content, like.rate) },
         ),
         ;
 
@@ -253,7 +258,10 @@ class NestedObjectDefaultsTest {
     /** Puts an object in place of a rejected one that has all of its values but the country. */
     class ReplacingList<T>(
         item: KSerializer<T>,
-    ) : DefaultValuesTest.LenientListSerializer<T>(item, listOf(Json.decodeFromString(item, """{"zone":"US","n":$NUMBER}""")))
+    ) : DefaultValuesTest.LenientListSerializer<T>(
+            item,
+            listOf(Json.decodeFromString(item, """{"zone":"US","mode":"any","n":$NUMBER}""")),
+        )
 
     class SkippingSet<T>(
         item: KSerializer<T>,
@@ -332,6 +340,7 @@ class NestedObjectDefaultsTest {
         val country: String,
         val zone: String,
         val rate: Int,
+        val mode: String = "any",
     ) {
         ORDINARY("US", "US", 7),
 
@@ -349,16 +358,27 @@ class NestedObjectDefaultsTest {
 
         /** With another number it is rejected. */
         REJECTED_LATER("US", "DE", 7),
+
+        /** Only its zone and its mode together give it another rate with another number. */
+        COMBINING("US", "PL", 7, "food"),
+        WITH_ITS_ZONE("US", "PL", 7),
+        WITH_ITS_MODE("US", "US", 7, "food"),
     }
 
-    /** What the differing object of an example is like, and one [next] to it in a collection. */
+    /**
+     * What the differing object of an example is like, one [next] to it in a collection, those [around] it and inside it,
+     * and the one [beside] each of these.
+     */
     private enum class Difference(
         val like: Likeness,
-        val next: Likeness?,
+        val next: Likeness? = null,
+        val around: Likeness = Likeness.ORDINARY,
+        val beside: Likeness = Likeness.ABROAD,
     ) {
-        CONTRADICTS(Likeness.CONTRADICTING, null),
-        IS_REJECTED(Likeness.REJECTED, null),
-        CONTRADICTS_NEXT_TO_REJECTED(Likeness.CONTRADICTING_LATER, Likeness.REJECTED_LATER),
+        CONTRADICTS(Likeness.CONTRADICTING),
+        IS_REJECTED(Likeness.REJECTED),
+        CONTRADICTS_NEXT_TO_REJECTED(Likeness.CONTRADICTING_LATER, next = Likeness.REJECTED_LATER),
+        COMBINES_THE_OTHERS(Likeness.COMBINING, around = Likeness.WITH_ITS_ZONE, beside = Likeness.WITH_ITS_MODE),
     }
 
     private companion object {
@@ -370,8 +390,9 @@ class NestedObjectDefaultsTest {
         fun rateOf(
             country: String,
             zone: String,
+            mode: String,
             n: Int,
-        ): Int = if (country in DERIVING || (zone in DERIVING && n == 0)) 9 else 7
+        ): Int = if (country in DERIVING || (n == 0 && (zone in DERIVING || (zone == "PL" && mode == "food")))) 9 else 7
 
         fun check(shop: Shop) = require(shop.rate < 5 || (shop.country != "DE" && (shop.zone != "DE" || shop.n != 0)))
     }
@@ -386,7 +407,7 @@ class NestedObjectDefaultsTest {
                         val shown = levels.associateWith { shopDefaults(kind, places, it, difference) }
 
                         assertEquals(levels.associateWith { null }, levels.associateWith { shown.getValue(it)["rate"] })
-                        if (difference == Difference.CONTRADICTS) {
+                        if (difference == Difference.CONTRADICTS || difference == Difference.COMBINES_THE_OTHERS) {
                             val constant = Json.parseToJsonElement(kind.constant)
                             assertEquals(levels.associateWith { constant }, shown)
                         }
@@ -413,9 +434,9 @@ class NestedObjectDefaultsTest {
             val content =
                 places.getOrNull(depth)?.let { place ->
                     val next = difference.next?.takeIf { depth + 1 == differing }?.let { kind.create(it, id + 2, null) }
-                    place.around(listOfNotNull(kind.create(Likeness.ABROAD, id + 1, null), at(depth + 1), next))
+                    place.around(listOfNotNull(kind.create(difference.beside, id + 1, null), at(depth + 1), next))
                 }
-            return kind.create(if (depth == differing) difference.like else Likeness.ORDINARY, id, content)
+            return kind.create(if (depth == differing) difference.like else difference.around, id, content)
         }
 
         val format =

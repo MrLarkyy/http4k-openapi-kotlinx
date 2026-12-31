@@ -160,7 +160,7 @@ defined once. `required` lists the properties in declaration order.
   has to get the same value also while it keeps the other values that the example gives it, so a property without which
   its object is then rejected has no `default`, even when it is constant. A class has no defaults at all when one of
   its objects in an example is rejected without its optional properties, when it has more than 256 different examples,
-  or when these together are too large to be read that often.
+  or when these together are too large, or have its objects too deep inside each other, to be read that often.
 - A `default` is kept only when every other value of the object was seen to go away without changing it, so a value that
   accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional property is
   changed from its default and from the value in your example. When a class occurs several times in an example, its
@@ -184,10 +184,14 @@ defined once. `required` lists the properties in declaration order.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
   `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
   inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
-  every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, random values
-  with few outcomes, a coarse clock such as the current date, and anything from outside the object, such as the
-  environment. The document then shows the value of that moment, so keep secrets out of default arguments, or leave
-  their `default` out with `withoutDefault` or `withoutDefaults` of [`SchemaOverrides`](#schema-overrides).
+  every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, what one of
+  more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
+  a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
+  noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
+  because the differing property is never encoded with its default, so a `default` may be written that the original
+  object would have contradicted. The document then shows the value of that moment, so keep secrets out of default
+  arguments, or leave their `default` out with `withoutDefault` or `withoutDefaults` of
+  [`SchemaOverrides`](#schema-overrides).
 - `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.

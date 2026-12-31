@@ -232,11 +232,10 @@ internal class DefaultValues(
             val optional = definition.optionalElements.toSet()
             val decoded = layers.flatMap { it.decoded }
             var kept = decoded.first().filter { (name, value) -> name in optional && decoded.all { it[name] == value } }
-            val seen = HashSet<List<String>>()
+            val seen = HashSet<JsonObject>()
             for (layer in layers) {
-                val values = layer.occurrences.flatMapTo(HashSet()) { valuesIn(it.value, emptyList()) }
-                // The objects of a deep tree may all be alike, and to change each layer of it would spend the budget.
-                if (!seen.addAll(values) || kept.isEmpty()) continue
+                // A layer of objects that all were in another one shows nothing new.
+                if (!seen.addAll(layer.occurrences.map { it.value }) || kept.isEmpty()) continue
                 kept =
                     ConstantDefaults(
                         definition.descriptor,
@@ -251,25 +250,6 @@ internal class DefaultValues(
             }
             return kept
         }
-
-        /** The ways to all values in [value] by keys and indices, each with the value at its end. */
-        private fun valuesIn(
-            value: JsonElement,
-            path: List<String>,
-        ): List<List<String>> =
-            when {
-                value is JsonObject && value.isNotEmpty() -> {
-                    value.flatMap { (key, child) -> valuesIn(child, path + key) }
-                }
-
-                value is JsonArray && value.isNotEmpty() -> {
-                    value.flatMapIndexed { index, child -> valuesIn(child, path + index.toString()) }
-                }
-
-                else -> {
-                    listOf(path + value.toString())
-                }
-            }
 
         /**
          * Those of [defaults] that each of the [occurrences] gets while it keeps all other values of the example. One that
