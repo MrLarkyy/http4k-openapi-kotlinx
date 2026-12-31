@@ -62,6 +62,8 @@ and Security. Entries are written for users of the library and name every breaki
   more than that, fails the task; nothing is read from the network. Every difference from the baseline, with its JSON
   pointer and whether it is breaking, not compared or compatible, is written to `build/reports/openapi/changes.txt`
   (`http4kOpenApi.reportFile`).
+- The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
+  for, never as part of `check`.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,
   aliases of `checkKotlinAbi` and `updateKotlinAbi`), ktlint and a check that `core` stays free of http4k.
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the

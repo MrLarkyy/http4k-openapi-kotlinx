@@ -211,7 +211,7 @@ class CheckOpenApiTest {
             """{"openapi":"3.1.0","paths":{"/items":{"post":{"responses":{"200":{"content":{"application/json":""" +
                 """{"schema":{"${'$'}ref":"#/components/schemas/Nope"}}}}}}}}}"""
         return listOf(
-            Triple("missing", null, "Copy the generated document"),
+            Triple("missing", null, "Run updateOpenApiBaseline"),
             Triple("oversized", " ".repeat(32 * 1024 * 1024 + 1), "it is larger than 33554432 bytes"),
             Triple("not JSON", "{", "it is not valid JSON"),
             Triple("too deep", "[".repeat(201) + "]".repeat(201), "it is nested more than 200 levels deep"),

@@ -13,8 +13,9 @@ import java.nio.file.Files
 
 /**
  * The `io.github.mrlarkyy.http4k-openapi` plugin: adds the `http4kOpenApi` extension ([Http4kOpenApiExtension]), the
- * `generateOpenApi` task ([GenerateOpenApiTask]) and the `checkOpenApi` task ([CheckOpenApiTask]), which `check`
- * runs once the `base` plugin, or one that applies it such as `java`, is there.
+ * `generateOpenApi` task ([GenerateOpenApiTask]), the `updateOpenApiBaseline` task ([UpdateOpenApiBaselineTask]) and
+ * the `checkOpenApi` task ([CheckOpenApiTask]), which `check` runs once the `base` plugin, or one that applies it such
+ * as `java`, is there.
  */
 public class Http4kOpenApiPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -37,6 +38,14 @@ public class Http4kOpenApiPlugin : Plugin<Project> {
                 task.javaLauncher.convention(toolchains.launcherFor { })
             }
 
+        val update =
+            target.tasks.register("updateOpenApiBaseline", UpdateOpenApiBaselineTask::class.java) { task ->
+                task.group = "verification"
+                task.description = "Replaces the OpenAPI baseline with the generated document."
+                task.documentFile.set(generate.flatMap { it.outputFile })
+                task.baselineFile.set(extension.baselineFile)
+            }
+
         val check =
             target.tasks.register("checkOpenApi", CheckOpenApiTask::class.java) { task ->
                 task.group = "verification"
@@ -44,6 +53,7 @@ public class Http4kOpenApiPlugin : Plugin<Project> {
                 task.baselineFile.set(extension.baselineFile)
                 task.documentFile.set(generate.flatMap { it.outputFile })
                 task.reportFile.set(extension.reportFile)
+                task.mustRunAfter(update)
             }
         // Not in the task action: a build cache hit skips it and restores the document over the output file.
         generate.configure { task ->

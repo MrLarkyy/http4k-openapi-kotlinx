@@ -42,8 +42,9 @@ public abstract class Http4kOpenApiExtension {
 
     /**
      * The approved document to compare against, `openapi/baseline.json` by default. It must be another file than the
-     * [outputFile], else `generateOpenApi` and `checkOpenApi` fail. A task that writes it runs before both of them. See
-     * [CheckOpenApiTask] for what is not compared.
+     * [outputFile], else `generateOpenApi` and `checkOpenApi` fail. A task that writes it runs before both of them;
+     * `updateOpenApiBaseline` ([UpdateOpenApiBaselineTask]) replaces it only when asked for. See [CheckOpenApiTask] for
+     * what is not compared.
      */
     public abstract val baselineFile: RegularFileProperty
 

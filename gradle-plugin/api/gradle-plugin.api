@@ -34,3 +34,10 @@ public final class io/github/mrlarkyy/http4k/openapi/gradle/Http4kOpenApiPlugin 
 	public fun apply (Lorg/gradle/api/Project;)V
 }
 
+public abstract class io/github/mrlarkyy/http4k/openapi/gradle/UpdateOpenApiBaselineTask : org/gradle/api/DefaultTask {
+	public fun <init> ()V
+	public abstract fun getBaselineFile ()Lorg/gradle/api/file/RegularFileProperty;
+	public abstract fun getDocumentFile ()Lorg/gradle/api/file/RegularFileProperty;
+	protected final fun update ()V
+}
+

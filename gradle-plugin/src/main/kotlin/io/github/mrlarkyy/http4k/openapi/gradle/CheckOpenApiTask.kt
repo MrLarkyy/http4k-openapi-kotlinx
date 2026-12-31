@@ -24,7 +24,8 @@ import java.nio.file.Files
  * when the documents cannot be compared.
  *
  * A removed property is breaking in a request as well as in a response: a strict server rejects a request property it no
- * longer knows and a lenient one drops it. Accept the removal by updating the baseline.
+ * longer knows and a lenient one drops it. Accept the removal with `updateOpenApiBaseline`
+ * ([UpdateOpenApiBaselineTask]).
  *
  * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
  * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not
@@ -77,7 +78,8 @@ public abstract class CheckOpenApiTask : DefaultTask() {
         Files.deleteIfExists(changes.toPath())
         if (!baseline.isFile) {
             throw GradleException(
-                "There is no OpenAPI baseline at $baseline. Copy the generated document $document there and commit it.",
+                "There is no OpenAPI baseline at $baseline. Run updateOpenApiBaseline to create it from the " +
+                    "generated document, then commit the file.",
             )
         }
         if (document.isFile && Files.isSameFile(baseline.toPath(), document.toPath())) {
