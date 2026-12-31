@@ -56,7 +56,9 @@ internal class ChangeCollector(
                     // Each target is looked at once per comparison, which also ends recursion.
                     val ref = before.localRef(element)?.takeIf(followed::add) ?: continue
                     val target = before.target(ref)
-                    if (target == after.target(ref)) pending.add(target) else notCompared(ref)
+                    // The other document may have no schema with the `$id` that the `$ref` names.
+                    val same = after.localRef(element) != null && target == after.target(ref)
+                    if (same) pending.add(target) else notCompared(ref)
                 }
 
                 else -> {}

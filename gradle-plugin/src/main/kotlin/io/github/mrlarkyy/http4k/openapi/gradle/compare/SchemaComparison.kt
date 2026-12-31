@@ -32,10 +32,13 @@ internal class SchemaComparison(
         Comparison(direction, pointer).compare(SchemaShape.of(baseline), SchemaShape.of(current))
         while (queue.isNotEmpty()) {
             val refs = queue.removeFirst()
-            Comparison(refs.direction, refs.current).compare(before.resolve(refs.baseline), after.resolve(refs.current))
+            Comparison(refs.direction, place(refs.current)).compare(before.resolve(refs.baseline), after.resolve(refs.current))
         }
         return changes.toList()
     }
+
+    /** The pointer to what [ref] refers to; its `#` keeps what is appended apart from the path of a URI. */
+    private fun place(ref: String): String = if ('#' in ref) ref else "$ref#"
 
     private fun enqueue(
         baseline: String,
@@ -69,13 +72,16 @@ internal class SchemaComparison(
             if (depth > MAX_DEPTH) fail("a schema is nested more than $MAX_DEPTH levels deep at $pointer")
             val oldRef = old.ref
             val newRef = new.ref
+            val oldExternal = isExternal(oldRef, before)
+            val newExternal = isExternal(newRef, after)
             when {
-                isExternal(oldRef, before) || isExternal(newRef, after) -> {
-                    if (oldRef == newRef) {
+                oldExternal || newExternal -> {
+                    // The same URI can name a schema in only one of the documents.
+                    if (oldExternal && newExternal && oldRef == newRef) {
                         nullability(old, new)
                         keywords(old, new)
                     } else {
-                        breaking(pointer, "the reference changed and cannot be classified")
+                        changedReference()
                     }
                 }
 
@@ -104,6 +110,8 @@ internal class SchemaComparison(
             ref: String?,
             resolver: RefResolver,
         ): Boolean = ref != null && !resolver.isLocal(ref)
+
+        private fun changedReference() = breaking(pointer, "the reference changed and cannot be classified")
 
         /** Only one side refers to another schema, so its target takes the reference's place. */
         private fun oneSided(
@@ -394,6 +402,8 @@ internal class SchemaComparison(
                 val ref = (child as? JsonPrimitive)?.takeIf { name == "\$ref" && it.isString }?.content
                 if (ref == null) {
                     referenced(child)
+                } else if (before.isLocal(ref) != after.isLocal(ref)) {
+                    changedReference()
                 } else if (before.isLocal(ref)) {
                     Direction.entries.forEach { enqueue(ref, ref, it) }
                 }

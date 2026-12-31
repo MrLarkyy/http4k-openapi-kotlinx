@@ -316,8 +316,77 @@ class OpenApiComparisonTest {
     /** Schema `A` without an id has the anchor `Key` of the [type]; `B` has another `Key`. */
     private fun anchored(type: String): String = ""","components":{"schemas":{"A":{"${'$'}anchor":"Key","type":"$type"},$otherKey}}"""
 
+    /** A response of schema `A`, which has an `$id` and the [members]; [others] are further schemas. */
+    private fun resource(
+        members: String,
+        others: String,
+    ): String =
+        ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") +
+            ""","components":{"schemas":{"A":{"${'$'}id":"https://a.invalid/a",$members},$others}}"""
+
+    /** The schema has a definition of the [own] type and refers to it and to a component of the [shared] type. */
+    private fun definitions(
+        own: String,
+        shared: String,
+    ): String =
+        resource(
+            """"properties":{"own":{"${'$'}ref":"#/${'$'}defs/X"},"shared":{"${'$'}ref":"#/components/schemas/B"}},
+                "${'$'}defs":{"X":{"type":"$own"}}""",
+            """"B":{"type":"$shared"}""",
+        )
+
+    /** The schema has another one with a relative `$id`, whose anchor `Key` is of the [type]. */
+    private fun nestedResource(type: String): String =
+        resource(
+            """"properties":{"in":{"${'$'}id":"in","properties":{
+                "key":{"${'$'}anchor":"Key","type":"$type"},"same":{"${'$'}ref":"#Key"}}}}""",
+            otherKey,
+        )
+
+    /** The schema refers to `B` by its `$id`. */
+    private fun byId(other: String): String = resource(""""properties":{"p":{"${'$'}ref":"https://a.invalid/b"}}""", """"B":{$other}""")
+
+    private val inlined =
+        """{${json("""{"${'$'}id":"https://a.invalid/list","properties":{"next":{"${'$'}ref":"#"}}}""")}}"""
+
     private val references =
         listOf(
+            Row(
+                "a changed definition of a schema with an id",
+                definitions("integer", "string"),
+                definitions("number", "string"),
+                listOf("B #/components/schemas/A/${'$'}defs", "B https://a.invalid/a#/${'$'}defs/X/type"),
+            ),
+            Row(
+                "a changed component that a schema with an id refers to",
+                definitions("string", "integer"),
+                definitions("string", "number"),
+                listOf("B #/components/schemas/B/type"),
+            ),
+            Row(
+                "a changed anchor of a schema with an id in another one",
+                nestedResource("integer"),
+                nestedResource("number"),
+                listOf("B #/components/schemas/A/properties/in/properties/key/type", "B https://a.invalid/in#Key/type"),
+            ),
+            Row(
+                "a changed target of a reference by id",
+                byId(""""${'$'}id":"https://a.invalid/b","type":"string""""),
+                byId(""""${'$'}id":"https://a.invalid/b","type":"integer""""),
+                listOf("B https://a.invalid/b#/type"),
+            ),
+            Row(
+                "a reference by an id that no schema has any more",
+                byId(""""${'$'}id":"https://a.invalid/b","type":"string""""),
+                byId(""""type":"string""""),
+                listOf("B #/components/schemas/A/properties/p"),
+            ),
+            Row(
+                "an unchanged recursive schema with an id written out twice",
+                get("""{"responses":{"200":$inlined,"201":$inlined}}"""),
+                get("""{"responses":{"200":$inlined,"201":$inlined}}"""),
+                emptyList(),
+            ),
             Row(
                 "a referenced response",
                 ok("""{"${'$'}ref":"#/components/responses/R"}""") +
@@ -347,7 +416,7 @@ class OpenApiComparisonTest {
                 "a changed target of an anchor that two schemas with an id declare",
                 ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("https://a.invalid/a", "integer"),
                 ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("https://a.invalid/a", "number"),
-                listOf("B #/components/schemas/A/properties/key/type", "B #Key in https://a.invalid/a/type"),
+                listOf("B #/components/schemas/A/properties/key/type", "B https://a.invalid/a#Key/type"),
             ),
             Row(
                 "an unchanged anchor of a schema with a percent-encoded id",
@@ -382,6 +451,31 @@ class OpenApiComparisonTest {
                 val changes = OpenApiComparison(document(row.baseline), document(row.current)).compare()
 
                 assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
+            }
+        }
+
+    /** A schema with an `$id` of [idLength] characters around 20,000 times the [child]. */
+    private fun identifying(
+        idLength: Int,
+        child: String,
+    ): JsonObject {
+        val id = "https://a.invalid/".padEnd(idLength - 2, 'a') + "/x"
+        val children = List(20_000) { child }.joinToString(",")
+        return document(""""components":{"schemas":{"A":{"${'$'}id":"$id","allOf":[$children]}}}""")
+    }
+
+    @TestFactory
+    fun `ids that would multiply the size of the document fail`(): List<DynamicTest> =
+        listOf(
+            Triple("a long id", identifying(2001, "{}"), "longer than 2000 characters"),
+            Triple("many references", identifying(2000, """{"${'$'}ref":"#a"}"""), "add more than 33554432 characters"),
+            Triple("many ids", identifying(2000, """{"${'$'}id":"b"}"""), "add more than 33554432 characters"),
+        ).map { (name, baseline, reason) ->
+            dynamicTest(name) {
+                val failure = assertFailsWith<GradleException> { OpenApiComparison(baseline, document(""""paths":{}""")).compare() }
+
+                assertContains(failure.message.orEmpty(), "in the baseline document")
+                assertContains(failure.message.orEmpty(), reason)
             }
         }
 

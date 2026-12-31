@@ -23,6 +23,9 @@ import java.nio.file.Files
  * compared and do not fail the task. Removing a security scheme does fail it while a `security` of the generated document
  * still names the scheme, also one of a callback or webhook. Descriptions, examples, defaults, tags, `deprecated` and
  * `x-` extensions are ignored.
+ *
+ * A `$ref` is followed within its document, also when it names a schema there by its `$id`. One to anything else is never
+ * opened and only compared by its text.
  */
 @DisableCachingByDefault(because = "It has no output")
 public abstract class CheckOpenApiTask : DefaultTask() {

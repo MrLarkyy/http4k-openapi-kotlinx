@@ -7,8 +7,8 @@ internal class OpenApiComparison(
     baseline: JsonObject,
     current: JsonObject,
 ) {
-    private val baseline = AnchorScopes.qualified(baseline)
-    private val current = AnchorScopes.qualified(current)
+    private val baseline = ReferenceScopes.qualified(baseline, "baseline")
+    private val current = ReferenceScopes.qualified(current, "current")
 
     /** The changes, ordered by their place in the documents. Paths are matched by their exact template. */
     fun compare(): List<Change> {
