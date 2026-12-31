@@ -1,6 +1,7 @@
 plugins {
     id("h4oa.reference-module")
     `java-library`
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 val jooqCodegen = configurations.create("jooqCodegen")
@@ -10,6 +11,7 @@ dependencies {
 
     implementation(libs.jooq)
     implementation(libs.flyway.core)
+    implementation(libs.kotlinx.serialization.json)
     runtimeOnly(libs.flyway.database.postgresql)
     runtimeOnly(libs.postgresql)
 

@@ -26,10 +26,12 @@ public class PayOrder(
             // The order is locked before the payment is touched: concurrent use cases take the locks in one order.
             val order = unitOfWork.orders.load(orderId) ?: throw OrderNotFoundException(orderId)
             val at = clock.instant().truncatedTo(ChronoUnit.MICROS)
-            val paid = order.pay(at).state
-            unitOfWork.orders.update(paid)
-            val payment = Payment.capture(PaymentId(newId()), paid, at).state
-            unitOfWork.payments.add(payment)
-            payment
+            val paid = order.pay(at)
+            unitOfWork.orders.update(paid.state)
+            unitOfWork.events.append(paid.events)
+            val captured = Payment.capture(PaymentId(newId()), paid.state, at)
+            unitOfWork.payments.add(captured.state)
+            unitOfWork.events.append(captured.events)
+            captured.state
         }
 }

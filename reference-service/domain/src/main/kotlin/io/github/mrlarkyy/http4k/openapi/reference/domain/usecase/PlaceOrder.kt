@@ -23,7 +23,10 @@ public class PlaceOrder(
         // Microseconds are what Postgres stores, so a stored instant reads back equal.
         val at = clock.instant().truncatedTo(ChronoUnit.MICROS)
         val placed = Order.place(OrderId(newId()), customerId, lines, at)
-        transactor.inTransaction { it.orders.add(placed.state) }
+        transactor.inTransaction { unitOfWork ->
+            unitOfWork.orders.add(placed.state)
+            unitOfWork.events.append(placed.events)
+        }
         return placed.state
     }
 }

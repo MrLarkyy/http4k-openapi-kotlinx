@@ -8,11 +8,12 @@ either changes.
 
 ## Modules
 
-| Module            | Contents                                                         |
-|-------------------|------------------------------------------------------------------|
-| `domain`          | order and payment model, domain events, use cases and ports      |
-| `persistence`     | Flyway migrations and the jOOQ adapters of the ports on Postgres |
-| `container-tests` | tests of the adapters against a real Postgres                    |
+| Module            | Contents                                                                    |
+|-------------------|-----------------------------------------------------------------------------|
+| `domain`          | order and payment model, domain events, use cases and ports                 |
+| `persistence`     | Flyway migrations, the jOOQ adapters of the ports on Postgres and the outbox |
+| `messaging`       | relay that publishes the events of the outbox to Kafka                      |
+| `container-tests` | tests of the adapters against a real Postgres                               |
 
 Further modules follow the boundaries described in ADR 0001.
 

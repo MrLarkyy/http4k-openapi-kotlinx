@@ -21,8 +21,9 @@ public class CancelOrder(
     public operator fun invoke(orderId: OrderId): Order =
         transactor.inTransaction { unitOfWork ->
             val order = unitOfWork.orders.load(orderId) ?: throw OrderNotFoundException(orderId)
-            val cancelled = order.cancel(clock.instant().truncatedTo(ChronoUnit.MICROS)).state
-            unitOfWork.orders.update(cancelled)
-            cancelled
+            val cancelled = order.cancel(clock.instant().truncatedTo(ChronoUnit.MICROS))
+            unitOfWork.orders.update(cancelled.state)
+            unitOfWork.events.append(cancelled.events)
+            cancelled.state
         }
 }
