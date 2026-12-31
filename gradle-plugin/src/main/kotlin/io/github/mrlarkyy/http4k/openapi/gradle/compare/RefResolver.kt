@@ -145,16 +145,18 @@ internal class RefResolver(
             if (current in chain) fail(current, "leads back to itself")
             shape = SchemaShape.of(target(current), dialect)
             val next = shape.ref
-            if (next == null || !isLocal(next) || shape.copy(ref = null, nullable = false) != SchemaShape.ANY) break
+            if (next == null || !isLocal(next) || !shape.copy(ref = null, nullable = false).saysNothing) break
             chain[current] = shape
             current = next
         }
         resolved[current] = shape
         for ((link, alias) in chain.entries.reversed()) {
             if (alias.nullable) {
-                val either = alias.written.eitherNull
-                val written = shape.written.copy(orNull = shape.written.orNull || !either, eitherNull = either)
-                shape = shape.copy(nullable = true, written = written)
+                shape =
+                    shape.copy(
+                        nullable = true,
+                        written = shape.written.besideNull(alias.written.orNull, alias.written.eitherNull),
+                    )
             }
             resolved[link] = shape
         }

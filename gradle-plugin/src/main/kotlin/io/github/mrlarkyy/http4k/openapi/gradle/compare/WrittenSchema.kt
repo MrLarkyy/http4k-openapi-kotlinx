@@ -13,8 +13,8 @@ internal data class WrittenSchema(
     val eitherNull: Boolean = false,
     /** Whether `type` and `enum` accept null; `null` without them. */
     val valueNull: Boolean? = null,
-    /** Whether the `oneOf` has a branch for null alone, which the shape leaves out. */
-    val oneOfNull: Boolean = false,
+    /** How many branches for null alone the `oneOf` has, which the shape leaves out. */
+    val oneOfNulls: Int = 0,
     /** Whether the `anyOf` has a branch for null alone, which the shape leaves out. */
     val anyOfNull: Boolean = false,
     /** What a schema says of null whose references are joined into it; `null` for any other. */
@@ -24,6 +24,20 @@ internal data class WrittenSchema(
     /** Whether `additionalProperties` accepts everything, which the shape leaves out. */
     val anyProperties: Boolean = false,
 ) {
+    /**
+     * This schema as the only other branch of a union with null: of an `anyOf` when [orNull], of a `oneOf` around that
+     * or alone when [eitherNull]. A `oneOf` of null and a `oneOf` of null accepts null exactly when the schema inside
+     * does, so two of them cancel out.
+     */
+    fun besideNull(
+        orNull: Boolean,
+        eitherNull: Boolean,
+    ): WrittenSchema =
+        copy(
+            orNull = this.orNull || orNull,
+            eitherNull = (this.eitherNull && !orNull) != eitherNull,
+        )
+
     override fun equals(other: Any?): Boolean = other is WrittenSchema
 
     override fun hashCode(): Int = 0

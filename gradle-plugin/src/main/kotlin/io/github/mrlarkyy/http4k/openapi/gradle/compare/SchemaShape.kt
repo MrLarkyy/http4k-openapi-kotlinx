@@ -55,6 +55,12 @@ internal data class SchemaShape(
     val isModelled: Boolean get() = other.keys.all { it in INDEPENDENT }
 
     /**
+     * Whether leaving this schema out loses nothing. One that accepts everything and says so of its `additionalProperties`
+     * is kept, because a property that it names later was a matter of those.
+     */
+    val saysNothing: Boolean get() = this == ANY && !written.anyProperties
+
+    /**
      * This schema, whose keywords stand next to a `$ref`, joined with the [target] of that reference. Both apply, so a
      * keyword that both sides set differently is not reduced to one of them but listed in [conflicts]. Whether the result
      * accepts null is not set, because it depends on every reference on the way, see [NullAcceptance].
@@ -310,7 +316,7 @@ internal data class SchemaShape(
             val nullOnly = values == setOf(NULL) && (accepted || types == null)
             // Whether null is among the values is known from `nullable` and [written], so the enum does not repeat it.
             values = values?.minus(NULL)
-            val oneOfNull = oneOf?.contains(NULL_ONLY) == true
+            val oneOfNulls = oneOf?.count { it == NULL_ONLY } ?: 0
             val anyOfNull = anyOf?.contains(NULL_ONLY) == true
             oneOf = oneOf?.filter { it != NULL_ONLY }
             anyOf = anyOf?.filter { it != NULL_ONLY }
@@ -326,8 +332,8 @@ internal data class SchemaShape(
                     counts = counts,
                     properties = properties,
                     required = required,
-                    items = items.takeUnless { it == ANY },
-                    additionalProperties = additionalProperties.takeUnless { it == ANY },
+                    items = items.takeUnless { it?.saysNothing == true },
+                    additionalProperties = additionalProperties.takeUnless { it?.saysNothing == true },
                     oneOf = oneOf,
                     anyOf = anyOf,
                     allOf = allOf,
@@ -338,10 +344,10 @@ internal data class SchemaShape(
                             unlistedNull = unlistedNull,
                             orNull = nullable,
                             valueNull = valueNull,
-                            oneOfNull = oneOfNull,
+                            oneOfNulls = oneOfNulls,
                             anyOfNull = anyOfNull,
-                            anyItems = items == ANY,
-                            anyProperties = additionalProperties == ANY,
+                            anyItems = items?.saysNothing == true,
+                            anyProperties = additionalProperties?.saysNothing == true,
                         ),
                 )
             if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
@@ -355,20 +361,27 @@ internal data class SchemaShape(
         ): SchemaShape {
             val single =
                 when {
+                    // Two branches for null reject it whatever the other branch says.
+                    shape.written.oneOfNulls > 1 -> null
+
                     shape.oneOf != null && shape.copy(oneOf = null) == ANY -> shape.oneOf.singleOrNull()
+
                     shape.anyOf != null && shape.copy(anyOf = null) == ANY -> shape.anyOf.singleOrNull()
+
                     shape.copy(allOf = emptyList()) == ANY -> shape.allOf.singleOrNull()
+
                     else -> null
                 }
             val result = single ?: shape
             // The one schema of a union that has a branch for null as well means "this or null".
             val written =
-                when {
-                    single == null -> shape.written
-                    shape.written.orNull || shape.written.anyOfNull -> single.written.copy(orNull = true, eitherNull = false)
-                    shape.written.oneOfNull -> single.written.copy(eitherNull = true)
-                    else -> single.written
-                }
+                single
+                    ?.written
+                    ?.besideNull(
+                        orNull = shape.written.orNull || shape.written.anyOfNull,
+                        eitherNull = shape.written.oneOfNulls == 1 && !shape.written.orNull,
+                    )?.let { it.copy(anyProperties = it.anyProperties || shape.written.anyProperties) }
+                    ?: shape.written
             return result.copy(nullable = (accepted || result.nullable) && result.restrictsNull, written = written)
         }
 

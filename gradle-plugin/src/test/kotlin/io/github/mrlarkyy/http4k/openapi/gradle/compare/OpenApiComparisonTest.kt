@@ -640,6 +640,27 @@ class OpenApiComparisonTest {
                 listOf("C $at/requestBody/$media"),
             ),
             Row(
+                "another schema for a media type with parameters that the plain one covered",
+                sent(""""application/json":{"schema":{"type":"string"}}"""),
+                sent(""""application/json":{"schema":{"type":"string"}},"application/json;v=2":{"schema":{"type":"integer"}}"""),
+                listOf("B $at/requestBody/$media;v=2/schema/type"),
+            ),
+            Row(
+                "another schema for a media type with parameters that both the plain one and a range covered",
+                answers(""""200":{"content":{"*/*":{},"application/json":{"schema":{"type":"string"}}}}"""),
+                answers(
+                    """"200":{"content":{"*/*":{},"application/json":{"schema":{"type":"string"}},
+                        "application/json ; v=2":{"schema":{"type":"integer"}}}}""",
+                ),
+                listOf("B $at/responses/200/$media ; v=2/schema/type"),
+            ),
+            Row(
+                "the same schema for a media type with parameters that the plain one covered",
+                sent(""""application/json":{"schema":{"type":"string"}}"""),
+                sent(""""application/json":{"schema":{"type":"string"}},"application/json;v=2":{"schema":{"type":"string"}}"""),
+                listOf("C $at/requestBody/$media;v=2"),
+            ),
+            Row(
                 "the only response redirecting replaced by a success",
                 answers(""""302":{}"""),
                 answers(""""200":{}"""),

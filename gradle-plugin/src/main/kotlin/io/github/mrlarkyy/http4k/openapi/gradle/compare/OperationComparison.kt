@@ -408,8 +408,9 @@ internal class OperationComparison(
             if (newMedia == null) {
                 collector.breaking(at, "media type removed")
             } else if (oldMedia == null) {
-                val range = "${type.substringBefore('/')}/*"
-                val covering = old[range].takeUnless { type == range } ?: old["*/*"].takeUnless { type == "*/*" }
+                // The most specific entry of the baseline that covered it: without its parameters, else a range.
+                val wider = listOf(type.substringBefore(';').trim(), "${type.substringBefore('/')}/*", "*/*")
+                val covering = wider.firstNotNullOfOrNull(old::get)
                 val breaks =
                     covering != null &&
                         collector.breaks {

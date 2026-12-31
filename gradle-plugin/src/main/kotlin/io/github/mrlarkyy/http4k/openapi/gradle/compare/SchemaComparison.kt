@@ -93,7 +93,7 @@ internal class SchemaComparison(
         }
         val rule = nulls.of(shape)
         return joined.copy(
-            nullable = rule == NullAcceptance.Rule.GRANTED,
+            nullable = rule == NullAcceptance.Rule.GRANTED || rule == NullAcceptance.Rule.UNREAD,
             written = joined.written.copy(joinedNull = rule),
         )
     }
@@ -121,7 +121,7 @@ internal class SchemaComparison(
             old: SchemaShape,
             new: SchemaShape,
         ) {
-            if (!strict && !(old.isModelled && new.isModelled && !partsBefore.overlap(old) && !partsAfter.overlap(new))) {
+            if (!strict && isEntangled(old, new)) {
                 Comparison(verdict, direction, pointer, depth, open, strict = true).compare(old, new)
                 return
             }
@@ -167,6 +167,15 @@ internal class SchemaComparison(
             }
         }
 
+        /** Whether a change of one keyword can mean something else than it does by itself. */
+        private fun isEntangled(
+            old: SchemaShape,
+            new: SchemaShape,
+        ): Boolean =
+            !old.isModelled || !new.isModelled || partsBefore.overlap(old) || partsAfter.overlap(new) ||
+                // Named by the schema itself now, but by a part of it before.
+                partsBefore.speakOf(old, new.properties.keys - old.properties.keys)
+
         private fun isExternal(
             ref: String?,
             resolver: RefResolver,
@@ -200,13 +209,14 @@ internal class SchemaComparison(
             if (old.never || new.never) return
             val was = nullBefore.of(old)
             val now = nullAfter.of(new)
-            val unrestricted = NullAcceptance.Rule.UNRESTRICTED
-            if (was == now || (!was.accepts && !now.accepts)) {
+            if (was == now && was == NullAcceptance.Rule.UNREAD) {
+                if (!saysSameOfNull(old, new)) breaking(pointer, "what is said of null changed and cannot be classified")
+            } else if (was.level == now.level) {
                 if (old.values != null && !old.written.unlistedNull && new.written.unlistedNull) {
                     narrowing(pointer, "null is no longer listed in the enum")
                 }
-            } else if (was != unrestricted && now != unrestricted && (isRepeated(was, now) || !saysSameOfNull(old, new))) {
-                if (now.accepts) {
+            } else if (isRepeated(was, now) || !(isUnrestricted(was, now) || saysSameOfNull(old, new))) {
+                if (now.level > was.level) {
                     widening(pointer, "null is now allowed")
                 } else {
                     narrowing(pointer, "null is no longer allowed")
@@ -220,6 +230,12 @@ internal class SchemaComparison(
             now: NullAcceptance.Rule,
         ): Boolean = was == NullAcceptance.Rule.REPEATED || now == NullAcceptance.Rule.REPEATED
 
+        /** Whether null is accepted or rejected like any other value, which the keyword that restricts it is reported for. */
+        private fun isUnrestricted(
+            was: NullAcceptance.Rule,
+            now: NullAcceptance.Rule,
+        ): Boolean = was == NullAcceptance.Rule.UNRESTRICTED || now == NullAcceptance.Rule.UNRESTRICTED
+
         /** Whether only what the schemas refer to can differ about null, which is compared and reported by itself. */
         private fun saysSameOfNull(
             old: SchemaShape,
@@ -229,7 +245,7 @@ internal class SchemaComparison(
             val now = new.written
             return was.joinedNull == null && now.joinedNull == null &&
                 was.orNull == now.orNull && was.eitherNull == now.eitherNull && was.valueNull == now.valueNull &&
-                was.oneOfNull == now.oneOfNull && was.anyOfNull == now.anyOfNull &&
+                was.oneOfNulls == now.oneOfNulls && was.anyOfNull == now.anyOfNull &&
                 old.oneOf == new.oneOf && old.anyOf == new.anyOf && old.allOf == new.allOf
         }
 
@@ -404,7 +420,8 @@ internal class SchemaComparison(
                     }
 
                     was == null && now != null -> {
-                        declared(at, old.additionalProperties, now, wasRequired, isRequired)
+                        val others = old.additionalProperties ?: SchemaShape.ANY.takeIf { old.written.anyProperties }
+                        declared(at, others, now, wasRequired, isRequired)
                     }
 
                     else -> {
@@ -416,7 +433,10 @@ internal class SchemaComparison(
             }
         }
 
-        /** A property without a schema of its own had the one of `additionalProperties`, given here as [others]. */
+        /**
+         * A property without a schema of its own had the one of `additionalProperties`, given here as [others]. Without
+         * that a client only knows of the property when it was required, and could then send or receive any value.
+         */
         private fun declared(
             at: String,
             others: SchemaShape?,
@@ -425,14 +445,21 @@ internal class SchemaComparison(
             isRequired: Boolean,
         ) {
             when {
-                wasRequired && !isRequired -> widening(at, "the property became optional")
+                wasRequired && !isRequired -> {
+                    widening(at, "the property became optional")
+                }
 
-                isRequired -> added(at, "a required property was added", breaks = direction == Direction.REQUEST)
+                isRequired && !wasRequired -> {
+                    added(at, "a required property was added", breaks = direction == Direction.REQUEST)
+                }
 
                 // Closed to other properties, it accepted no value, which the comparison below reports.
-                others?.never != true -> added(at, "the property was added", breaks = false)
+                others?.never != true -> {
+                    added(at, "the property was added", breaks = false)
+                }
             }
-            if (others != null) descend(at).compare(others, now)
+            val was = others ?: SchemaShape.ANY.takeIf { wasRequired } ?: return
+            descend(at).compare(was, now)
         }
 
         private fun added(

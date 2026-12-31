@@ -159,6 +159,34 @@ class SchemaComparisonTest {
                 widened,
                 "/properties/a",
             ),
+            Row(
+                "an undeclared required property declared as optional with a schema",
+                """{"required":["a"]}""",
+                """{"properties":{"a":{"type":"integer"}}}""",
+                listOf("C s/properties/a", "B s/properties/a/type"),
+                listOf("B s/properties/a", "C s/properties/a/type"),
+            ),
+            Row(
+                "an undeclared required property declared with a schema",
+                """{"required":["a"]}""",
+                """{"properties":{"a":{"type":"integer"}},"required":["a"]}""",
+                listOf("C s/properties/a", "B s/properties/a/type"),
+                listOf("C s/properties/a", "C s/properties/a/type"),
+            ),
+            Row(
+                "a property added where any additional property was allowed",
+                """{"additionalProperties":true}""",
+                """{"additionalProperties":true,"properties":{"a":{"type":"integer"}}}""",
+                listOf("C s/properties/a", "B s/properties/a/type"),
+                listOf("C s/properties/a", "C s/properties/a/type"),
+            ),
+            Row(
+                "a property added to the values of a map where any additional property was allowed",
+                """{"additionalProperties":{"additionalProperties":{}}}""",
+                """{"additionalProperties":{"additionalProperties":{},"properties":{"a":{"type":"integer"}}}}""",
+                listOf("C s/additionalProperties/properties/a", "B s/additionalProperties/properties/a/type"),
+                listOf("C s/additionalProperties/properties/a", "C s/additionalProperties/properties/a/type"),
+            ),
             row(
                 "an added oneOf branch",
                 """{"oneOf":[{"type":"string"},{"type":"boolean"}]}""",
@@ -564,6 +592,28 @@ class SchemaComparisonTest {
         """{"N":{"type":["object","null"]},"M":{"type":["object","null"]},"S":{"type":["string","null"]},
             "A":{"type":"object"},"B":{"type":"object","minProperties":1}}"""
 
+    /**
+     * `A` and `B` refer to each other. A null branch is put beside the one named [wrapped], after the [first] one was
+     * looked at, and [type] is the last thing that the two accept.
+     */
+    private fun cycle(
+        name: String,
+        first: String,
+        wrapped: String,
+        type: String,
+        expected: Pair<List<String>, List<String>>,
+    ): Row {
+        val schemas =
+            """{"A":{"anyOf":[{${ref("B")}},{"type":"string"}]},"B":{"anyOf":[{${ref("A")}},{"type":"$type","maxLength":3}]}}"""
+        return row(
+            name,
+            """{"properties":{"x":{${ref(first)}},"y":{${ref(wrapped)}}}}""",
+            """{"properties":{"x":{${ref(first)}},"y":{"oneOf":[{${ref(wrapped)}},{"type":"null"}]}}}""",
+            expected,
+            "/properties/y",
+        ).copy(baselineSchemas = schemas, currentSchemas = schemas)
+    }
+
     private val nulls =
         listOf(
             row(
@@ -600,6 +650,44 @@ class SchemaComparisonTest {
                 """{"oneOf":[{${ref("N")}},{"type":"null"}]}""",
                 narrowed,
             ),
+            row(
+                "a null branch added to a oneOf whose other branch accepts anything",
+                """{"maxLength":2}""",
+                """{"oneOf":[{"maxLength":2},{"type":"null"}]}""",
+                narrowed,
+            ),
+            row(
+                "a null branch added around a oneOf that has one",
+                """{"oneOf":[{"type":"null"},{${ref("A")}}]}""",
+                """{"oneOf":[{"type":"null"},{"oneOf":[{"type":"null"},{${ref("A")}}]}]}""",
+                narrowed,
+            ),
+            Row(
+                "a second null branch in a oneOf",
+                """{"oneOf":[{"type":"null"},{"type":"string"},{"type":"integer"}]}""",
+                """{"oneOf":[{"type":"null"},{"type":"null"},{"type":"string"},{"type":"integer"}]}""",
+                listOf("B s"),
+                listOf("C s"),
+            ),
+            Row(
+                "a schema beside the null branch of a oneOf that got a null branch itself",
+                """{"oneOf":[{"type":"null"},{${ref("A")}}]}""",
+                """{"oneOf":[{"type":"null"},{${ref("A")}}]}""",
+                listOf("B s", "C components/schemas/A"),
+                listOf("C s", "B components/schemas/A"),
+                """{"A":{"type":"string"}}""",
+                """{"A":{"oneOf":[{"type":"null"},{"type":"string"}]}}""",
+            ),
+            row(
+                "null added beside a keyword that may reject it",
+                """{"type":["string","null"],"not":{"type":"integer"}}""",
+                orNull("""{"type":["string","null"],"not":{"type":"integer"}}"""),
+                broken,
+            ),
+            cycle("null added to a cycle of unions, looked at from its first schema", "A", "B", "integer", widened),
+            cycle("null added to a cycle of unions, looked at from its second schema", "B", "A", "integer", widened),
+            cycle("null repeated for a cycle of unions, looked at from its first schema", "A", "B", "null", narrowed),
+            cycle("null repeated for a cycle of unions, looked at from its second schema", "B", "A", "null", narrowed),
             Row(
                 "a schema beside the null branch of a oneOf that became nullable",
                 """{"oneOf":[{${ref("A")}},{"type":"null"}]}""",
@@ -620,9 +708,47 @@ class SchemaComparisonTest {
             ),
         ).map { if (it.baselineSchemas == "{}") it.copy(baselineSchemas = nullable, currentSchemas = nullable) else it }
 
+    /** A property named `id`, which `P` has too, added to `Q` where the parts of [schema] apply both to one place. */
+    private fun shared(
+        name: String,
+        schema: String,
+        others: String = "",
+    ): Row =
+        Row(
+            name,
+            schema,
+            schema,
+            listOf("B components/schemas/Q/properties/id"),
+            listOf("B components/schemas/Q/properties/id"),
+            """{"P":{${strings("id")},"required":["id"]},"Q":{${strings("n")}}$others}""",
+            """{"P":{${strings("id")},"required":["id"]},"Q":{"properties":{"n":{"type":"string"},"id":{"type":"integer"}}}$others}""",
+        )
+
     /** Changes that are harmless by themselves, in schemas where another keyword applies to the same values. */
     private val entangled =
         listOf(
+            shared("a property added to the items of two allOf members", """{"allOf":[{"items":{${ref("P")}}},{"items":{${ref("Q")}}}]}"""),
+            shared(
+                "a property added to the items beside a reference to a list",
+                """{${ref("L")},"items":{${ref("Q")}}}""",
+                ""","L":{"type":"array","items":{${ref("P")}}}""",
+            ),
+            shared(
+                "a property added to the values of two maps in an allOf",
+                """{"allOf":[{"additionalProperties":{${ref("P")}}},{"additionalProperties":{${ref("Q")}}}]}""",
+            ),
+            shared(
+                "a property added to the values beside a reference to a map",
+                """{${ref("M")},"additionalProperties":{${ref("Q")}}}""",
+                ""","M":{"additionalProperties":{${ref("P")}}}""",
+            ),
+            Row(
+                "a property that a removed allOf member named",
+                """{"allOf":[{"properties":{"a":{"type":["string","null"]}}},{"minProperties":1}]}""",
+                """{"properties":{"a":{"type":"string"}}}""",
+                listOf("B s/properties/a", "B s/allOf/0", "B s/allOf/1"),
+                listOf("B s/properties/a", "B s/allOf/0", "B s/allOf/1"),
+            ),
             row(
                 "a property added beside an allOf that names it",
                 """{"allOf":[{${ref("A")}}],${strings("n")}}""",
