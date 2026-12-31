@@ -109,21 +109,45 @@ class TelemetryTest {
                 "otel.exporter.otlp.endpoint" to "collector:s3cret-marker",
             )
 
-        val (failures, output) = capturingOutput { invalid.map { (name, value) -> telemetryFailure(name, value) } }
+        val (failures, output) = capturingOutput { invalid.map { telemetryFailure(mapOf(it)) } }
 
         assertFalse("s3cret-marker" in output)
         assertFalse("s3cret-marker" in failures.joinToString("\n") { it.stackTraceToString() })
     }
 
-    private fun telemetryFailure(
-        property: String,
-        value: String,
-    ): IllegalArgumentException {
-        System.setProperty(property, value)
+    @Test
+    fun `an endpoint with user info, a query or a fragment is refused without appearing in output or exception`() {
+        // The ports belong to the other protocol, which makes the SDK quote an endpoint it accepts.
+        val refused =
+            listOf(
+                Triple("grpc", "otel.exporter.otlp.endpoint", "http://user:s3cret-marker@127.0.0.1:4318"),
+                Triple("http/protobuf", "otel.exporter.otlp.endpoint", "http://user:s3cret-marker@127.0.0.1:4317"),
+                Triple("grpc", "otel.exporter.otlp.traces.endpoint", "http://s3cret-marker@127.0.0.1:4318"),
+                Triple("grpc", "otel.exporter.otlp.metrics.endpoint", "http://user:s3cret-marker@127.0.0.1:4318"),
+                Triple("grpc", "otel.exporter.otlp.logs.endpoint", "http://user:s3cret-marker@127.0.0.1:4318"),
+                // The slash ends the authority, so the URI has no user info.
+                Triple("grpc", "otel.exporter.otlp.endpoint", "http://user:4318/s3cret-marker@127.0.0.1"),
+                Triple("grpc", "otel.exporter.otlp.endpoint", "http://127.0.0.1:4318?key=s3cret-marker"),
+                Triple("grpc", "otel.exporter.otlp.endpoint", "http://127.0.0.1:4318#s3cret-marker"),
+            )
+
+        val (failures, output) =
+            capturingOutput {
+                refused.map { (protocol, name, value) ->
+                    telemetryFailure(mapOf("otel.exporter.otlp.protocol" to protocol, name to value))
+                }
+            }
+
+        assertFalse("s3cret-marker" in output)
+        assertFalse("s3cret-marker" in failures.joinToString("\n") { it.stackTraceToString() })
+    }
+
+    private fun telemetryFailure(properties: Map<String, String>): IllegalArgumentException {
+        properties.forEach(System::setProperty)
         return try {
             assertFailsWith<IllegalArgumentException> { openTelemetrySdk().close() }
         } finally {
-            System.clearProperty(property)
+            properties.keys.forEach(System::clearProperty)
         }
     }
 }

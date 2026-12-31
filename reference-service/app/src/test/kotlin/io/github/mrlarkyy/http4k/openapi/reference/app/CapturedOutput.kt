@@ -18,7 +18,7 @@ internal fun <T> capturingOutput(block: () -> T): Pair<T, String> {
         object : Handler() {
             override fun publish(record: LogRecord) {
                 stream.println("${record.message} ${record.parameters.orEmpty().joinToString()}")
-                record.thrown?.printStackTrace(stream)
+                record.thrown?.let { stream.println(it.stackTraceToString()) }
             }
 
             override fun flush() = Unit

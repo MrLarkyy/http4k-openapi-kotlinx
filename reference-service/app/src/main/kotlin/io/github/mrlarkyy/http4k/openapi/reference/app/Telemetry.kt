@@ -4,10 +4,26 @@ import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLDecoder
 
 private val HEADER_PROPERTIES =
-    listOf("otel.exporter.otlp.headers", "otel.exporter.otlp.traces.headers", "otel.exporter.otlp.metrics.headers")
+    listOf(
+        "otel.exporter.otlp.headers",
+        "otel.exporter.otlp.traces.headers",
+        "otel.exporter.otlp.metrics.headers",
+        "otel.exporter.otlp.logs.headers",
+    )
+
+// Logs are not exported by default, but `OTEL_LOGS_EXPORTER` can turn that on.
+private val ENDPOINT_PROPERTIES =
+    listOf(
+        "otel.exporter.otlp.endpoint",
+        "otel.exporter.otlp.traces.endpoint",
+        "otel.exporter.otlp.metrics.endpoint",
+        "otel.exporter.otlp.logs.endpoint",
+    )
 private val HEADER_NAME = Regex("""[A-Za-z0-9!#$%&'*+.^_`|~-]+""")
 private val HEADER_VALUE = Regex("""[ -~]*""")
 
@@ -28,6 +44,7 @@ internal fun openTelemetrySdk(): OpenTelemetrySdk =
             .addPropertiesSupplier { mapOf("otel.service.name" to "reference-service", "otel.logs.exporter" to "none") }
             .addPropertiesCustomizer { config ->
                 requireSendableHeaders(config)
+                requirePlainEndpoints(config)
                 emptyMap()
             }.addSpanExporterCustomizer { exporter, _ -> RedactingSpanExporter(exporter) }
             .build()
@@ -47,6 +64,24 @@ private fun requireSendableHeaders(config: ConfigProperties) {
             HEADER_NAME.matches(name) && HEADER_VALUE.matches(decoded(value))
         }
     if (!sendable) throw ConfigurationException("Invalid OTLP headers")
+}
+
+// The SDK accepts user info, then logs the whole endpoint if its port does not fit the protocol.
+private fun requirePlainEndpoints(config: ConfigProperties) {
+    if (!ENDPOINT_PROPERTIES.mapNotNull(config::getString).all(::isPlain)) {
+        throw ConfigurationException("Invalid OTLP endpoint")
+    }
+}
+
+private fun isPlain(endpoint: String): Boolean {
+    // An unencoded slash in a password moves the '@' out of the authority, so any '@' counts as user info.
+    if ('@' in endpoint) return false
+    return try {
+        val uri = URI(endpoint)
+        uri.rawQuery == null && uri.rawFragment == null
+    } catch (_: URISyntaxException) {
+        false
+    }
 }
 
 private fun decoded(value: String): String =

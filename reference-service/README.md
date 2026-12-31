@@ -76,7 +76,9 @@ until its trace is in Grafana; CI runs it on every pull request.
 - **Metrics**: `http.server.request.duration`, from which request rate, error rate and duration follow.
 - **Logs** are JSON lines on standard output, with `trace_id` and `span_id` where there is a span. They are not exported.
 
-The service exports over OTLP and reads the standard `OTEL_*` variables.
+The service exports over OTLP and reads the standard `OTEL_*` variables. An OTLP endpoint holds no credentials: one
+with user info, a query, a fragment or any `@` is refused, and credentials belong in `OTEL_EXPORTER_OTLP_HEADERS`.
+`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_ENTITIES` are exported and can be logged, so they hold no secrets.
 
 Spans and metrics name requests by route template. The telemetry and the request log never record client addresses, user
 agents, raw paths, query strings, request or response bodies, customer ids or the keys and payloads of records. Of the
