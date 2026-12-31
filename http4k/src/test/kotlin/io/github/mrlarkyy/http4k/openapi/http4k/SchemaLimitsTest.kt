@@ -40,6 +40,32 @@ class SchemaLimitsTest {
         }
     }
 
+    @Serializable(with = ForkingSerializer::class)
+    class Forking
+
+    object ForkingSerializer : KSerializer<Forking> {
+        private val shape =
+            buildClassSerialDescriptor("Fork") {
+                element("left", buildClassSerialDescriptor("Fork"))
+                element("right", buildClassSerialDescriptor("Fork"))
+            }
+
+        override val descriptor: SerialDescriptor = fork()
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Forking,
+        ): Unit = throw UnsupportedOperationException()
+
+        override fun deserialize(decoder: Decoder): Forking = throw UnsupportedOperationException()
+
+        @OptIn(SealedSerializationApi::class)
+        private fun fork(): SerialDescriptor =
+            object : SerialDescriptor by shape {
+                override fun getElementDescriptor(index: Int): SerialDescriptor = fork()
+            }
+    }
+
     @Test
     fun `a type that never ends fails at the configured depth naming the path`() {
         for (maxDepth in listOf(1, 32, 256)) {
@@ -60,7 +86,20 @@ class SchemaLimitsTest {
 
         val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(example, null, null) }
 
-        assertContains(failure.message.orEmpty(), "more than 1 definitions")
+        val message = failure.message.orEmpty()
+        assertContains(message, "SchemaFixtures.Wrapper.inner: ")
+        assertContains(message, "more than 1 definitions")
+    }
+
+    // Branches twice at every level with descriptors that are equal to themselves only, so no pair is ever met again.
+    @Test
+    fun `a recursion that cannot be recognised fails after too many comparisons naming the type`() {
+        val renderer = KotlinxApiRenderer()
+
+        val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(Forking(), null, null) }
+
+        val message = failure.message.orEmpty()
+        assertContains(message, "Fork: more than 65536 descriptor comparisons")
     }
 
     @Test

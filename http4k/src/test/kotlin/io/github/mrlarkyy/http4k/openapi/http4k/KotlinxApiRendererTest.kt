@@ -147,6 +147,32 @@ class KotlinxApiRendererTest {
         val value: String,
     )
 
+    @Serializable
+    data class Ping(
+        val pongs: List<Pong>,
+    )
+
+    @Serializable
+    data class Pong(
+        val pings: List<Ping>,
+    )
+
+    @Serializable
+    data class Node(
+        val steps: List<Step>,
+    )
+
+    @Serializable
+    sealed interface Step
+
+    @Serializable
+    data class Hop(
+        val nodes: List<Node>,
+    ) : Step
+
+    @Serializable
+    data object Stop : Step
+
     private val subject = KotlinxApiRenderer(KotlinxSerialization)
     private val http4k = OpenApi3ApiRenderer(KotlinxSerialization)
     private val item = SchemaFixtures.Item("a", 1, 2L, 1.5, true, SchemaFixtures.Inner("x"))
@@ -622,6 +648,65 @@ class KotlinxApiRendererTest {
         assertEquals(parse("""{"type":"array","items":${ref("Card_String")}}"""), answered(document, "/texts"))
     }
 
+    @Test
+    fun `types that refer back to a renamed type are named after it in either route order`() {
+        val renamed = answer("/first", Ping(emptyList()), "First")
+        val plain = answer("/plain", Ping(emptyList()))
+
+        val document = document(renamed, plain)
+        val schemas = schemas(document)
+
+        assertEquals(listOf("First", "First_Pong", "Ping", "Pong"), schemas.keys.toList())
+        assertEquals(listOf(ref("First_Pong"), ref("First"), ref("Pong"), ref("Ping")), schemas.keys.map { items(schemas, it) })
+        assertEquals(document.getValue("components"), document(plain, renamed).getValue("components"))
+    }
+
+    @Test
+    fun `two ids for one recursive type give each its own cycle`() {
+        val first = answer("/first", Ping(emptyList()), "First")
+        val second = answer("/second", Ping(emptyList()), "Second")
+
+        val schemas = schemas(document(first, second))
+
+        assertEquals(listOf("First", "First_Pong", "Second", "Second_Pong"), schemas.keys.toList())
+        assertEquals(
+            listOf(ref("First_Pong"), ref("First"), ref("Second_Pong"), ref("Second")),
+            schemas.keys.map { items(schemas, it) },
+        )
+    }
+
+    @Test
+    fun `a polymorphic type that refers back to a renamed type is named after it with its variants`() {
+        val schemas = schemas(document(answer("/start", Node(emptyList()), "Start"), answer("/node", Node(emptyList()))))
+
+        assertEquals(
+            listOf("Hop", "Node", "Start", "Start_Hop", "Start_Step", "Start_Step_Hop", "Start_Step_Stop") +
+                listOf("Step", "Step_Hop", "Step_Stop", "Stop"),
+            schemas.keys.toList(),
+        )
+        assertEquals(ref("Start"), items(schemas, "Start_Hop"))
+    }
+
+    @Test
+    fun `an id equal to a numbered name fails whichever comes first`() {
+        val generics = Crate(Box(1), Box(Box(2)))
+        subject.toSchema(generics, null, null)
+        val other = KotlinxApiRenderer(KotlinxSerialization)
+        other.toSchema(SchemaFixtures.Marker, "Box-2", null)
+
+        assertFailsWith<IllegalStateException> { subject.toSchema(SchemaFixtures.Marker, "Box-2", null) }
+        assertFailsWith<IllegalStateException> { other.toSchema(generics, null, null) }
+    }
+
+    // The item reference of the only property, an array, of the schema called name.
+    private fun items(
+        schemas: JsonObject,
+        name: String,
+    ): JsonElement {
+        val property = child(child(schemas, name), "properties").values.single()
+        return child(property.jsonObject, "items")
+    }
+
     private fun answered(
         document: JsonObject,
         path: String,
@@ -633,10 +718,11 @@ class KotlinxApiRendererTest {
     private inline fun <reified T : Any> answer(
         path: String,
         example: T,
+        definitionId: String? = null,
     ): ContractRoute {
         val lens = Body.auto<T>().toLens()
         return path meta {
-            returning(OK, lens to example)
+            returning(OK, lens to example, definitionId = definitionId)
         } bindContract GET to { _: Request -> Response(OK) }
     }
 

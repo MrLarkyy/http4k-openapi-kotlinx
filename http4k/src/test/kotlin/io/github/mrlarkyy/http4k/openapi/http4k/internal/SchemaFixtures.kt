@@ -2,7 +2,9 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** `@Serializable` types for the schema tests; the schema name of each is its simple name. */
@@ -112,6 +114,35 @@ internal object SchemaFixtures {
     @JvmInline
     value class Id(
         val value: String,
+    )
+
+    @Serializable
+    data class WithJsonObject(
+        val value: JsonObject,
+    )
+
+    @Serializable
+    data class WithJsonArray(
+        val value: JsonArray,
+    )
+
+    @Serializable
+    data class Chain<T>(
+        val value: T,
+        val next: Chain<T>?,
+    )
+
+    @Serializable
+    data class BinTree<T>(
+        val value: T,
+        val left: BinTree<T>?,
+        val right: BinTree<T>?,
+    )
+
+    @Serializable
+    data class Forest(
+        val numbers: BinTree<Int>,
+        val texts: BinTree<String>,
     )
 
     @Serializable

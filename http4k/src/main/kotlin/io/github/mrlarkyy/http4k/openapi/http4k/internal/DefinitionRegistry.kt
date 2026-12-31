@@ -21,8 +21,9 @@ internal class DefinitionRegistry(
 
     /**
      * Registers every definition of [schema] and returns their registry names by the names of the walk. The root is
-     * called [rootOverride] when given, every other definition [prefix] and its schema name. Fails when a different
-     * schema owns such a name or the registry is full.
+     * called [rootOverride] when given, every other definition [prefix] and its schema name. A definition that refers
+     * back to a root renamed that way, directly or not, is another schema than elsewhere and is called [rootOverride]`_`
+     * and its schema name. Fails when a different schema owns such a name or the registry is full.
      */
     fun register(
         schema: WalkedSchema,
@@ -33,13 +34,20 @@ internal class DefinitionRegistry(
         // What a variant is called after its subclass: the stem, with the number of its instantiation.
         val variantParts = HashMap<String, String>(schema.definitions.size * 2)
         val safePrefix = SchemaNames.sanitize(prefix)
+        val chosen = rootOverride?.let(SchemaNames::sanitize)
+        val rootStem = schema.definitions.getValue(schema.root).stem ?: schema.root
+        val scoped = if (chosen == null || chosen == safePrefix + rootStem) emptySet() else reachingRoot(schema) - schema.root
+
+        fun prefixOf(local: String): String = if (local in scoped) "${chosen}_" else safePrefix
+
         for ((local, definition) in schema.definitions) {
             if (definition.model is SchemaModel.Variant) continue
             val stem = definition.stem ?: local
-            val override = rootOverride?.takeIf { local == schema.root }
-            val base = override?.let(SchemaNames::sanitize) ?: (safePrefix + stem)
+            val override = chosen?.takeIf { local == schema.root }
+            val ownPrefix = prefixOf(local)
+            val base = override ?: (ownPrefix + stem)
             val source = definition.descriptor.serialName
-            val owner = SchemaOwner(source, base, safePrefix, stem, definition.descriptor, fixed = override != null)
+            val owner = SchemaOwner(source, base, ownPrefix, stem, definition.descriptor, fixed = override != null)
             val name = claim(owner, numbered = true)
             names[local] = name
             variantParts[local] = stem + name.removePrefix(base)
@@ -49,9 +57,10 @@ internal class DefinitionRegistry(
             for (local in choice.mapping.values) {
                 val variant = schema.definitions.getValue(local)
                 val model = variant.model as SchemaModel.Variant
-                val base = safePrefix + (definition.stem ?: parent) + "_" + variantParts.getValue(model.ref)
+                val ownPrefix = prefixOf(parent)
+                val base = ownPrefix + (definition.stem ?: parent) + "_" + variantParts.getValue(model.ref)
                 val source = variant.descriptor.serialName
-                val owner = SchemaOwner(source, base, safePrefix, base, variant.descriptor, names.getValue(parent))
+                val owner = SchemaOwner(source, base, ownPrefix, base, variant.descriptor, names.getValue(parent))
                 owner.model.set(model.renamed(names::getValue))
                 names[local] = claim(owner, numbered = false)
             }
@@ -60,12 +69,26 @@ internal class DefinitionRegistry(
             val name = names.getValue(local)
             val model = definition.model.renamed(names::getValue)
             val owner = owners.getValue(name)
-            // A type that recurs to a root with a chosen name refers elsewhere than the same type without it.
+            // A chosen name can equal a scoped one, whose schema refers elsewhere.
             check(owner.model.compareAndSet(null, model) || owner.model.get() == model) {
                 collision(name, owner.source, definition.descriptor.serialName)
             }
         }
         return names
+    }
+
+    // The definitions from which the root can be reached, the root included.
+    private fun reachingRoot(schema: WalkedSchema): Set<String> {
+        val referrers = HashMap<String, MutableList<String>>()
+        for ((local, definition) in schema.definitions) {
+            definition.model.renamed { target -> target.also { referrers.getOrPut(it) { ArrayList() }.add(local) } }
+        }
+        val reaching = hashSetOf(schema.root)
+        val open = ArrayDeque(listOf(schema.root))
+        while (open.isNotEmpty()) {
+            referrers[open.removeLast()]?.forEach { if (reaching.add(it)) open.add(it) }
+        }
+        return reaching
     }
 
     /** Registers that http4k rendered the schema called [name]; fails like [register]. */
@@ -117,8 +140,10 @@ internal class DefinitionRegistry(
                 }
                 check(mayMoveOn && isOtherInstantiation(owner, candidate)) { collision(name, owner.source, candidate.source) }
             } else {
-                // A numbered slot of another base, or a class that is really called like one.
-                check(mayMoveOn) { collision(name, owner.source, candidate.source) }
+                // A numbered slot of another base, or a class that is really called like one. A name that a caller
+                // chose, or one of http4k, fails here as it does when it comes after the numbered schema.
+                val chosen = owner.base == name && (owner.fixed || owner.source == DELEGATED)
+                check(mayMoveOn && !chosen) { collision(name, owner.source, candidate.source) }
             }
             number++
         }

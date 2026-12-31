@@ -142,6 +142,8 @@ class DescriptorWalkerTest {
                     "kotlinx.serialization.json.JsonElement",
                 ),
                 Triple(SchemaFixtures.WithInline.serializer(), "WithInline.id", "inline CLASS"),
+                Triple(SchemaFixtures.WithJsonObject.serializer(), "WithJsonObject.value", "kotlinx.serialization.json.JsonObject"),
+                Triple(SchemaFixtures.WithJsonArray.serializer(), "WithJsonArray.value", "kotlinx.serialization.json.JsonArray"),
             )
 
         for ((serializer, location, kind) in cases) {
@@ -184,7 +186,7 @@ class DescriptorWalkerTest {
         val cases: List<Triple<DescriptorWalker, KSerializer<*>, String>> =
             listOf(
                 Triple(walker, SchemaFixtures.WithSealed.serializer(), "has no registered subclasses"),
-                Triple(walker, SchemaFixtures.WithOpen.serializer(), "has no registered subclasses"),
+                Triple(walker, SchemaFixtures.WithOpen.serializer(), "Polymorphic<Unregistered> has no registered subclasses"),
                 Triple(walker, SchemaFixtures.WithClash.serializer(), "named like the discriminator 'type'"),
                 Triple(
                     DescriptorWalker(Json { useArrayPolymorphism = true }),
@@ -246,7 +248,24 @@ class DescriptorWalkerTest {
     fun `more definitions than the limit fail`() {
         val failure = assertFailsWith<IllegalArgumentException> { DescriptorWalker(maxDefinitions = 1).walk(Item.serializer().descriptor) }
 
-        assertTrue(failure.message.orEmpty().contains("more than 1 definitions"), failure.message)
+        val message = failure.message.orEmpty()
+        assertTrue(message.contains("SchemaFixtures.Item.inner: ") && message.contains("Inner: more than 1 definitions"), message)
+    }
+
+    @Test
+    fun `a recursive generic type with one or two self references is one definition`() {
+        val chain = walker.walk(SchemaFixtures.Chain.serializer(Int.serializer()).descriptor)
+        val tree = walker.walk(SchemaFixtures.BinTree.serializer(Int.serializer()).descriptor)
+
+        assertEquals(listOf("Chain"), chain.definitions.keys.toList())
+        assertEquals(listOf("BinTree"), tree.definitions.keys.toList())
+    }
+
+    @Test
+    fun `two instantiations of a recursive generic type stay two definitions`() {
+        val walked = walker.walk(SchemaFixtures.Forest.serializer().descriptor)
+
+        assertEquals(listOf("BinTree", "BinTree-2", "Forest"), walked.definitions.keys.toList())
     }
 
     @Test

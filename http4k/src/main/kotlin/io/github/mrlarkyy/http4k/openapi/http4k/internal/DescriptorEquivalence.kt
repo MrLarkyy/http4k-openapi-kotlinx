@@ -4,8 +4,6 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
-import java.util.Collections
-import java.util.IdentityHashMap
 
 /**
  * Tells whether two descriptors lead to the same schema. Their own equality ignores element names, optionality, enum
@@ -15,12 +13,18 @@ import java.util.IdentityHashMap
 internal class DescriptorEquivalence(
     private val polymorphic: PolymorphicDescriptors,
     private val maxDepth: Int,
+    maxDefinitions: Int,
 ) {
-    /** Whether everything reachable from [first] and [second] is the same. */
+    private val maxPairs = maxOf(maxDefinitions, MIN_DEFINITIONS).toLong() * PAIRS_PER_DEFINITION
+
+    /**
+     * Whether everything reachable from [first] and [second] is the same. Fails with an [IllegalArgumentException] when
+     * that takes more comparisons than any schema within the limits needs.
+     */
     fun same(
         first: SerialDescriptor,
         second: SerialDescriptor,
-    ): Boolean = same(first, second, 0, IdentityHashMap())
+    ): Boolean = same(first, second, 0, Met(first.serialName))
 
     /** Whether the two are one class with other type arguments: same serial name, element names and optionality. */
     fun isOtherInstantiation(
@@ -47,13 +51,12 @@ internal class DescriptorEquivalence(
         first: SerialDescriptor,
         second: SerialDescriptor,
         depth: Int,
-        assumed: IdentityHashMap<SerialDescriptor, MutableSet<SerialDescriptor>>,
+        assumed: Met,
     ): Boolean {
         if (first === second) return true
         if (first.serialName != second.serialName || first.kind != second.kind || first.isNullable != second.isNullable) return false
-        val met = !assumed.getOrPut(first) { Collections.newSetFromMap(IdentityHashMap()) }.add(second)
         // Lazy descriptors may never repeat; the walk rejects whatever is deeper than this.
-        if (met || depth > maxDepth) return true
+        if (!assumed.add(first, second) || depth > maxDepth) return true
         if (first.kind is PolymorphicKind) {
             val firstSubclasses = polymorphic.subclasses(first)
             val secondSubclasses = polymorphic.subclasses(second)
@@ -64,5 +67,59 @@ internal class DescriptorEquivalence(
             (0 until first.elementsCount).all { index ->
                 same(first.getElementDescriptor(index), second.getElementDescriptor(index), depth + 1, assumed)
             }
+    }
+
+    /** The pairs compared so far in one call of [same], by the value of their descriptors. */
+    private inner class Met(
+        private val name: String,
+    ) {
+        private val pairs = HashSet<Pair<Key, Key>>()
+
+        /** False when the pair was met before. */
+        fun add(
+            first: SerialDescriptor,
+            second: SerialDescriptor,
+        ): Boolean {
+            if (!pairs.add(Key(first) to Key(second))) return false
+            require(pairs.size <= maxPairs) {
+                "${SchemaNames.shorten(name)}: more than $maxPairs descriptor comparisons are not supported"
+            }
+            return true
+        }
+    }
+
+    /**
+     * A generic class creates new child descriptors at every level, so identity would not recognise a recursion with two
+     * self references before the depth limit. The equality of a descriptor covers its type arguments but not the element
+     * names, optionality or nullability, which are added here.
+     */
+    private class Key(
+        private val descriptor: SerialDescriptor,
+    ) {
+        private val elements =
+            List(descriptor.elementsCount) { index ->
+                val child = descriptor.getElementDescriptor(index)
+                listOf(
+                    descriptor.getElementName(index),
+                    descriptor.isElementOptional(index),
+                    child.serialName,
+                    child.kind,
+                    child.isNullable,
+                )
+            }
+
+        override fun equals(other: Any?): Boolean =
+            other is Key &&
+                descriptor.isNullable == other.descriptor.isNullable &&
+                elements == other.elements &&
+                descriptor == other.descriptor
+
+        override fun hashCode(): Int = 31 * descriptor.hashCode() + elements.hashCode()
+    }
+
+    private companion object {
+        // Far more than the pairs of distinct types within the limits, and still quick to reach.
+        const val MIN_DEFINITIONS = 1024
+        const val PAIRS_PER_DEFINITION = 16
     }
 }

@@ -29,7 +29,7 @@ internal class DescriptorWalker(
 ) {
     private val explicitNulls = json.configuration.explicitNulls
     private val polymorphic = PolymorphicDescriptors(json)
-    private val equivalence = DescriptorEquivalence(polymorphic, maxDepth)
+    private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
 
     /** Walks [root], which must be a class or an object but not a value class, whose JSON is its single property. */
     fun walk(root: SerialDescriptor): WalkedSchema {
@@ -57,7 +57,7 @@ internal class DescriptorWalker(
             val isPolymorphic = descriptor.kind is PolymorphicKind
             val stem = located(location) { if (isPolymorphic) polymorphic.nameOf(descriptor) else SchemaNames.of(descriptor) }
             val known = named.getOrPut(stem) { ArrayList() }
-            known.firstOrNull { equivalence.same(seen.getValue(it), descriptor) }?.let { return it }
+            located(location) { known.firstOrNull { equivalence.same(seen.getValue(it), descriptor) } }?.let { return it }
             known.forEach {
                 val other = seen.getValue(it)
                 check(equivalence.isOtherInstantiation(other, descriptor)) { collision(location, stem, other, descriptor) }

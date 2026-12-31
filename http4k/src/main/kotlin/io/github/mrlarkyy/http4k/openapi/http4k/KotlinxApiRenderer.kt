@@ -15,7 +15,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.withRenamedRefs
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.withRenamedOperationRefs
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.StructureKind
@@ -50,7 +50,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Instantiations of one generic class, such as `Box<Int>` and `Box<String>`, are separate schemas. A document with one
  * of them calls it `Box`; a document with several calls each after its element types, such as `Box_Int` and
  * `Box_String`, with a digest where those are equal. The same holds for any classes that share a serial name, element
- * names and optionality. A name given by `overrideDefinitionId` is never changed.
+ * names and optionality. A name given by `overrideDefinitionId` is never changed. When it renames a type that others
+ * refer back to, those types refer to that name and are called `<id>_<Name>`, such as `First_Pong` for a `Pong` that
+ * refers to a `Ping` with the id `First`; elsewhere they keep their names. An id that equals a number this renderer
+ * had to add, such as `Box-2`, fails.
  *
  * A non-empty list, set or object array of one `@Serializable` class as a body example is an `array` of that class.
  * Its items have no discriminator, also when the class is a subtype of a sealed or open hierarchy.
@@ -106,7 +109,7 @@ public class KotlinxApiRenderer
         private val registry =
             DefinitionRegistry(
                 limits.maxDefinitions,
-                DescriptorEquivalence(PolymorphicDescriptors(json.json), limits.maxDepth),
+                DescriptorEquivalence(PolymorphicDescriptors(json.json), limits.maxDepth, limits.maxDefinitions),
             )
         private val defaultValues = DefaultValues(json.json, limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
@@ -193,10 +196,8 @@ public class KotlinxApiRenderer
                 names.entries
                     .filter { (name, documentName) -> name != documentName }
                     .associate { (name, documentName) -> SCHEMA_REF_PREFIX + name to SCHEMA_REF_PREFIX + documentName }
-            val renamed = root["paths"]?.takeIf { refs.isNotEmpty() }?.let { mapOf("paths" to it.withRenamedRefs(refs)) }
-            return JsonObject(
-                root + renamed.orEmpty() + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))),
-            )
+            val renamed = if (refs.isEmpty()) root else root.withRenamedOperationRefs(refs)
+            return JsonObject(renamed + ("components" to JsonObject(components + ("schemas" to JsonObject(written)))))
         }
 
         private fun objectSerializerOf(obj: Any): KSerializer<Any>? {

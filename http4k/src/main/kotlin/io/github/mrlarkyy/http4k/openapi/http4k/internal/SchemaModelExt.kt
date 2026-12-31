@@ -29,6 +29,17 @@ internal fun SchemaModel.renamed(refName: (String) -> String): SchemaModel =
 
 private fun SchemaModel.Property.renamed(refName: (String) -> String): SchemaModel.Property = copy(schema = schema.renamed(refName))
 
+/** This document with every `$ref` of the schemas in its paths and webhooks replaced as [refs] says. */
+internal fun JsonObject.withRenamedOperationRefs(refs: Map<String, String>): JsonObject {
+    val renamed =
+        listOf("paths", "webhooks").mapNotNull { section ->
+            val items = this[section] as? JsonObject ?: return@mapNotNull null
+            // By entry, as a webhook may be called like one of the keys that are treated specially below.
+            section to JsonObject(items.mapValues { (_, item) -> item.withRenamedRefs(refs) })
+        }
+    return JsonObject(this + renamed)
+}
+
 /**
  * This document node with every `$ref` under a `schema` key replaced as [refs] says. Examples are data and stay as
  * they are.
