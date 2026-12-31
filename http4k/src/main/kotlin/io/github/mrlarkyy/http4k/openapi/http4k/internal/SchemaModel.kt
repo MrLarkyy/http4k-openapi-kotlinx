@@ -3,7 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Schema of one definition, free of http4k and kotlinx.serialization types and of the OpenAPI version of the document.
+ * Schema of one definition, free of http4k types, of serial descriptors and of the OpenAPI version of the document.
  */
 internal sealed interface SchemaModel {
     /** The use of a [schema] as a property, list item or map value, which may also be `null` when [nullable]. */
