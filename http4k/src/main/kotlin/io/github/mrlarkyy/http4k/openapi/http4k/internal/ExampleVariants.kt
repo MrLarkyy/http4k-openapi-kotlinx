@@ -41,7 +41,7 @@ internal class ExampleVariants(
             type.kind == StructureKind.MAP && value is JsonObject -> ofMap(type, value, depth)
             type.kind is PolymorphicKind && value is JsonObject -> ofSubclass(type, value, depth)
             value is JsonObject -> ofObject(type, value, depth)
-            value is JsonPrimitive -> listOfNotNull(ofPrimitive(type, value))
+            value is JsonPrimitive -> listOfNotNull(ofPrimitive(type, value), sameShape(type, value))
             else -> emptyList()
         }
     }
@@ -56,8 +56,17 @@ internal class ExampleVariants(
 
         fun changed(item: JsonElement): JsonElement = of(items, item, depth + 1).firstOrNull() ?: item
 
-        val grown = JsonArray(listOf(changed(value.first())) + value + changed(value.last()))
-        return listOf(grown, JsonArray(emptyList()))
+        val head = changed(value.first())
+        // A single item is changed once and takes a small sample as the other end: changing or repeating it for both
+        // ends would double the work, or the size, with every level of nesting.
+        val only = value.singleOrNull()
+        val tail =
+            when (only) {
+                null -> changed(value.last())
+                is JsonPrimitive -> head
+                else -> sample(items.nonNullOriginal, 0) ?: only
+            }
+        return listOf(JsonArray(listOf(head) + value + tail), JsonArray(emptyList()))
     }
 
     private fun ofMap(
@@ -76,7 +85,8 @@ internal class ExampleVariants(
         value.forEach { (key, entry) -> grown[key] = of(values, entry, depth + 1).firstOrNull() ?: entry }
         val first = value.keys.first()
         val added = ofPrimitive(keys, JsonPrimitive(first))?.content
-        if (added != null && added !in grown) grown[added] = grown.getValue(first)
+        // The unchanged entry: repeating the changed one would double the size with every level of nesting.
+        if (added != null && added !in grown) grown[added] = value.getValue(first)
         return listOf(JsonObject(grown), JsonObject(emptyMap()))
     }
 
@@ -132,6 +142,32 @@ internal class ExampleVariants(
             PrimitiveKind.BOOLEAN -> value.booleanOrNull?.let { JsonPrimitive(!it) }
             SerialKind.ENUM -> otherEntry(type, value.content)
             else -> incremented(value.content)
+        }
+
+    // Another value of the same length and kind of characters, for a constructor that checks the shape.
+    private fun sameShape(
+        type: SerialDescriptor,
+        value: JsonPrimitive,
+    ): JsonPrimitive? {
+        if (type.kind == PrimitiveKind.BOOLEAN || type.kind == PrimitiveKind.CHAR || type.kind == SerialKind.ENUM) {
+            return null
+        }
+        val rotated = String(CharArray(value.content.length) { rotate(value.content[it]) })
+        return when {
+            rotated == value.content -> null
+            type.kind == PrimitiveKind.STRING -> JsonPrimitive(rotated)
+            else -> rotated.toLongOrNull()?.let(::JsonPrimitive) ?: rotated.toDoubleOrNull()?.let(::JsonPrimitive)
+        }
+    }
+
+    // Nine becomes one, so that a number gets no leading zero.
+    private fun rotate(char: Char): Char =
+        when (char) {
+            'z' -> 'a'
+            'Z' -> 'A'
+            '9' -> '1'
+            in 'a'..'y', in 'A'..'Y', in '0'..'8' -> char + 1
+            else -> char
         }
 
     private fun otherEntry(

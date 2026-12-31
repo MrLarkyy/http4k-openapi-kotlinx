@@ -5,14 +5,16 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Reads the default values of optional properties, which descriptors do not carry, from an example: the example is
  * encoded, the optional keys of one object are removed, and decoding the result shows what the constructor fills in.
  *
  * A second decoding, after the clock has moved and with the required values of that object changed (nested objects,
- * lists and maps included), drops every value that is not a constant.
+ * lists and maps included), and further ones with other optional values given, drop every value that is not a constant.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DefaultValues(
@@ -29,17 +31,22 @@ internal class DefaultValues(
             explicitNulls = true
         }
 
+    /** The JSON of [example] that [probe] reads, or null when its serializer rejects it or writes no object. */
+    fun <T> encode(
+        serializer: KSerializer<T>,
+        example: T,
+    ): JsonObject? = attempt { json.encodeToJsonElement(serializer, example) } as? JsonObject
+
     /**
-     * The defaults of the definitions of [schema] that occur in [example], by schema name and property. A definition
-     * that does not occur or cannot be decoded without its optional keys is absent, so another example may still tell;
-     * a property without a usable default is absent from its definition.
+     * The defaults of the definitions of [schema] that occur in the [encoded] example, by schema name and property. A
+     * definition that does not occur or cannot be decoded without its optional keys is absent, so another example may
+     * still tell; a property without a usable default is absent from its definition.
      */
     fun <T> probe(
         serializer: KSerializer<T>,
-        example: T,
+        encoded: JsonObject,
         schema: WalkedSchema,
     ): Map<String, Map<String, JsonElement>> {
-        val encoded = attempt { json.encodeToJsonElement(serializer, example) } as? JsonObject ?: return emptyMap()
         val occurrences = LinkedHashMap<String, Occurrence>()
         find(schema, schema.root, encoded, emptyList(), occurrences)
         val probe = Probe(serializer, encoded)
@@ -156,36 +163,104 @@ internal class DefaultValues(
             occurrence: Occurrence,
             first: JsonObject,
         ): Map<String, JsonElement>? {
-            val changes = changes(occurrence)
+            val changes = changes(occurrence, occurrence.value, optional = false)
             val allChanged = decode(occurrence, JsonObject(occurrence.stripped + changes.mapValues { it.value.first() }))
+            var fixed = emptyList<JsonElement>()
             val others =
                 if (allChanged != null) {
                     listOf(allChanged)
                 } else {
                     // Some value cannot change, for example because the constructor checks it.
-                    listOfNotNull(decode(occurrence, occurrence.stripped)) +
-                        changes.flatMap { (key, values) ->
+                    val single =
+                        changes.mapValues { (key, values) ->
                             values.mapNotNull { decode(occurrence, JsonObject(occurrence.stripped + (key to it))) }
                         }
+                    fixed = single.filterValues { it.isEmpty() }.keys.map(occurrence.value::getValue)
+                    listOfNotNull(decode(occurrence, occurrence.stripped)) + single.values.flatten()
                 }
             if (others.isEmpty()) return null
+            val variations = variations(occurrence, changes(occurrence, first, optional = true))
             val defaults = LinkedHashMap<String, JsonElement>()
             for (name in occurrence.definition.optionalElements) {
                 val value = first[name] ?: continue
-                if (others.all { it[name] == value } && value.toString().length <= MAX_DEFAULT_LENGTH) defaults[name] = value
+                val constant =
+                    others.all { it[name] == value } &&
+                        variations.all { (supplied, result) -> name in supplied || result[name] == value } &&
+                        // A value that could not be changed may be where this one was copied from.
+                        fixed.none { holds(it, value) }
+                if (constant && value.toString().length <= MAX_DEFAULT_LENGTH) defaults[name] = value
             }
             return defaults
         }
+
+        /**
+         * Decodings that are given other values for some optional elements, so that a default read from one of them
+         * differs, each with the names that were given. Every two elements are apart in one of the groups, which keeps
+         * the number of decodings logarithmic unless the constructor rejects a group.
+         */
+        private fun variations(
+            occurrence: Occurrence,
+            changes: Map<String, List<JsonElement>>,
+        ): List<Pair<Set<String>, JsonObject>> {
+            val names = changes.keys.toList()
+            if (names.isEmpty()) return emptyList()
+            val bits = maxOf(1, Int.SIZE_BITS - (names.size - 1).countLeadingZeroBits())
+            val groups =
+                (0 until bits)
+                    .flatMap { bit -> (0..1).map { side -> names.filterIndexed { i, _ -> (i shr bit) and 1 == side } } }
+                    .filter { it.isNotEmpty() }
+            val grouped =
+                groups.map { group ->
+                    val given = group.associateWith { changes.getValue(it).first() }
+                    decode(occurrence, JsonObject(occurrence.stripped + given))?.let { group.toSet() to it }
+                }
+            if (grouped.all { it != null }) return grouped.filterNotNull()
+            return names.mapNotNull { name ->
+                changes
+                    .getValue(name)
+                    .firstNotNullOfOrNull { decode(occurrence, JsonObject(occurrence.stripped + (name to it))) }
+                    ?.let { setOf(name) to it }
+            }
+        }
     }
 
-    /** Other values for the required elements of [occurrence], which a default could be read from. */
-    private fun changes(occurrence: Occurrence): Map<String, List<JsonElement>> {
+    // Whether [value] is [source] or a part of it, such as an item, a property or a piece of a string.
+    private fun holds(
+        source: JsonElement,
+        value: JsonElement,
+    ): Boolean {
+        if (source == value) return true
+        return when (source) {
+            is JsonObject -> {
+                source.values.any { holds(it, value) }
+            }
+
+            is JsonArray -> {
+                source.any { holds(it, value) }
+            }
+
+            is JsonPrimitive -> {
+                source.isString &&
+                    value is JsonPrimitive &&
+                    value !is JsonNull &&
+                    value.content.isNotEmpty() &&
+                    value.content in source.content
+            }
+        }
+    }
+
+    /** Other values for the required or the [optional] elements of [occurrence], as they are in [values]. */
+    private fun changes(
+        occurrence: Occurrence,
+        values: JsonObject,
+        optional: Boolean,
+    ): Map<String, List<JsonElement>> {
         val descriptor = occurrence.definition.descriptor
         val changes = LinkedHashMap<String, List<JsonElement>>()
         for (index in 0 until descriptor.elementsCount) {
-            if (descriptor.isElementOptional(index)) continue
+            if (descriptor.isElementOptional(index) != optional) continue
             val name = descriptor.getElementName(index)
-            val value = occurrence.value[name] ?: continue
+            val value = values[name] ?: continue
             val others = variants.of(descriptor.getElementDescriptor(index), value)
             if (others.isNotEmpty()) changes[name] = others
         }
@@ -227,6 +302,10 @@ internal class DefaultValues(
         try {
             block()
         } catch (ignored: RuntimeException) {
+            null
+        } catch (ignored: NotImplementedError) {
+            null
+        } catch (ignored: AssertionError) {
             null
         }
 

@@ -386,6 +386,15 @@
           "200": {
             "content": {
               "application/json": {
+                "example": [
+                  {
+                    "name": "pen",
+                    "quantity": 2
+                  },
+                  {
+                    "name": "ink"
+                  }
+                ],
                 "schema": {
                   "items": {
                     "$ref": "#/components/schemas/Item"

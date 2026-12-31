@@ -8,11 +8,17 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import org.http4k.format.ConfigurableKotlinxSerialization
+import org.http4k.format.KotlinxSerialization
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class DefaultValuesTest {
+    private companion object {
+        val constructed = AtomicInteger()
+    }
+
     @Serializable
     enum class Size { SMALL, LARGE }
 
@@ -62,6 +68,45 @@ class DefaultValuesTest {
             require(code == "ok") { "bad code" }
         }
     }
+
+    @Serializable
+    data class Page(
+        val size: Int = 20,
+        val limit: Int = size,
+        val sort: String = "id",
+    )
+
+    @Serializable
+    data class Taxed(
+        val country: String,
+        val rate: Int = if (country == "CZ") 21 else 0,
+    )
+
+    @Serializable
+    data class Unfinished(
+        val code: String,
+        val fixed: Int = 7,
+    ) {
+        init {
+            if (code != "ok") TODO()
+        }
+    }
+
+    @Serializable
+    data class Rejecting(
+        val name: String = "",
+    ) {
+        init {
+            constructed.incrementAndGet()
+            require(name.isNotEmpty()) { "name is empty" }
+        }
+    }
+
+    @Serializable
+    data class Chain(
+        val next: List<Chain>,
+        val mark: Int = 1,
+    )
 
     @Serializable
     data class Strict(
@@ -236,6 +281,62 @@ class DefaultValuesTest {
         val schemas = definitions(KotlinxApiRenderer(), Checked("ok"))
 
         assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Checked", "fixed"))
+        assertEquals(parse("""{"type":"string"}"""), property(schemas, "Checked", "copy"))
+    }
+
+    @Test
+    fun `a default copied from another optional property is left out`() {
+        val schemas = definitions(KotlinxApiRenderer(), Page())
+
+        assertEquals(parse("""{"type":"integer","format":"int32","default":20}"""), property(schemas, "Page", "size"))
+        assertEquals(parse("""{"type":"integer","format":"int32"}"""), property(schemas, "Page", "limit"))
+        assertEquals(parse("""{"type":"string","default":"id"}"""), property(schemas, "Page", "sort"))
+    }
+
+    @Test
+    fun `a default that two examples disagree on is left out whatever the order`() {
+        for (examples in listOf(listOf(Taxed("CZ"), Taxed("US")), listOf(Taxed("US"), Taxed("CZ")))) {
+            val renderer = KotlinxApiRenderer()
+            examples.forEach { definitions(renderer, it) }
+            val schemas = definitions(renderer, examples.first())
+
+            assertEquals(parse("""{"type":"integer","format":"int32"}"""), property(schemas, "Taxed", "rate"))
+        }
+    }
+
+    @Test
+    fun `a constructor with a TODO for other values still renders the constant defaults`() {
+        val schemas = definitions(KotlinxApiRenderer(), Unfinished("ok"))
+
+        assertEquals(parse("""{"type":"integer","format":"int32","default":7}"""), property(schemas, "Unfinished", "fixed"))
+    }
+
+    @Test
+    fun `an example is not decoded again for a second document`() {
+        val renderer = KotlinxApiRenderer()
+        val example = Rejecting("a")
+        definitions(renderer, example)
+        val afterFirst = constructed.get()
+
+        definitions(renderer, example)
+
+        assertEquals(afterFirst, constructed.get())
+    }
+
+    @Test
+    fun `a default inside the items of a root list body is found`() {
+        val schemas = definitions(KotlinxApiRenderer(), listOf(Child("1", "manual")))
+
+        assertEquals(parse("""{"type":"string","default":"auto"}"""), property(schemas, "Child", "mode"))
+    }
+
+    @Test
+    fun `a deeply nested example of single item lists is read in reasonable time`() {
+        val example = (1..40).fold(Chain(emptyList())) { child, _ -> Chain(listOf(child)) }
+
+        val schemas = definitions(KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(maxDepth = 100)), example)
+
+        assertEquals(parse("""{"type":"integer","format":"int32","default":1}"""), property(schemas, "Chain", "mark"))
     }
 
     @Test

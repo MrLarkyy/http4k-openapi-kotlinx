@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SchemaModelExtTest {
-    // The lowest supported http4k has no webhooks, so no contract can produce this document there.
+    // The lowest supported http4k leaves webhook body schemas out of components, so no contract can produce this there.
     @Test
     fun `renamed references are followed in webhooks as in paths`() {
         val document = Json.parseToJsonElement(document("#/components/schemas/Box-2")).jsonObject

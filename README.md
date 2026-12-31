@@ -53,11 +53,13 @@ defined once. `required` lists the properties in declaration order.
 - A property with a default is not `required`, and neither is a nullable one when the `Json` has
   `explicitNulls = false`.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
-  without the optional properties, whatever `encodeDefaults` says, so the constructors of your classes run. There is no
-  `default` when the class does not occur in any example, when decoding fails, when the value is longer than 4096
-  characters of JSON or when it is not constant (random, clock, copied from another property, or different in two
-  classes that share one schema). A default read from the
-  environment or the current date is written as it was at that moment.
+  without the optional properties, whatever `encodeDefaults` says, so the constructors of your classes run.
+- There is no `default` when the class does not occur in any example, when decoding fails, when the value is longer
+  than 4096 characters of JSON or when it is not constant: random, clock, copied from another property, or different in
+  two examples or two classes that share one schema. There is none either when it equals, or is part of, a required
+  value that the constructor does not let change. At most 16 different examples of one class are read.
+- What the examples cannot show passes as constant and is written as it was at that moment: a condition on a value that
+  no example has, random values with few outcomes, a coarse clock such as the current date, or the environment.
 - Sealed and open polymorphic properties are a `oneOf` with a `discriminator` and its `mapping`, one schema
   `<Base>_<Subclass>` per concrete subclass, which adds the discriminator property to the subclass schema. The
   discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses
@@ -66,20 +68,27 @@ defined once. `required` lists the properties in declaration order.
   The same holds for a list, set or array body: a `List<Payment>` example that holds only `Cash` values is an array of
   `Cash` without a discriminator, because http4k hands the renderer the objects and not the declared type.
 - Instantiations of one generic class are separate schemas: `Box` when the document has one, otherwise each named after
-  its element types, such as `Box_Int` and `Box_String`, with a digest where those are equal. A name you give as
-  definition id stays.
+  its element types, such as `Box_Int` and `Box_String`, with a digest where those are equal.
+- A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
+  called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
+  keep their names.
 - A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
+- On http4k 6.0.0.0 the schemas of webhook bodies are missing from `components/schemas`, although the bodies refer to
+  them. http4k itself leaves them out, also without this renderer.
 
-Everything else throws an `IllegalArgumentException` that names the path to the property: maps with other keys,
-`JsonElement` types, value classes (as a property, item or example) and contextual serializers. These are planned. So
-does a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
-named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`. A `Json` with a naming
-strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas that would get one name throw an
-`IllegalStateException` instead of overwriting each other when at least one of them comes from this renderer, also if
-the other was rendered by http4k. Two different schemas that http4k rendered alone keep http4k's behaviour (the last
-one wins).
+Everything else throws an `IllegalArgumentException` that names the path to the property:
+
+- maps with other keys, `JsonElement` types, value classes (as a property, item or example) and contextual serializers,
+  all of which are planned;
+- a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
+  named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
+
+A `Json` with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected too. Two different schemas
+that would get one name throw an `IllegalStateException` instead of overwriting each other when at least one of them
+comes from this renderer, also if the other was rendered by http4k. Two different schemas that http4k rendered alone
+keep http4k's behaviour (the last one wins).
 
 Use one `KotlinxApiRenderer` per contract: the instance remembers the schema names it has handed out.
 

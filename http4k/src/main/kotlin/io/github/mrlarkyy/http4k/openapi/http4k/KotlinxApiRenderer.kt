@@ -73,8 +73,12 @@ import java.util.concurrent.ConcurrentHashMap
  * the constructors and serializers of your classes. A property gets no `default` (and stays optional) when its class
  * does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON, or when it
  * differs between two decodings, such as a random number, the clock or a copy of another property, or differs between
- * two classes that share one schema. A default read from
- * the environment or the current date ends up in the document as it was at that moment.
+ * two examples or two classes that share one schema. It gets none either when it is equal to, or part of, a required
+ * value that the constructor does not let change. At most 16 different examples of one class are read.
+ *
+ * What the examples cannot show passes as constant: a condition on a value that no example has, random values with few
+ * outcomes, a coarse clock such as the current date, or the environment. Such a default ends up in the document as it
+ * was at that moment.
  *
  * Everything else fails with an [IllegalArgumentException] that names
  * the path to the property: maps with other keys, `JsonElement` types, value classes (as
@@ -115,9 +119,10 @@ public class KotlinxApiRenderer
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
-        // The document names whose defaults the examples of a class have told. Every class is asked, because classes
-        // with one schema name may have different defaults.
-        private val probed = ConcurrentHashMap<Class<*>, MutableSet<String>>()
+        // What the examples of a class told about defaults, by their JSON, so that each is read once, also when it told
+        // nothing. Every class is asked, because classes with one schema name may have different defaults.
+        private val probed =
+            ConcurrentHashMap<Class<*>, ConcurrentHashMap<JsonObject, Map<String, Map<String, JsonElement>>>>()
 
         init {
             require(json.json.configuration.namingStrategy == null) {
@@ -239,25 +244,26 @@ public class KotlinxApiRenderer
             return factory.create(node(schemaRef(names.getValue(schema.root))), definitions)
         }
 
-        /** Reads defaults from [obj] while a definition of [schema] with optional properties lacks one of its class. */
+        /** Registers the defaults that [obj] tells about the definitions of [schema] under their [documentName]. */
         private fun resolveDefaults(
             obj: Any,
             schema: WalkedSchema,
             documentName: (String) -> String,
         ) {
-            val told = probed.computeIfAbsent(obj.javaClass) { ConcurrentHashMap.newKeySet() }
-            val unresolved =
-                schema.definitions.any { (name, definition) ->
-                    definition.optionalElements.isNotEmpty() && documentName(name) !in told
-                }
-            if (!unresolved) return
+            if (schema.definitions.values.all { it.optionalElements.isEmpty() }) return
             val serializer = objectSerializerOf(obj) ?: return
-            defaultValues.probe(serializer, obj, schema).forEach { (name, defaults) ->
-                val documentName = documentName(name)
-                if (documentName !in told) {
-                    registry.registerDefaults(documentName, defaults)
-                    told.add(documentName)
+            val encoded = defaultValues.encode(serializer, obj) ?: return
+            val known = probed.computeIfAbsent(obj.javaClass) { ConcurrentHashMap() }
+            val defaults =
+                known[encoded] ?: run {
+                    if (known.size >= MAX_EXAMPLES_PER_CLASS) return
+                    defaultValues.probe(serializer, encoded, schema).also { known[encoded] = it }
                 }
-            }
+            defaults.forEach { (name, values) -> registry.registerDefaults(documentName(name), values) }
+        }
+
+        private companion object {
+            // Bounds the work and the cache. Which further examples would be left unread depends on the route order.
+            const val MAX_EXAMPLES_PER_CLASS = 16
         }
     }

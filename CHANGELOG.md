@@ -8,19 +8,23 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
-  response examples from their kotlinx.serialization descriptors. It supports classes and objects with primitive (with
-  `format`), enum, nested class (as `$ref`) and sealed or open polymorphic (`oneOf` with a `discriminator`) properties, nullable ones in the form of the document's OpenAPI version,
-  and leaves optional properties out of `required`, writing their constant default values, read from the body's
-  example, as `default`; lists and sets are `array`s, maps with primitive or enum keys `object`s with
-  `additionalProperties`, recursive types refer to their own schema, and `SchemaLimits` (a new constructor argument)
-  bounds nesting and the number of schemas; instantiations of a generic class get their own schemas, named after their
-  element types when there are several, and a list, set or array of one class as a body example is an `array` of its
-  schema, named after the serial name, without a discriminator also when that class is a subtype of a sealed or open
-  hierarchy; other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described
-  (no registered subclasses, array polymorphism) fail with an `IllegalArgumentException` naming the path to the
-  property, a `Json` with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected, and two different schemas with one name fail with an `IllegalStateException` when at
-  least one of them comes from this renderer (two that http4k rendered keep http4k's behaviour). Examples
-  without a class or object descriptor, such as JSON elements, are rendered by http4k. Use one renderer per contract.
+  response examples from their kotlinx.serialization descriptors. Use one renderer per contract.
+  - Classes and objects with primitive (with `format`), enum, nested class (as `$ref`) and sealed or open polymorphic
+    (`oneOf` with a `discriminator`) properties, nullable ones in the form of the document's OpenAPI version.
+  - Lists and sets as `array`s, maps with primitive or enum keys as `object`s with `additionalProperties`, recursive
+    types referring to their own schema.
+  - Optional properties are not `required`; their constant default values, read from the body's example, are written as
+    `default`.
+  - Instantiations of a generic class get their own schemas, named after their element types when there are several.
+  - A list, set or array of one class as a body example is an `array` of its schema, without a discriminator also when
+    that class is a subtype of a sealed or open hierarchy.
+  - Types that refer back to a type renamed by a definition id are called `<id>_<Name>`.
+  - `SchemaLimits` (a constructor argument) bounds nesting and the number of schemas.
+  - Other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described fail with
+    an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
+    `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.
+  - Two different schemas with one name fail with an `IllegalStateException` when at least one of them comes from this
+    renderer. Examples without a class or object descriptor, such as JSON elements, are rendered by http4k.
 - Gradle build skeleton with the `core` and `http4k` library modules and a `tests` module, published as
   `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx` (0.1.0-SNAPSHOT).
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
