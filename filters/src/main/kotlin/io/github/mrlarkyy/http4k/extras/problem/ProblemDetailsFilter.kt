@@ -22,8 +22,8 @@ import org.http4k.lens.LensFailure
  * - A failed form field is the client's when the request has a form of that kind: `application/x-www-form-urlencoded`,
  *   or any `multipart` type for a multipart form. A field missing in the form of an upstream response is therefore also
  *   answered with 400 while such a request is served. A form lens that accepts a request without that content type
- *   (`ContentNegotiation.None` or `NonStrict`) gives a 500 for it; the default form lenses answer 415 before they read
- *   a field.
+ *   (`ContentNegotiation.None` or `NonStrict`) gives a 500 for it. For a wrong or missing content type, the default
+ *   `Body.webForm` lens answers 415 and the default `Body.multipartForm` lens answers 400.
  * - A failed path lens and a failed lens on any [Request], also one the handler built itself, are always the client's.
  *
  * A filter between this one and the handler that changes the content type of the request turns the client's 415, or
