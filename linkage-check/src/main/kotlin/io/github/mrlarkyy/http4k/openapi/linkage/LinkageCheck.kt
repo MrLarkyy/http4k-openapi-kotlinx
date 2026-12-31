@@ -23,7 +23,8 @@ import java.lang.reflect.Modifier
  * not reported, and the JVM does not reject the access either. A member that changes between static and
  * instance, or an owner that changes between class and interface, keeping name and descriptor, is not detected,
  * nor are two unrelated interface defaults for one method. A protected instance method called through a
- * receiver typed as the base class is reported only as the `VerifyError` of the calling class, not as a member.
+ * receiver typed as the base class is reported only as the `VerifyError` of the calling class, not as a member,
+ * and is not reported when the calling class is abstract or an interface.
  */
 object LinkageCheck {
     private const val ASM_API = Opcodes.ASM9

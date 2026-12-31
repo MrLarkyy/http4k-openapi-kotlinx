@@ -6,7 +6,8 @@ import org.objectweb.asm.ClassReader
 object LinkageScan {
     /**
      * The missing, inaccessible and unimplemented members of [classes] for owners starting with one of
-     * [ownerPrefixes], one sorted line each that names [entry], the referring class and the problem.
+     * [ownerPrefixes], as sorted entries that each name [entry], the referring class and the problem. An entry
+     * that carries a JVM error, such as a `VerifyError` or an `IllegalAccessError`, can span several lines.
      */
     fun problems(
         classes: List<ByteArray>,
