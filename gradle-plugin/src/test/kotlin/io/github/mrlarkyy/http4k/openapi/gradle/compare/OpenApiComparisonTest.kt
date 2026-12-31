@@ -303,6 +303,19 @@ class OpenApiComparisonTest {
 
     private val node = """{"properties":{"next":{"${'$'}ref":"#/components/schemas/Node"}},"type":"object"}"""
 
+    private val otherKey = """"B":{"${'$'}id":"https://a.invalid/b","${'$'}anchor":"Key","type":"string"}"""
+
+    /** Schema `A` with the [id] refers to its own anchor `Key` of the [type]; `B` has another `Key`. */
+    private fun identified(
+        id: String,
+        type: String,
+    ): String =
+        ""","components":{"schemas":{"A":{"${'$'}id":"$id","properties":{
+            "key":{"${'$'}anchor":"Key","type":"$type"},"same":{"${'$'}ref":"#Key"}}},$otherKey}}"""
+
+    /** Schema `A` without an id has the anchor `Key` of the [type]; `B` has another `Key`. */
+    private fun anchored(type: String): String = ""","components":{"schemas":{"A":{"${'$'}anchor":"Key","type":"$type"},$otherKey}}"""
+
     private val references =
         listOf(
             Row(
@@ -329,6 +342,24 @@ class OpenApiComparisonTest {
                 ok("""{${json("""{"${'$'}ref":"#"}""")}}""") + ""","info":{"version":"1"}""",
                 ok("""{${json("""{"${'$'}ref":"#"}""")}}""") + ""","info":{"version":"2"}""",
                 emptyList(),
+            ),
+            Row(
+                "a changed target of an anchor that two schemas with an id declare",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("https://a.invalid/a", "integer"),
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("https://a.invalid/a", "number"),
+                listOf("B #/components/schemas/A/properties/key/type", "B #Key in https://a.invalid/a/type"),
+            ),
+            Row(
+                "an unchanged anchor of a schema with a percent-encoded id",
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("a%20b", "integer"),
+                ok("""{${json("""{"${'$'}ref":"#/components/schemas/A"}""")}}""") + identified("a%20b", "integer"),
+                emptyList(),
+            ),
+            Row(
+                "a changed target of an anchor outside the schemas with an id",
+                ok("""{${json("""{"${'$'}ref":"#Key"}""")}}""") + anchored("integer"),
+                ok("""{${json("""{"${'$'}ref":"#Key"}""")}}""") + anchored("number"),
+                listOf("B #Key/type"),
             ),
             Row(
                 "another external parameter",

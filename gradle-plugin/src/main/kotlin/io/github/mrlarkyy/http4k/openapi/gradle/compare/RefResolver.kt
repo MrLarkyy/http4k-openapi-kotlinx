@@ -7,7 +7,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.gradle.api.GradleException
 import java.net.URLDecoder
 
-/** Follows the `$ref`s within one document. Any other reference is never opened. */
+/**
+ * Follows the `$ref`s within one document, whose anchors [AnchorScopes] made unique. Any other reference is never opened.
+ */
 internal class RefResolver(
     private val root: JsonObject,
     /** Which document this is, for error messages. */
@@ -39,7 +41,7 @@ internal class RefResolver(
                         found[name] = element.takeUnless { name in found }
                     }
                     for ((key, value) in element) {
-                        if (key !in DATA_KEYWORDS && !key.startsWith("x-")) pending.add(value to (key in NAME_MAPS))
+                        if (!holdsData(key)) pending.add(value to (key in NAME_MAPS))
                     }
                 }
             }
@@ -125,15 +127,19 @@ internal class RefResolver(
             "Cannot compare the OpenAPI documents: \$ref '${ref.take(MAX_QUOTED)}' in the $document document $reason",
         )
 
-    private companion object {
+    internal companion object {
         private const val MAX_QUOTED = 200
 
-        private val ANCHOR_KEYWORDS = listOf("\$anchor", "\$dynamicAnchor")
+        val ANCHOR_KEYWORDS: List<String> = listOf("\$anchor", "\$dynamicAnchor")
 
         /** Members that hold values, or for `links` no schema at all. */
         private val DATA_KEYWORDS = setOf("example", "examples", "default", "enum", "const", "links")
 
-        private val NAME_MAPS =
+        /** Whether nothing below the member [key] is a schema of the document. */
+        fun holdsData(key: String): Boolean = key in DATA_KEYWORDS || key.startsWith("x-")
+
+        /** Members whose value maps names, not keywords, to schemas or other objects. */
+        val NAME_MAPS: Set<String> =
             setOf(
                 "properties",
                 "patternProperties",

@@ -4,9 +4,12 @@ import kotlinx.serialization.json.JsonObject
 
 /** Compares a baseline and a current OpenAPI document, from the view of a client written against the baseline. */
 internal class OpenApiComparison(
-    private val baseline: JsonObject,
-    private val current: JsonObject,
+    baseline: JsonObject,
+    current: JsonObject,
 ) {
+    private val baseline = AnchorScopes.qualified(baseline)
+    private val current = AnchorScopes.qualified(current)
+
     /** The changes, ordered by their place in the documents. Paths are matched by their exact template. */
     fun compare(): List<Change> {
         val collector = ChangeCollector(DocumentSide(baseline, "baseline"), DocumentSide(current, "current"))
