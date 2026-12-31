@@ -22,18 +22,22 @@ class OrderApiTest {
         path: String,
         key: String,
         body: String = "",
+        requestId: String = "request-1",
     ) = api(
         Request(POST, path)
             .header("Idempotency-Key", key)
             .header("content-type", "application/json")
+            .header("X-Request-Id", requestId)
             .body(body),
     )
 
     @Test
     fun `creating an order twice with one key creates it once and repeats the response`() {
-        val first = post("/orders", "k-1", NEW_ORDER)
-        val second = post("/orders", "k-1", NEW_ORDER)
+        val first = post("/orders", "k-1", NEW_ORDER, requestId = "first-attempt")
+        val second = post("/orders", "k-1", NEW_ORDER, requestId = "second-attempt")
 
+        assertEquals("first-attempt", first.header("X-Request-Id"))
+        assertEquals("second-attempt", second.header("X-Request-Id"))
         assertEquals(CREATED, first.status)
         assertEquals(ORDER_PATH, first.header("Location"))
         assertEquals(CREATED, second.status)
@@ -51,6 +55,16 @@ class OrderApiTest {
         assertContains(paid.bodyString(), """"amount":{"minorUnits":2500,"currency":"EUR"}""")
         assertEquals(paid.bodyString(), api(Request(GET, "$ORDER_PATH/payment")).bodyString())
         assertContains(api(Request(GET, ORDER_PATH)).bodyString(), """"status":"PAID"""")
+    }
+
+    @Test
+    fun `reading an order and its payment does not wait for its lock`() {
+        post("/orders", "k-1", NEW_ORDER)
+        post("$ORDER_PATH/payment", "k-2")
+        ports.lockedElsewhere = ports.storedOrders.keys.single()
+
+        assertEquals(OK, api(Request(GET, ORDER_PATH)).status)
+        assertEquals(OK, api(Request(GET, "$ORDER_PATH/payment")).status)
     }
 
     @Test

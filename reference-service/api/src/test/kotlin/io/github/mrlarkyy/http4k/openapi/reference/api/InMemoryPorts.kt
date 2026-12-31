@@ -32,9 +32,15 @@ class InMemoryPorts :
     /** Reading this order fails the way a corrupted row does. */
     var corrupted: OrderId? = null
 
+    /** Another transaction holds the lock of this order, so a locking load of it does not get through. */
+    var lockedElsewhere: OrderId? = null
+
     override val orders: OrderRepository =
         object : OrderRepository {
-            override fun load(id: OrderId): Order? = find(id)
+            override fun load(id: OrderId): Order? {
+                check(id != lockedElsewhere) { "The order is locked by another transaction" }
+                return find(id)
+            }
 
             override fun find(id: OrderId): Order? {
                 require(id != corrupted) { CORRUPTION_MARKER }
