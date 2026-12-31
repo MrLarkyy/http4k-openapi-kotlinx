@@ -27,6 +27,9 @@ Ports and adapters in modules of one service:
   The use cases stay here because a module of their own would hold only a few small classes.
 - `persistence` implements the database ports and depends on `domain`.
 - `messaging` connects to the message broker. It depends on `domain` and may depend on `persistence`, never the reverse.
+- `api` is the HTTP adapter. It depends on `domain` and calls its use cases, and knows no database or broker.
+- `app` wires the adapters, starts the server, the relay and the consumer, and sets up telemetry and logging. No module
+  of the service depends on it except the container tests.
 
 ## Consequences
 
