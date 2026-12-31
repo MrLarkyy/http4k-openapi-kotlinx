@@ -1,0 +1,45 @@
+{
+  "info": {
+    "title": "Items API",
+    "version": "1.0.0",
+    "description": null,
+    "summary": null,
+    "license": null
+  },
+  "tags": [],
+  "servers": [
+    {
+      "url": "/",
+      "description": null
+    }
+  ],
+  "paths": {
+    "/items": {
+      "get": {
+        "summary": "List the items",
+        "description": "Lists all items.",
+        "tags": [
+          ""
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The items.",
+            "content": null
+          }
+        },
+        "security": [],
+        "operationId": "getItems",
+        "deprecated": false,
+        "callbacks": null
+      }
+    }
+  },
+  "webhooks": null,
+  "components": {
+    "schemas": {},
+    "securitySchemes": {}
+  },
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base"
+}

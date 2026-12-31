@@ -196,6 +196,28 @@ tasks.processTestResources {
 }
 
 tasks.test {
+    // PublishedPluginTest runs the example build against the plugin as it is published. The jar and the POMs are the
+    // inputs, not the repository: the names of its snapshot files carry the time of publishing.
+    dependsOn("publishAllPublicationsToFunctionalTestRepository")
+    inputs
+        .files(tasks.named("jar"))
+        .withNormalizer(ClasspathNormalizer::class.java)
+        .withPropertyName("publishedJar")
+    inputs
+        .files(tasks.withType<GenerateMavenPom>())
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("publishedPoms")
+    val example = rootDir.resolve("samples/gradle-plugin")
+    inputs
+        .files(fileTree(example) { exclude("build/**", ".gradle/**", ".kotlin/**") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("example")
+    val repository = layout.buildDirectory.dir("functional-test-repository")
+    jvmArgumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf("-Dh4oa.example=$example", "-Dh4oa.repository=" + repository.get().asFile)
+        },
+    )
     systemProperty("h4oa.gradle.lowest", gradleLowest)
     systemProperty(
         "h4oa.kotlin",

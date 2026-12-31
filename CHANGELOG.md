@@ -47,8 +47,9 @@ and Security. Entries are written for users of the library and name every breaki
   `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx` (0.1.0-SNAPSHOT).
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
   tested against the lowest, current and newest versions.
-- Gradle plugin `io.github.mrlarkyy.http4k-openapi` (Gradle 9.0 and newer, not published yet): the `generateOpenApi`
-  task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
+- Gradle plugin `io.github.mrlarkyy.http4k-openapi` (artifact `http4k-openapi-gradle-plugin`, Gradle 9.0 and newer, not
+  published yet) with a usage guide in the README and an example build under `samples/gradle-plugin`: the
+  `generateOpenApi` task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
   The function runs in a separate JVM on the project's runtime classpath and in the project directory. The task is
   cacheable; declare files that the function reads as inputs of the task (`inputs.file`).
 - The plugin's `checkOpenApi` task, run by `check`: it compares the generated document with the approved one in
@@ -57,7 +58,7 @@ and Security. Entries are written for users of the library and name every breaki
   property or a new required request property. A removed request property counts because a strict server rejects it and
   a lenient one drops it; accept it by updating the baseline. Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
-  or `anyOf`, any change of the document outside `info` fails until the baseline is updated. The comparison runs in a
+  or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document outside `info` fails until the baseline is updated. The comparison runs in a
   separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or oversized baseline, or one that needs
   more than that, fails the task; nothing is read from the network. Every difference from the baseline, with its JSON
   pointer and whether it is breaking, not compared or compatible, is written to `build/reports/openapi/changes.txt`
