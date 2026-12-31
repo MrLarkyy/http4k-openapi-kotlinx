@@ -15,27 +15,6 @@ private val PARTITION = AttributeKey.stringKey("messaging.destination.partition.
 private val EVENT_TYPE = AttributeKey.stringKey("event.type")
 private val ERROR_TYPE = AttributeKey.stringKey("error.type")
 
-// keys() is deprecated in the API but has no default, so a getter still has to implement it.
-private object StoredGetter : TextMapGetter<Map<String, String>> {
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun keys(carrier: Map<String, String>): Iterable<String> = carrier.keys
-
-    override fun get(
-        carrier: Map<String, String>?,
-        key: String,
-    ): String? = carrier?.get(key)
-}
-
-private object HeaderGetter : TextMapGetter<Headers> {
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun keys(carrier: Headers): Iterable<String> = carrier.map { it.key() }
-
-    override fun get(
-        carrier: Headers?,
-        key: String,
-    ): String? = carrier?.lastHeader(key)?.value()?.decodeToString()
-}
-
 /**
  * The spans of one [topic], linked across Kafka by the `traceparent` header. Spans carry neither record keys nor
  * payloads, and of a failure only its class: messages can quote either.
@@ -113,5 +92,33 @@ internal class KafkaTracing(
         } finally {
             span.end()
         }
+    }
+
+    // keys() is deprecated in the API but has no default, so a getter still has to implement it.
+    private object StoredGetter : TextMapGetter<Map<String, String>> {
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun keys(carrier: Map<String, String>): Iterable<String> = carrier.keys
+
+        override fun get(
+            carrier: Map<String, String>?,
+            key: String,
+        ): String? = carrier?.get(key)
+    }
+
+    // Records can come from other producers. Only traceparent is read: a tracestate can hold anything, and it would
+    // be exported with the span.
+    private object HeaderGetter : TextMapGetter<Headers> {
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun keys(carrier: Headers): Iterable<String> = listOf("traceparent")
+
+        override fun get(
+            carrier: Headers?,
+            key: String,
+        ): String? =
+            carrier
+                ?.takeIf { key == "traceparent" }
+                ?.lastHeader(key)
+                ?.value()
+                ?.decodeToString()
     }
 }

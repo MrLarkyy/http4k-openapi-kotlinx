@@ -10,4 +10,8 @@ dependencies {
 
     implementation(libs.kafka.clients)
     implementation(libs.slf4j.api)
+
+    testImplementation(libs.jooq)
+    testImplementation(libs.logback.classic)
+    testImplementation(libs.opentelemetry.sdk.testing)
 }

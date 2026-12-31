@@ -46,13 +46,14 @@ internal class ServerSpanFilter(
             }
         }
 
+    // Only traceparent is read: a caller's tracestate can hold anything, and it would be exported with the span.
     private object RequestGetter : TextMapGetter<Request> {
         @Suppress("OVERRIDE_DEPRECATION")
-        override fun keys(carrier: Request): Iterable<String> = carrier.headers.map { it.first }
+        override fun keys(carrier: Request): Iterable<String> = listOf("traceparent")
 
         override fun get(
             carrier: Request?,
             key: String,
-        ): String? = carrier?.header(key)
+        ): String? = carrier?.takeIf { key == "traceparent" }?.header(key)
     }
 }

@@ -31,6 +31,7 @@ class ApiTelemetryTest {
         api(
             Request(GET, path)
                 .header("traceparent", "00-$TRACE_ID-00f067aa0ba902b7-01")
+                .header("tracestate", "user=alice@example.com")
                 .header("User-Agent", "agent-marker")
                 .header("X-Forwarded-For", "203.0.113.7"),
         )
@@ -56,6 +57,7 @@ class ApiTelemetryTest {
         val span = spans.finishedSpanItems.single()
         assertEquals("GET /orders/{orderId}", span.name)
         assertEquals(TRACE_ID, span.traceId)
+        assertEquals(emptyMap(), span.spanContext.traceState.asMap())
         assertEquals(
             mapOf(
                 "http.request.method" to "GET",
