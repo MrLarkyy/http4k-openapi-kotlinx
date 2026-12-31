@@ -69,27 +69,33 @@ public class RequestIdPropagation(
     /**
      * Runs [block] with [id] as the current id of this thread and restores the previous one afterwards.
      *
-     * @throws IllegalArgumentException if [id] is not accepted
+     * With a null [id] there is no current id inside [block], so the result of [current] can be passed on as it is.
+     *
+     * @throws IllegalArgumentException if [id] is not null and not accepted
      */
     public fun <T> withId(
-        id: String,
+        id: String?,
         block: () -> T,
     ): T {
-        require(isValid(id)) { "The request id passed to withId is not $accepted" }
+        require(id == null || isValid(id)) { "The request id passed to withId is not $accepted" }
         return bound(id, block)
     }
 
     private fun <T> bound(
-        id: String,
+        id: String?,
         block: () -> T,
     ): T {
         val previous = currentId.get()
-        currentId.set(id)
+        bind(id)
         try {
             return block()
         } finally {
-            if (previous == null) currentId.remove() else currentId.set(previous)
+            bind(previous)
         }
+    }
+
+    private fun bind(id: String?) {
+        if (id == null) currentId.remove() else currentId.set(id)
     }
 
     private fun generated(): String {

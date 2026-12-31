@@ -8,6 +8,7 @@ import org.http4k.core.Request
 import org.http4k.core.Response
 import org.http4k.core.Status
 import org.http4k.core.then
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.test.Test
@@ -121,6 +122,46 @@ class RequestIdPropagationTest {
         executor.shutdown()
 
         assertEquals("[] [hop]", response.bodyString())
+    }
+
+    @Test
+    fun `withId restores the previous id after its block returns or throws`() {
+        val seen = mutableListOf<String?>()
+
+        propagation.withId("outer") {
+            propagation.withId("inner") { seen += propagation.current() }
+            seen += propagation.current()
+            assertFailsWith<IllegalStateException> { propagation.withId("failing") { error("broken") } }
+            seen += propagation.current()
+            propagation.withId(null) { seen += propagation.current() }
+            seen += propagation.current()
+        }
+        seen += propagation.current()
+
+        assertContentEquals(listOf("inner", "outer", "outer", null, "outer", null), seen)
+    }
+
+    @Test
+    fun `a custom maximum length bounds the accepted ids`() {
+        val app = RequestIdPropagation(maxLength = 4, generate = { "gen" }).server.then(echo)
+
+        val ids = listOf("abcd", "abcde").map { app(request.header("x-request-id", it)).bodyString() }
+
+        assertContentEquals(listOf("abcd", "gen"), ids)
+    }
+
+    @Test
+    fun `a maximum length that is not positive is rejected`() {
+        val failure = assertFailsWith<IllegalArgumentException> { RequestIdPropagation(maxLength = 0) }
+
+        assertEquals("maxLength must be positive, was 0", failure.message)
+    }
+
+    @Test
+    fun `a generated id is a UUID by default`() {
+        val id = RequestIdPropagation().server.then(echo)(request).bodyString()
+
+        assertEquals(id, UUID.fromString(id).toString())
     }
 
     @Test
