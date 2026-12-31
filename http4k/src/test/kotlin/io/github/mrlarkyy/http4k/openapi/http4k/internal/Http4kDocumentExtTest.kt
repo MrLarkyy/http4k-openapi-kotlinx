@@ -22,8 +22,7 @@ class Http4kDocumentExtTest {
 
     @Test
     fun `identical example branches of a query operation become one schema`() {
-        fun document(schema: String) =
-            """{"paths":{"/a":{"query":{"requestBody":{"content":{"application/json":{"schema":$schema}}}}}}}"""
+        fun document(schema: String) = """{"paths":{"/a":{"query":{"requestBody":{"content":{"application/json":{"schema":$schema}}}}}}}"""
         val branch = """{"type":"object"}"""
 
         val repaired = Json.parseToJsonElement(document("""{"oneOf":[$branch,$branch]}""")).jsonObject.repaired()

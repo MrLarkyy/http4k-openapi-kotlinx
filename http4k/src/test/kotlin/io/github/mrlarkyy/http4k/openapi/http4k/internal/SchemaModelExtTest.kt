@@ -38,8 +38,9 @@ class SchemaModelExtTest {
     @Test
     fun `renamed references are followed in callbacks called like an example keyword`() {
         fun document(ref: String): String {
-            val item = """{"{${'$'}request.body#/url}":{"post":{"requestBody":{"content":{"application/json":""" +
-                """{"schema":{"${'$'}ref":"#/components/schemas/$ref"}}}}}}}"""
+            val item =
+                """{"{${'$'}request.body#/url}":{"post":{"requestBody":{"content":{"application/json":""" +
+                    """{"schema":{"${'$'}ref":"#/components/schemas/$ref"}}}}}}}"""
             return """{"paths":{"/a":{"post":{"callbacks":{"example":$item,"examples":$item}}}}}"""
         }
         val source = Json.parseToJsonElement(document("Box-2")).jsonObject
