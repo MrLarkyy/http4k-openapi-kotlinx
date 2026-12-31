@@ -38,6 +38,9 @@ and Security. Entries are written for users of the library and name every breaki
   - Types that refer back to a type renamed by a definition id are called `<id>_<Name>`.
   - `SchemaLimits` (a constructor argument) bounds nesting and the number of schemas.
   - Schemas of webhook bodies that http4k 6.0.0.0 leaves out of `components/schemas` are added.
+  - The `"description": null` that http4k 6.0.0.0 writes, for instance for a route without a description, is left out.
+  - Several examples of one request body or response give the schema of their type when they have the same one, and
+    otherwise an `anyOf` of their schemas, where http4k writes a `oneOf` that the examples can fail.
   - Other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described fail with
     an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
     `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.

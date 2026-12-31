@@ -294,11 +294,15 @@ Java has to spell out what Kotlin leaves implicit:
 - Only the constructs listed in [What is supported](#what-is-supported) are rendered.
 - Only the versions listed in [Supported versions](#supported-versions) are supported.
 - A body without an example gets no schema.
-- Give every route a `description`. Without one, http4k 6.0.0.0 writes `null`, which is not valid OpenAPI
-  (6.61.0.0 omits it).
+- Without `KotlinxApiRenderer`, give every route a `description`. Without one, http4k 6.0.0.0 writes `null`, which is
+  not valid OpenAPI (6.61.0.0 omits it).
 - Declare a response on every route. Without one, http4k writes `"responses": {}`, which is not valid OpenAPI.
-- Declare one example per status and per request body. Several become a `oneOf` that the examples themselves can fail,
-  also with `KotlinxApiRenderer`.
+- Without `KotlinxApiRenderer`, declare one example per status and per request body. Several become a `oneOf` that the
+  examples themselves can fail.
+- With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type.
+  Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them, nothing
+  says which status or content belongs to which type beyond that, and client generators may name such a union
+  differently than a `oneOf`. Use a sealed type when clients have to tell the types apart.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
 - Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
   with it) have these defects: an empty list in one makes rendering the document fail; on http4k 6.0.0.0 an object
