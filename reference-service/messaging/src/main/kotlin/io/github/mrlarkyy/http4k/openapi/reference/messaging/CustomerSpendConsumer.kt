@@ -83,7 +83,7 @@ public class CustomerSpendConsumer(
             try {
                 pollOnce(pause)
             } catch (e: Exception) {
-                log.warn("Consuming from {} failed, retrying after a pause", topic, e)
+                log.warn("Consuming from {} failed, retrying after a pause: {}", topic, failureTrace(e))
                 if (awaitClose()) return
             }
         }
@@ -131,7 +131,7 @@ public class CustomerSpendConsumer(
             }
         } catch (e: CommitFailedException) {
             // The partitions moved to another consumer, which reads the records again and skips the counted ones.
-            log.warn("Offsets of {} were not committed", offsets.keys, e)
+            log.warn("Offsets of {} were not committed: {}", offsets.keys, failureTrace(e))
         }
     }
 

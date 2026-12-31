@@ -7,13 +7,17 @@ import io.github.mrlarkyy.http4k.openapi.reference.persistence.DeadLetterStore
 import org.jooq.SQLDialect
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.DSL
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.sql.Connection
 import java.sql.SQLException
 import javax.sql.DataSource
 import kotlin.concurrent.thread
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 private const val ORDER = "00000000-0000-0000-0000-0000000000b1"
 private const val CUSTOMER = "00000000-0000-0000-0000-0000000000c1"
@@ -96,6 +100,35 @@ class ConsumerTest {
         // The batch counts as processed only once its offsets are committed.
         consumer.use { KafkaTestBroker.consume(it, 1) }
         closer.join()
+    }
+
+    @Test
+    fun `a failed consumption is logged without the message of the database`() {
+        send(paid(CUSTOMER, 1600))
+        val failing =
+            object : DataSource by database {
+                override fun getConnection(): Connection {
+                    // Ends run() after the warning of this record.
+                    Thread.currentThread().interrupt()
+                    throw SQLException("Key (customer_id)=($CUSTOMER) already exists")
+                }
+            }
+        val output = ByteArrayOutputStream()
+        val standardOut = System.out
+
+        consumer(topic, failing).use {
+            System.setOut(PrintStream(output, true, Charsets.UTF_8))
+            try {
+                it.run()
+            } finally {
+                System.setOut(standardOut)
+                Thread.interrupted()
+            }
+        }
+
+        val logged = output.toString(Charsets.UTF_8)
+        assertContains(logged, "java.sql.SQLException")
+        assertFalse(CUSTOMER in logged)
     }
 
     // One key, so the records share a partition and keep their order.

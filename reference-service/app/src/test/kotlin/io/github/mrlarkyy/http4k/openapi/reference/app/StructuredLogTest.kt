@@ -18,20 +18,24 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.http4k.core.Method
 import org.http4k.core.Request
+import org.http4k.core.Response
 import org.http4k.core.Status
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.sql.SQLException
 import java.time.Clock
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class StructuredLogTest {
-    // The request is rejected before a use case needs the database.
+    private var databaseFailure: Exception = IllegalStateException("No transaction is expected")
+
     private val transactor =
         object : Transactor {
-            override fun <T> inTransaction(block: (UnitOfWork) -> T): T = error("No transaction is expected")
+            override fun <T> inTransaction(block: (UnitOfWork) -> T): T = throw databaseFailure
         }
 
     private val telemetry =
@@ -60,18 +64,9 @@ class StructuredLogTest {
                 .header("Idempotency-Key", "log-test")
                 .header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
                 .body("""{"customerId":"6f1c2b9e-9a57-4d0e-8f43-2b7a1c5d9e10","lines":[]}""")
-        val output = ByteArrayOutputStream()
-        val standardOut = System.out
 
-        System.setOut(PrintStream(output, true, Charsets.UTF_8))
-        val response =
-            try {
-                api(request)
-            } finally {
-                System.setOut(standardOut)
-            }
+        val (response, logged) = logging(request)
 
-        val logged = output.toString(Charsets.UTF_8)
         val line = logged.lines().single { "request handled" in it }.let { Json.parseToJsonElement(it).jsonObject }
         val mdc = line.getValue("mdc").jsonObject
         val fields = line.getValue("kvpList").jsonArray.flatMap { it.jsonObject.entries }
@@ -84,5 +79,30 @@ class StructuredLogTest {
         )
         assertFalse("marker-" in logged)
         assertFalse("6f1c2b9e-9a57-4d0e-8f43-2b7a1c5d9e10" in logged)
+    }
+
+    @Test
+    fun `an unhandled failure is logged without the messages of its causes`() {
+        val row = SQLException("Key (customer_id)=(marker-customer) already exists")
+        databaseFailure = IllegalStateException("cannot store the order of marker-customer", row)
+
+        val (response, logged) = logging(Request(Method.GET, "/orders/00000000-0000-0000-0000-000000000001"))
+
+        assertEquals(Status.INTERNAL_SERVER_ERROR, response.status)
+        assertContains(logged, "java.sql.SQLException")
+        assertFalse("marker-customer" in logged)
+    }
+
+    private fun logging(request: Request): Pair<Response, String> {
+        val output = ByteArrayOutputStream()
+        val standardOut = System.out
+        System.setOut(PrintStream(output, true, Charsets.UTF_8))
+        val response =
+            try {
+                api(request)
+            } finally {
+                System.setOut(standardOut)
+            }
+        return response to output.toString(Charsets.UTF_8)
     }
 }

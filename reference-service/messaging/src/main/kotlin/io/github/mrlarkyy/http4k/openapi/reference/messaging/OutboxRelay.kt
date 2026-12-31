@@ -38,7 +38,7 @@ public class OutboxRelay(
                 failure = outcome.failure
                 outcome.acknowledged
             }
-        failure?.let { log.warn("Event {} was not published, it stays pending", it.eventId, it.cause) }
+        failure?.let { log.warn("Event {} was not published, it stays pending: {}", it.eventId, failureTrace(it.cause)) }
         return published ?: 0
     }
 
@@ -49,7 +49,7 @@ public class OutboxRelay(
                 try {
                     publishBatch()
                 } catch (e: Exception) {
-                    log.warn("Publishing a batch failed, retrying after a pause", e)
+                    log.warn("Publishing a batch failed, retrying after a pause: {}", failureTrace(e))
                     0
                 }
             if (published < batchSize && awaitClose()) return
