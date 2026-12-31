@@ -10,6 +10,7 @@ import org.http4k.core.Response
 import org.http4k.core.Status
 import org.http4k.core.etag.ETag
 import org.http4k.core.etag.FieldValue
+import java.io.IOException
 
 /**
  * Evaluates the `If-Match` and `If-None-Match` preconditions of RFC 9110.
@@ -19,14 +20,16 @@ import org.http4k.core.etag.FieldValue
  *     .then(handler)
  * ```
  *
- * `GET` and `HEAD` run the handler and judge the `ETag` header of its successful (2xx) response. `POST`, `PUT`,
+ * `GET` and `HEAD` run the handler and judge its response: `If-Match` when the status is 2xx or 304, `If-None-Match`
+ * when it is 2xx. Such a response means that a representation exists, so `*` holds with or without an `ETag`, while a
+ * list of tags matches only the single well-formed `ETag` of the response. Other responses pass. `POST`, `PUT`,
  * `PATCH` and `DELETE` with one of the two headers ask `currentETag` before the handler. It returns the tag of the
  * representation that exists now, its value without quotes, or null when there is none. Other methods pass.
  *
  * | Request | Precondition | Outcome |
  * |---|---|---|
  * | `GET`, `HEAD` | `If-Match` does not match | 412, the response of the handler is discarded |
- * | `GET`, `HEAD` | `If-None-Match` matches | 304 with the headers of the response except those of its content |
+ * | `GET`, `HEAD` | `If-None-Match` matches | 304 with the headers of the response except those of its body |
  * | `POST`, `PUT`, `PATCH`, `DELETE` | `If-Match` does not match | 412, the handler does not run |
  * | `POST`, `PUT`, `PATCH`, `DELETE` | `If-None-Match` matches | 412, the handler does not run |
  * | `POST`, `PUT`, `PATCH`, `DELETE` | a header is not `*` or a list of entity tags | 400, the handler does not run |
@@ -34,14 +37,15 @@ import org.http4k.core.etag.FieldValue
  * | `GET`, `HEAD` | `If-None-Match` is not `*` or a list of entity tags | the response of the handler |
  *
  * `If-Match` compares strongly, so a weak tag never matches it, and is evaluated before `If-None-Match`, which compares
- * weakly. A response without a single well-formed `ETag` is passed on as it is. Errors are problem details (RFC 9457).
- * Date-based conditions such as `If-Unmodified-Since` are left to the handler.
+ * weakly. A 304 drops the `Content-*` headers that describe the body, `Repr-Digest`, `Transfer-Encoding`, `Trailer`
+ * and, if the response has an `ETag`, `Last-Modified`. Errors are problem details (RFC 9457). Date-based conditions such as `If-Unmodified-Since` are left to the handler.
  *
  * **Check, then act:** two writes can both pass `If-Match` before either of them is stored. The write itself has to
  * compare the version atomically, such as `UPDATE ... WHERE version = ?`.
  *
  * Put authentication outside, so that 401 and 403 win over 412, and `EtagSupport` of http4k inside, if used.
- * `IdempotencyFilter` goes outside as well; it stores a 412, so a retry with a new `If-Match` needs a new key.
+ * `IdempotencyFilter` goes outside as well; it stores a 412 and does not compare `If-Match`, so a retry with a newer
+ * `If-Match` needs a new idempotency key.
  *
  * @param currentETag returns the tag of the current representation; it must not consume a streamed request body. What it
  * throws propagates, so a `ProblemMapper` can turn it into a 404.
@@ -68,16 +72,19 @@ public class ConditionalRequestFilter(
             field(request, IF_MATCH)?.let { EntityTags.parseList(it) ?: return malformed(request, IF_MATCH) }
         val ifNoneMatch = field(request, IF_NONE_MATCH)?.let(EntityTags::parseList)
         val response = next(request)
-        if ((ifMatch == null && ifNoneMatch == null) || !response.status.successful) return response
-        val tag = response.headerValues("etag").singleOrNull()?.let(EntityTags::parseTag) ?: return response
+        val unchanged = response.status == Status.NOT_MODIFIED
+        if ((ifMatch == null && ifNoneMatch == null) || !(response.status.successful || unchanged)) return response
+        // A representation exists from here on, so `*` matches it even when it has no usable tag.
+        val tag = response.headerValues("etag").singleOrNull()?.let(EntityTags::parseTag)
         return when {
-            ifMatch != null && !EntityTags.matchesStrongly(ifMatch, tag) -> {
+            ifMatch != null && ifMatch != FieldValue.Wildcard && !EntityTags.matchesStrongly(ifMatch, tag) -> {
                 discard(response)
                 preconditionFailed(request, IF_MATCH)
             }
 
-            ifNoneMatch != null && EntityTags.matchesWeakly(ifNoneMatch, tag) -> {
-                notModified(response)
+            !unchanged && ifNoneMatch != null &&
+                (ifNoneMatch == FieldValue.Wildcard || EntityTags.matchesWeakly(ifNoneMatch, tag)) -> {
+                notModified(response, tagged = tag != null)
             }
 
             else -> {
@@ -132,15 +139,23 @@ public class ConditionalRequestFilter(
             .takeIf { it.isNotEmpty() }
             ?.joinToString(",") { it.orEmpty() }
 
-    private fun notModified(response: Response): Response {
+    private fun notModified(
+        response: Response,
+        tagged: Boolean,
+    ): Response {
         discard(response)
+        val dropped = if (tagged) BODY_HEADERS + "last-modified" else BODY_HEADERS
         return Response(Status.NOT_MODIFIED)
-            .headers(response.headers.filterNot { it.first.lowercase() in CONTENT_HEADERS })
+            .headers(response.headers.filterNot { it.first.lowercase() in dropped })
     }
 
     private fun discard(response: Response) {
         // The body is never sent, so nothing else would release its stream.
-        response.body.close()
+        try {
+            response.body.close()
+        } catch (_: IOException) {
+            // The answer is already decided and does not depend on the body that failed to close.
+        }
     }
 
     private fun preconditionFailed(
@@ -165,7 +180,7 @@ public class ConditionalRequestFilter(
     private companion object {
         const val IF_MATCH = "If-Match"
         const val IF_NONE_MATCH = "If-None-Match"
-        val CONTENT_HEADERS =
+        val BODY_HEADERS =
             setOf(
                 "content-type",
                 "content-length",
@@ -173,6 +188,8 @@ public class ConditionalRequestFilter(
                 "content-language",
                 "content-range",
                 "content-disposition",
+                "content-digest",
+                "repr-digest",
                 "transfer-encoding",
                 "trailer",
             )

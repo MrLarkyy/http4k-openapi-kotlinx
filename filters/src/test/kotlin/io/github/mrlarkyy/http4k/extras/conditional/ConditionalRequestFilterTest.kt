@@ -13,6 +13,7 @@ import org.http4k.core.then
 import org.http4k.filter.ResponseFilters
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -56,8 +57,11 @@ class ConditionalRequestFilterTest {
                 tagged to "w/\"a\"",
                 tagged to "*, \"b\"",
                 tagged to "",
-                Response(Status.OK).body("item") to "*",
+                Response(Status.OK).body("item") to "\"a\"",
+                Response(Status.OK).header("etag", "a").body("item") to "\"a\"",
+                tagged.header("etag", "\"a\"") to "\"a\"",
                 Response(Status.NOT_FOUND).header("etag", "\"a\"").body("item") to "\"a\"",
+                Response(Status.NOT_FOUND).body("item") to "*",
             )
 
         val responses =
@@ -69,7 +73,7 @@ class ConditionalRequestFilterTest {
     }
 
     @Test
-    fun `a not modified response keeps the headers of the response except those of its content`() {
+    fun `a not modified response keeps the headers of the response except those of its body`() {
         val app =
             filter().then {
                 Response(Status.OK)
@@ -78,6 +82,14 @@ class ConditionalRequestFilterTest {
                     .header("Content-Length", "4")
                     .header("Content-Encoding", "identity")
                     .header("Content-Language", "en")
+                    .header("Content-Range", "bytes 0-3/4")
+                    .header("Content-Disposition", "inline")
+                    .header("Content-Digest", "sha-256=:AA==:")
+                    .header("Repr-Digest", "sha-256=:AA==:")
+                    .header("Transfer-Encoding", "chunked")
+                    .header("Trailer", "Expires")
+                    .header("Last-Modified", "Thu, 31 Dec 2026 00:00:00 GMT")
+                    .header("Content-Location", "/items/1")
                     .header("Vary", "Accept")
                     .header("Cache-Control", "no-cache")
                     .header("Set-Cookie", "a=1")
@@ -91,6 +103,7 @@ class ConditionalRequestFilterTest {
         assertContentEquals(
             listOf(
                 "ETag" to "\"a\"",
+                "Content-Location" to "/items/1",
                 "Vary" to "Accept",
                 "Cache-Control" to "no-cache",
                 "Set-Cookie" to "a=1",
@@ -115,6 +128,92 @@ class ConditionalRequestFilterTest {
         app(get.header("if-none-match", "\"a\""))
 
         assertTrue(closed)
+    }
+
+    @Test
+    fun `a discarded body that fails to close does not replace the answer`() {
+        val app =
+            filter().then {
+                val stream =
+                    object : FilterInputStream(ByteArrayInputStream("item".toByteArray())) {
+                        override fun close(): Unit = throw IOException("broken pipe")
+                    }
+                Response(Status.OK).header("etag", "\"a\"").body(Body(stream))
+            }
+
+        val statuses =
+            listOf(get.header("if-none-match", "\"a\""), get.header("if-match", "\"b\"")).map { app(it).status }
+
+        assertContentEquals(listOf(Status.NOT_MODIFIED, Status.PRECONDITION_FAILED), statuses)
+    }
+
+    @Test
+    fun `any tag matches a successful GET response without an ETag and keeps its Last-Modified`() {
+        val app =
+            filter().then {
+                Response(Status.OK).header("Last-Modified", "Thu, 31 Dec 2026 00:00:00 GMT").body("item")
+            }
+
+        val notModified = app(get.header("if-none-match", "*"))
+        val held = app(get.header("if-match", "*"))
+
+        assertEquals(Status.NOT_MODIFIED, notModified.status)
+        assertContentEquals(listOf("Last-Modified" to "Thu, 31 Dec 2026 00:00:00 GMT"), notModified.headers)
+        assertEquals(Status.OK, held.status)
+    }
+
+    @Test
+    fun `a list of tags in If-Match fails on a GET response without a single well-formed ETag`() {
+        val responses =
+            listOf(
+                Response(Status.OK),
+                Response(Status.OK).header("etag", "a"),
+                Response(Status.OK).header("etag", "\"a\"").header("etag", "\"a\""),
+                Response(Status.NOT_MODIFIED),
+            )
+
+        val statuses = responses.map { response -> filter().then { response }(get.header("if-match", "\"a\"")).status }
+
+        assertContentEquals(List(4) { Status.PRECONDITION_FAILED }, statuses)
+    }
+
+    @Test
+    fun `a GET with an If-Match that holds gets the response of the handler`() {
+        val response = reading("\"a\"")(get.header("if-match", "\"a\""))
+
+        assertEquals(Status.OK, response.status)
+        assertEquals("item", response.bodyString())
+    }
+
+    @Test
+    fun `If-Match is judged when EtagSupport has already answered not modified`() {
+        val app = filter().then(ResponseFilters.EtagSupport()).then { Response(Status.OK).body("item") }
+        val tag = app(get).header("etag").orEmpty()
+        val cached = get.header("if-none-match", tag)
+
+        val statuses =
+            listOf(
+                cached.header("if-match", tag),
+                cached.header("if-match", "\"other\""),
+            ).map { app(it).status }
+
+        assertContentEquals(listOf(Status.NOT_MODIFIED, Status.PRECONDITION_FAILED), statuses)
+    }
+
+    @Test
+    fun `the current tag is asked for once per write with preconditions and not otherwise`() {
+        val asked = mutableListOf<Method>()
+        val app =
+            ConditionalRequestFilter {
+                asked += it.method
+                ETag("a", weak = false)
+            }.then { Response(Status.OK).header("etag", "\"a\"") }
+
+        app(get.header("if-match", "\"a\""))
+        app(put)
+        app(put.header("if-match", "\"a\"").header("if-none-match", "\"b\""))
+
+        assertContentEquals(listOf(Method.PUT), asked)
     }
 
     @Test
