@@ -32,7 +32,8 @@ internal class SchemaComparison(
         Comparison(direction, pointer).compare(SchemaShape.of(baseline, before.dialect), SchemaShape.of(current, after.dialect))
         while (queue.isNotEmpty()) {
             val refs = queue.removeFirst()
-            Comparison(refs.direction, place(refs.current)).compare(before.resolve(refs.baseline), after.resolve(refs.current))
+            Comparison(refs.direction, place(refs.current), strict = refs.strict)
+                .compare(before.resolve(refs.baseline), after.resolve(refs.current))
         }
         return changes.toList()
     }
@@ -44,23 +45,43 @@ internal class SchemaComparison(
         baseline: String,
         current: String,
         direction: Direction,
+        strict: Boolean,
     ) {
-        val refs = Refs(baseline, current, direction)
+        val refs = Refs(baseline, current, direction, strict)
         if (queued.add(refs)) queue.addLast(refs)
+    }
+
+    /** [shape] joined with everything its local references lead to; an external reference stays. */
+    private fun followed(
+        shape: SchemaShape,
+        resolver: RefResolver,
+    ): SchemaShape {
+        var joined = shape
+        val seen = HashSet<String>()
+        while (true) {
+            val link = joined.ref?.takeIf(resolver::isLocal) ?: return joined
+            if (!seen.add(link)) resolver.fail(link, "leads back to itself")
+            joined = joined.over(resolver.resolve(link))
+        }
     }
 
     private data class Refs(
         val baseline: String,
         val current: String,
         val direction: Direction,
+        val strict: Boolean,
     )
 
-    /** One place in the documents; [open] holds the references expanded on the way to it from one side only. */
+    /**
+     * One place in the documents; [open] holds the references expanded on the way to it from one side only. [strict]
+     * marks what an unknown keyword refers to, where not even an added property is known to be harmless.
+     */
     private inner class Comparison(
         private val direction: Direction,
         private val pointer: String,
         private val depth: Int = 0,
         private val open: Set<String> = emptySet(),
+        private val strict: Boolean = false,
     ) {
         fun compare(
             old: SchemaShape,
@@ -86,7 +107,7 @@ internal class SchemaComparison(
                 }
 
                 oldRef != null && newRef != null -> {
-                    enqueue(oldRef, newRef, direction)
+                    enqueue(oldRef, newRef, direction, strict)
                     nullability(old, new)
                     keywords(old, new)
                 }
@@ -123,16 +144,9 @@ internal class SchemaComparison(
         ) {
             // With nothing left on the other side, a recursive target would be expanded for ever.
             if (inline == SchemaShape.ANY && ref in open) return
-            var shape = referring
-            val followed = HashSet<String>()
-            while (true) {
-                val link = shape.ref?.takeIf(resolver::isLocal) ?: break
-                if (!followed.add(link)) resolver.fail(link, "leads back to itself")
-                shape = shape.over(resolver.resolve(link))
-            }
             // While the inline side still says something it bounds the expansion itself, and every level counts.
             val expanded = if (inline == SchemaShape.ANY) open + ref else open
-            Comparison(direction, pointer, depth + 1, expanded).next(shape)
+            Comparison(direction, pointer, depth + 1, expanded, strict).next(followed(referring, resolver))
         }
 
         private fun nullability(
@@ -174,7 +188,7 @@ internal class SchemaComparison(
             properties(old, new)
             child(old.items, new.items, "items")
             child(old.additionalProperties, new.additionalProperties, "additionalProperties")
-            branches(old.oneOf.orEmpty(), new.oneOf.orEmpty(), "oneOf", ::narrowing, ::widening)
+            oneOf(old, new)
             branches(old.anyOf.orEmpty(), new.anyOf.orEmpty(), "anyOf", ::narrowing, ::widening)
             branches(old.allOf, new.allOf, "allOf", ::widening, ::narrowing)
             discriminator(old.discriminator, new.discriminator)
@@ -317,7 +331,11 @@ internal class SchemaComparison(
                     }
 
                     was == null && now != null -> {
-                        added(at, isRequired)
+                        if (matchesByName(old) || matchesByName(new)) {
+                            breaking(at, "the property was added beside keywords for unnamed ones and cannot be classified")
+                        } else {
+                            declared(at, old.additionalProperties, now, wasRequired, isRequired)
+                        }
                     }
 
                     else -> {
@@ -329,15 +347,52 @@ internal class SchemaComparison(
             }
         }
 
+        /** Whether a keyword already applies a schema to properties by their names, which is not compared. */
+        private fun matchesByName(shape: SchemaShape): Boolean = BY_NAME.any { it in shape.other }
+
+        /** A property without a schema of its own had the one of `additionalProperties`, given here as [others]. */
+        private fun declared(
+            at: String,
+            others: SchemaShape?,
+            now: SchemaShape,
+            wasRequired: Boolean,
+            isRequired: Boolean,
+        ) {
+            when {
+                wasRequired && !isRequired -> widening(at, "the property became optional")
+
+                isRequired -> added(at, "a required property was added", breaks = direction == Direction.REQUEST)
+
+                // Closed to other properties, it accepted no value, which the comparison below reports.
+                others?.never != true -> added(at, "the property was added", breaks = false)
+            }
+            if (others != null) descend(at).compare(others, now)
+        }
+
         private fun added(
             at: String,
-            required: Boolean,
+            message: String,
+            breaks: Boolean,
+        ) = if (breaks || strict) breaking(at, message) else compatible(at, message)
+
+        private fun oneOf(
+            old: SchemaShape,
+            new: SchemaShape,
         ) {
-            if (required && direction == Direction.REQUEST) {
-                breaking(at, "a required property was added")
-            } else {
-                compatible(at, "the property was added")
-            }
+            val was = old.oneOf.orEmpty()
+            val now = new.oneOf.orEmpty()
+            val removable = DisjointBranches(was, old.discriminator != null) { followed(it, before) }
+            val addable = DisjointBranches(now, new.discriminator != null) { followed(it, after) }
+            // A value that two branches accept is rejected, so a branch that may overlap another narrows as well.
+            branches(
+                was,
+                now,
+                "oneOf",
+                removed = { at, message -> narrowing(at, message) },
+                added = { at, message -> widening(at, message) },
+                removedMayOverlap = { !removable.isApart(it) },
+                addedMayOverlap = { !addable.isApart(it) },
+            )
         }
 
         private fun child(
@@ -356,19 +411,24 @@ internal class SchemaComparison(
             keyword: String,
             removed: (String, String) -> Unit,
             added: (String, String) -> Unit,
+            removedMayOverlap: (Int) -> Boolean = { false },
+            addedMayOverlap: (Int) -> Boolean = { false },
         ) {
             val unmatched = LinkedHashMap<Any, ArrayDeque<Int>>()
             old.forEachIndexed { index, branch -> unmatched.getOrPut(branch.ref ?: branch) { ArrayDeque() }.add(index) }
             new.forEachIndexed { index, branch ->
                 val match = unmatched[branch.ref ?: branch]?.removeFirstOrNull()
-                if (match == null) {
-                    added("$pointer/$keyword/$index", "a '$keyword' branch was added")
+                val at = "$pointer/$keyword/$index"
+                if (match != null) {
+                    descend(at).compare(old[match], branch)
                 } else {
-                    descend("$pointer/$keyword/$index").compare(old[match], branch)
+                    val report = if (addedMayOverlap(index)) ::breaking else added
+                    report(at, "a '$keyword' branch was added")
                 }
             }
             for (index in unmatched.values.flatten()) {
-                removed("$pointer/$keyword/$index", "a '$keyword' branch was removed")
+                val report = if (removedMayOverlap(index)) ::breaking else removed
+                report("$pointer/$keyword/$index", "a '$keyword' branch was removed")
             }
         }
 
@@ -429,12 +489,12 @@ internal class SchemaComparison(
                 } else if (before.isLocal(ref) != after.isLocal(ref)) {
                     changedReference()
                 } else if (before.isLocal(ref)) {
-                    Direction.entries.forEach { enqueue(ref, ref, it) }
+                    Direction.entries.forEach { enqueue(ref, ref, it, strict = true) }
                 }
             }
         }
 
-        private fun descend(at: String): Comparison = Comparison(direction, at, depth + 1, open)
+        private fun descend(at: String): Comparison = Comparison(direction, at, depth + 1, open, strict)
 
         /** Fewer values are accepted than before: a client may now send one that is rejected. */
         private fun narrowing(
@@ -469,6 +529,7 @@ internal class SchemaComparison(
         private const val MAX_DEPTH = 200
         private const val MAX_COMPARISONS = 100_000
         private val WIDER_FORMAT = mapOf("int32" to "int64", "float" to "double")
+        private val BY_NAME = listOf("patternProperties", "unevaluatedProperties")
 
         private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
     }

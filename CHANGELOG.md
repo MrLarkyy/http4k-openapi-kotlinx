@@ -63,7 +63,12 @@ and Security. Entries are written for users of the library and name every breaki
   a lenient one drops it; accept it by updating the baseline. Schemas are read by the document's OpenAPI version, so
   these fail as well: a schema that no longer accepts null through any of its `type`, `enum` or union; `nullable` or a
   boolean exclusive bound left in when a document moves from 3.0 to 3.1; keywords next to a `$ref` that 3.0 ignores or
-  that conflict with the referenced schema; a changed `xml` object. Limitation: while either document holds a reference that
+  that conflict with the referenced schema; a changed `xml` object. So do: a property added where `additionalProperties`
+  gave it another schema or, in a response, allowed none; a property added beside `patternProperties` or
+  `unevaluatedProperties`, or in a schema referred to under a keyword such as `not`; a required response property that had
+  no schema declared becoming optional; and a `oneOf` branch added to a request or removed from a response that may share
+  values with another, unless their JSON types, a required `enum` or `const` property or a discriminator tell them apart.
+  Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
   or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document
   fails until the baseline is updated, other than one of the texts of `info` (title, summary, description, terms of
