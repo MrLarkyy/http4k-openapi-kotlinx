@@ -1,0 +1,444 @@
+package io.github.mrlarkyy.http4k.openapi.gradle.compare
+
+import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class SchemaComparisonTest {
+    /** [request] and [response] list the expected changes as `<B or C> <pointer below the compared schema>`. */
+    private data class Row(
+        val name: String,
+        val baseline: String,
+        val current: String,
+        val request: List<String>,
+        val response: List<String>,
+        val baselineSchemas: String = "{}",
+        val currentSchemas: String = baselineSchemas,
+    )
+
+    private data class Unfollowable(
+        val name: String,
+        val ref: String,
+        val schemas: String,
+        val reason: String,
+    )
+
+    private val narrowed = listOf("B") to listOf("C")
+    private val widened = listOf("C") to listOf("B")
+    private val broken = listOf("B") to listOf("B")
+    private val same = emptyList<String>() to emptyList<String>()
+
+    private fun row(
+        name: String,
+        baseline: String,
+        current: String,
+        expected: Pair<List<String>, List<String>>,
+        at: String = "",
+    ): Row =
+        Row(
+            name,
+            baseline,
+            current,
+            expected.first.map { "$it s$at" },
+            expected.second.map { "$it s$at" },
+        )
+
+    private val keywords =
+        listOf(
+            row("a type narrowed to integer", """{"type":"number"}""", """{"type":"integer"}""", narrowed, "/type"),
+            row("a type widened to number", """{"type":"integer"}""", """{"type":"number"}""", widened, "/type"),
+            row("another type", """{"type":"string"}""", """{"type":"boolean"}""", broken, "/type"),
+            row("a removed type", """{"type":"string"}""", "{}", widened, "/type"),
+            row("narrower items", """{"items":{"type":"number"}}""", """{"items":{"type":"integer"}}""", narrowed, "/items/type"),
+            row("removed items", """{"items":{"type":"string"}}""", "{}", widened, "/items/type"),
+            row(
+                "forbidden additional properties",
+                "{}",
+                """{"additionalProperties":false}""",
+                narrowed,
+                "/additionalProperties",
+            ),
+            row(
+                "wider additional properties",
+                """{"additionalProperties":{"type":"integer"}}""",
+                """{"additionalProperties":{"type":"number"}}""",
+                widened,
+                "/additionalProperties/type",
+            ),
+            row("a raised minimum", """{"minimum":1}""", """{"minimum":2}""", narrowed),
+            row("a raised maximum", """{"maximum":1}""", """{"maximum":2}""", widened),
+            row("a minimum made exclusive", """{"minimum":1}""", """{"exclusiveMinimum":1}""", narrowed),
+            row("an added length limit", "{}", """{"maxLength":5}""", narrowed),
+            row("a lowered item minimum", """{"minItems":2}""", """{"minItems":1}""", widened),
+            row("int64 narrowed to int32", """{"format":"int64"}""", """{"format":"int32"}""", narrowed, "/format"),
+            row("float widened to double", """{"format":"float"}""", """{"format":"double"}""", widened, "/format"),
+            row("another format", """{"format":"date"}""", """{"format":"uuid"}""", broken, "/format"),
+            row("a removed enum value", """{"enum":["a","b"]}""", """{"enum":["a"]}""", broken, "/enum"),
+            row("an added enum value", """{"enum":["a"]}""", """{"enum":["a","b"]}""", widened, "/enum"),
+            row("an added enum", "{}", """{"enum":["a"]}""", narrowed, "/enum"),
+            row("enum numbers written differently", """{"enum":[1,100,0]}""", """{"enum":[1.0,1e2,-0.0]}""", same),
+            row("a const number written differently", """{"const":1}""", """{"const":1.0}""", same),
+            row("nested enum numbers written differently", """{"enum":[{"a":[1]}]}""", """{"enum":[{"a":[1.0]}]}""", same),
+            row(
+                "an enum number replaced by its text",
+                """{"enum":[1]}""",
+                """{"enum":["1"]}""",
+                listOf("B", "C") to listOf("B", "B"),
+                "/enum",
+            ),
+            row(
+                "an enum number with a huge exponent",
+                """{"enum":[1e-1000000000,1]}""",
+                """{"enum":[1]}""",
+                broken,
+                "/enum",
+            ),
+            row("a removed property", """{"properties":{"a":{}}}""", """{"properties":{}}""", broken, "/properties/a"),
+            row(
+                "an added optional property",
+                "{}",
+                """{"properties":{"a/b":{}}}""",
+                listOf("C") to listOf("C"),
+                "/properties/a~1b",
+            ),
+            row(
+                "an added required property",
+                "{}",
+                """{"properties":{"a":{}},"required":["a"]}""",
+                listOf("B") to listOf("C"),
+                "/properties/a",
+            ),
+            row(
+                "a property made required",
+                """{"properties":{"a":{}}}""",
+                """{"properties":{"a":{}},"required":["a"]}""",
+                narrowed,
+                "/properties/a",
+            ),
+            row(
+                "a property made optional",
+                """{"properties":{"a":{}},"required":["a"]}""",
+                """{"properties":{"a":{}}}""",
+                widened,
+                "/properties/a",
+            ),
+            row(
+                "an added oneOf branch",
+                """{"oneOf":[{"type":"string"},{"type":"boolean"}]}""",
+                """{"oneOf":[{"type":"string"},{"type":"boolean"},{"type":"integer"}]}""",
+                widened,
+                "/oneOf/2",
+            ),
+            row(
+                "a removed anyOf branch",
+                """{"anyOf":[{"type":"string"},{"type":"boolean"}, {"type":"integer"}]}""",
+                """{"anyOf":[{"type":"integer"},{"type":"string"}]}""",
+                narrowed,
+                "/anyOf/1",
+            ),
+            row(
+                "an added allOf branch",
+                """{"allOf":[{"type":"object"},{"maxProperties":3}]}""",
+                """{"allOf":[{"type":"object"},{"maxProperties":3},{"minProperties":1}]}""",
+                narrowed,
+                "/allOf/2",
+            ),
+            row("an unknown keyword", """{"pattern":"a"}""", """{"pattern":"b"}""", broken, "/pattern"),
+            row(
+                "changed annotations",
+                """{"description":"a","title":"a","example":1,"default":1,"x-a":1}""",
+                """{"description":"b","title":"b","example":2,"default":2,"x-a":2}""",
+                same,
+            ),
+        )
+
+    private val versions =
+        listOf(
+            row("nullable in 3.0 and 3.1", """{"type":"string","nullable":true}""", """{"type":["string","null"]}""", same),
+            row(
+                "a nullable enum in 3.0 and 3.1",
+                """{"type":"string","nullable":true,"enum":["a"]}""",
+                """{"type":["string","null"],"enum":["a",null]}""",
+                same,
+            ),
+            row(
+                "exclusive bounds in 3.0 and 3.1",
+                """{"minimum":1,"exclusiveMinimum":true,"maximum":9,"exclusiveMaximum":false}""",
+                """{"exclusiveMinimum":1,"maximum":9.0}""",
+                same,
+            ),
+            row("a type that became nullable", """{"type":"string"}""", """{"type":["string","null"]}""", widened),
+            row("a const and an enum of one value", """{"const":"a"}""", """{"enum":["a"]}""", same),
+            row("a null const and the null type", """{"const":null}""", """{"type":"null"}""", same),
+            Row(
+                "a null branch in 3.0 and 3.1",
+                """{"anyOf":[{"${'$'}ref":"#/components/schemas/A"},{"type":"object","nullable":true,"enum":[null]}]}""",
+                """{"anyOf":[{"${'$'}ref":"#/components/schemas/A"},{"type":"null"}]}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"type":"object"}}""",
+            ),
+            Row(
+                "a reference that became nullable in 3.0",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{"anyOf":[{"${'$'}ref":"#/components/schemas/A"},{"type":"object","nullable":true,"enum":[null]}]}""",
+                listOf("C s"),
+                listOf("B s"),
+                """{"A":{"type":"object"}}""",
+            ),
+            row(
+                "null dropped from an external reference",
+                """{"nullable":true,"allOf":[{"${'$'}ref":"https://schemas.invalid/a.json"}]}""",
+                """{"${'$'}ref":"https://schemas.invalid/a.json"}""",
+                narrowed,
+            ),
+            Row(
+                "a nullable reference in 3.0 and 3.1",
+                """{"nullable":true,"allOf":[{"${'$'}ref":"#/components/schemas/A"}]}""",
+                """{"oneOf":[{"${'$'}ref":"#/components/schemas/A"},{"type":"null"}]}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"type":"object"}}""",
+            ),
+        )
+
+    private val references =
+        listOf(
+            Row(
+                "a change in a recursive schema, reported once",
+                """{"properties":{"a":{"${'$'}ref":"#/components/schemas/A"},"b":{"${'$'}ref":"#/components/schemas/A"}}}""",
+                """{"properties":{"a":{"${'$'}ref":"#/components/schemas/A"},"b":{"${'$'}ref":"#/components/schemas/A"}}}""",
+                listOf("B components/schemas/A/properties/id/type"),
+                listOf("C components/schemas/A/properties/id/type"),
+                """{"A":{"properties":{"id":{"type":"number"},"next":{"${'$'}ref":"#/components/schemas/A"}}}}""",
+                """{"A":{"properties":{"id":{"type":"integer"},"next":{"${'$'}ref":"#/components/schemas/A"}}}}""",
+            ),
+            Row(
+                "a reference replaced by the same schema inline",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{"type":"string"}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"${'$'}ref":"#/components/schemas/B"},"B":{"type":"string"}}""",
+            ),
+            Row(
+                "a removed recursive schema, followed once",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{}""",
+                listOf("C s/type"),
+                listOf("B s/type"),
+                """{"A":{"type":"array","items":{"${'$'}ref":"#/components/schemas/A"}}}""",
+            ),
+            Row(
+                "a recursive map replaced by any object",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{"type":"object"}""",
+                listOf("C s/additionalProperties/type"),
+                listOf("B s/additionalProperties/type"),
+                """{"A":{"type":"object","additionalProperties":{"${'$'}ref":"#/components/schemas/A"}}}""",
+            ),
+            Row(
+                "a percent-encoded reference",
+                """{"${'$'}ref":"#/components/schemas/%7Bid%7D"}""",
+                """{"type":"string"}""",
+                emptyList(),
+                emptyList(),
+                """{"{id}":{"type":"string"}}""",
+            ),
+            Row(
+                "a keyword added next to a reference",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{"${'$'}ref":"#/components/schemas/A","maxLength":3}""",
+                listOf("B s"),
+                listOf("C s"),
+                """{"A":{"type":"string"}}""",
+            ),
+            Row(
+                "a change behind an unknown keyword",
+                """{"not":{"${'$'}ref":"#/components/schemas/A"}}""",
+                """{"not":{"${'$'}ref":"#/components/schemas/A"}}""",
+                listOf("B components/schemas/A/type", "C components/schemas/A/type"),
+                listOf("B components/schemas/A/type", "C components/schemas/A/type"),
+                """{"A":{"type":"number"}}""",
+                """{"A":{"type":"integer"}}""",
+            ),
+            Row(
+                "a removed subtype with its discriminator value",
+                """{"oneOf":[{"${'$'}ref":"#/components/schemas/A"},{"${'$'}ref":"#/components/schemas/B"}],
+                    "discriminator":{"propertyName":"t","mapping":{"a":"#/A","b":"#/B"}}}""",
+                """{"oneOf":[{"${'$'}ref":"#/components/schemas/A"},{"${'$'}ref":"#/components/schemas/C"}],
+                    "discriminator":{"propertyName":"t","mapping":{"a":"#/A"}}}""",
+                listOf("C s/oneOf/1", "B s/oneOf/1", "B s/discriminator/mapping/b"),
+                listOf("B s/oneOf/1", "C s/oneOf/1", "C s/discriminator/mapping/b"),
+                """{"A":{},"B":{},"C":{}}""",
+            ),
+            Row(
+                "another default subtype",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A","b":"B"},"defaultMapping":"A"}}""",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A","b":"B"},"defaultMapping":"B"}}""",
+                listOf("B s/discriminator"),
+                listOf("B s/discriminator"),
+            ),
+            Row(
+                "a removed default subtype",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A"},"defaultMapping":"A"}}""",
+                """{"discriminator":{"propertyName":"t","mapping":{"a":"A"}}}""",
+                listOf("B s/discriminator"),
+                listOf("B s/discriminator"),
+            ),
+            Row(
+                "a changed target of an anchor reference",
+                """{"${'$'}ref":"#Address"}""",
+                """{"${'$'}ref":"#Address"}""",
+                listOf("B #Address/type"),
+                listOf("C #Address/type"),
+                """{"A":{"${'$'}anchor":"Address","type":"number"}}""",
+                """{"A":{"${'$'}anchor":"Address","type":"integer"}}""",
+            ),
+            Row(
+                "a changed target of a reference to a schema with both anchor keywords",
+                """{"${'$'}ref":"#Address"}""",
+                """{"${'$'}ref":"#Address"}""",
+                listOf("B #Address/type"),
+                listOf("C #Address/type"),
+                """{"A":{"${'$'}anchor":"Address","${'$'}dynamicAnchor":"Address","type":"number"}}""",
+                """{"A":{"${'$'}anchor":"Address","${'$'}dynamicAnchor":"Address","type":"integer"}}""",
+            ),
+            Row(
+                "a changed target of a reference to a dynamic anchor alone",
+                """{"${'$'}ref":"#Address"}""",
+                """{"${'$'}ref":"#Address"}""",
+                listOf("B #Address/type"),
+                listOf("C #Address/type"),
+                """{"A":{"${'$'}dynamicAnchor":"Address","type":"number"}}""",
+                """{"A":{"${'$'}dynamicAnchor":"Address","type":"integer"}}""",
+            ),
+            Row(
+                "an anchor repeated in data beside its schema",
+                """{"${'$'}ref":"#Address"}""",
+                """{"${'$'}ref":"#Address"}""",
+                listOf("B #Address/type"),
+                listOf("C #Address/type"),
+                """{"A":{"${'$'}anchor":"Address","type":"number","default":{"${'$'}anchor":"Address"},
+                    "x-a":{"${'$'}anchor":"Address"}}}""",
+                """{"A":{"${'$'}anchor":"Address","type":"integer","default":{"${'$'}anchor":"Address"},
+                    "x-a":{"${'$'}anchor":"Address"}}}""",
+            ),
+            Row(
+                "an anchor under a property named default",
+                """{"${'$'}ref":"#Id"}""",
+                """{"${'$'}ref":"#Id"}""",
+                listOf("B #Id/type"),
+                listOf("C #Id/type"),
+                """{"A":{"properties":{"default":{"${'$'}anchor":"Id","type":"number"}}}}""",
+                """{"A":{"properties":{"default":{"${'$'}anchor":"Id","type":"integer"}}}}""",
+            ),
+            Row(
+                "an unchanged recursive anchor",
+                """{"${'$'}ref":"#Node"}""",
+                """{"${'$'}ref":"#Node"}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"${'$'}anchor":"Node","type":"object","properties":{"next":{"${'$'}ref":"#Node"}}}}""",
+            ),
+            Row(
+                "an anchor added to a schema",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                """{"${'$'}ref":"#/components/schemas/A"}""",
+                emptyList(),
+                emptyList(),
+                """{"A":{"type":"string"}}""",
+                """{"A":{"${'$'}anchor":"Name","type":"string"}}""",
+            ),
+            row(
+                "an unchanged external reference",
+                """{"${'$'}ref":"https://schemas.invalid/a.json"}""",
+                """{"${'$'}ref":"https://schemas.invalid/a.json"}""",
+                same,
+            ),
+            row(
+                "another external reference",
+                """{"${'$'}ref":"https://schemas.invalid/a.json"}""",
+                """{"${'$'}ref":"https://schemas.invalid/b.json"}""",
+                broken,
+            ),
+        )
+
+    @TestFactory
+    fun `a schema change is classified by what a client can still send and receive`(): List<DynamicTest> =
+        (keywords + versions + references).flatMap { row ->
+            listOf(Direction.REQUEST to row.request, Direction.RESPONSE to row.response).map { (direction, expected) ->
+                dynamicTest("${row.name} in a ${direction.name.lowercase()}") {
+                    val changes = compare(row.baseline, row.current, direction, row.baselineSchemas, row.currentSchemas)
+
+                    assertEquals(
+                        expected,
+                        changes.map { "${it.severity.name.take(1)} ${it.pointer.removePrefix("#/")}" },
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun `a removed round enum number is reported without an exponent`() {
+        val changes = compare("""{"enum":[1,100]}""", """{"enum":[1]}""", Direction.REQUEST, "{}", "{}")
+
+        assertEquals(listOf("the enum value 100 was removed"), changes.map { it.message })
+    }
+
+    @TestFactory
+    fun `a reference that cannot be followed fails naming it`(): List<DynamicTest> =
+        listOf(
+            Unfollowable("a missing target", "#/components/schemas/A", """{}""", "has no target"),
+            Unfollowable(
+                "a loop",
+                "#/components/schemas/A",
+                """{"A":{"${'$'}ref":"#/components/schemas/A"}}""",
+                "leads back to itself",
+            ),
+            Unfollowable("a missing anchor", "#Gone", """{}""", "has no target"),
+            Unfollowable(
+                "an anchor declared twice",
+                "#Two",
+                """{"A":{"${'$'}anchor":"Two"},"B":{"${'$'}anchor":"Two"}}""",
+                "has more than one target",
+            ),
+        ).map { (name, ref, schemas, reason) ->
+            dynamicTest(name) {
+                val schema = """{"${'$'}ref":"$ref"}"""
+
+                val failure =
+                    assertFailsWith<DocumentException> { compare(schema, schema, Direction.REQUEST, schemas, schemas) }
+
+                assertContains(failure.message.orEmpty(), "'$ref' in the baseline document $reason")
+            }
+        }
+
+    @Test
+    fun `documents needing too many comparisons fail`() {
+        val schema = (0..100_000).joinToString(",", """{"properties":{""", "}}") { """"p$it":{}""" }
+
+        val failure = assertFailsWith<DocumentException> { compare(schema, schema, Direction.REQUEST, "{}", "{}") }
+
+        assertContains(failure.message.orEmpty(), "more than 100000 schema comparisons")
+    }
+
+    private fun compare(
+        baseline: String,
+        current: String,
+        direction: Direction,
+        baselineSchemas: String,
+        currentSchemas: String,
+    ): List<Change> =
+        SchemaComparison(document(baselineSchemas), document(currentSchemas))
+            .compare(Json.parseToJsonElement(baseline), Json.parseToJsonElement(current), direction, "#/s")
+
+    private fun document(schemas: String): JsonObject = Json.parseToJsonElement("""{"components":{"schemas":$schemas}}""") as JsonObject
+}

@@ -259,13 +259,14 @@ Java has to spell out what Kotlin leaves implicit:
 |---------|-----------------------------------------------------------|-----------------------------------|
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
+| `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
 
 The `tests` module holds cross-module tests and is not published. The modules under [`samples`](samples) hold the
 examples of this file; they are compiled and tested, not published.
 
 ## Build
 
-- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only), API check (Kotlin ABI validation).
+- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only, the Gradle plugin in one test run), API check (Kotlin ABI validation).
 - `./gradlew ktlintFormat`: fix formatting.
 - `./gradlew testCurrent`: one version matrix entry (`testNewest` likewise).
 - `./gradlew apiCheck`: verify the public API against the committed dumps.
