@@ -12,6 +12,7 @@ import org.http4k.core.Response
 import org.http4k.core.Status.Companion.OK
 import org.http4k.format.KotlinxSerialization
 import org.http4k.format.KotlinxSerialization.auto
+import java.io.File
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -23,6 +24,9 @@ public fun contractAt(path: String): HttpHandler = contractOf("sample", path)
 
 /** The title names the process that ran the provider. */
 public fun processIdApi(): HttpHandler = contractOf(ProcessHandle.current().pid().toString(), "/items")
+
+/** The title is the text of a file that is named relative to the project. */
+public fun fileTitleApi(): HttpHandler = contractOf(File("config/title.txt").readText(), "/items")
 
 /** Throws. */
 public fun broken(): HttpHandler = error("the sample contract is broken")

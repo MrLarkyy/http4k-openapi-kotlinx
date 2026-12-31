@@ -5,6 +5,7 @@ import io.github.mrlarkyy.http4k.openapi.gradle.internal.OpenApiDocument
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.ProjectLayout
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
@@ -22,7 +23,8 @@ import javax.inject.Inject
 
 /**
  * Writes the OpenAPI document of an http4k contract. The contract code runs in a JVM of its own, never in the Gradle
- * daemon. Registered as `generateOpenApi`; see [Http4kOpenApiExtension] for the meaning of the properties.
+ * daemon. Its working directory is the project directory. Registered as `generateOpenApi`; see [Http4kOpenApiExtension]
+ * for the meaning of the properties.
  *
  * The task's inputs are its properties. Environment variables, system properties and project files that the contract
  * reads are not among them, so a change of one alone leaves the task up to date or takes an earlier document from the
@@ -53,6 +55,10 @@ public abstract class GenerateOpenApiTask : DefaultTask() {
     /** Starts the forked JVM. */
     @get:Inject
     protected abstract val execOperations: ExecOperations
+
+    /** Locates the project directory, which is no input: the same project elsewhere gets the same document. */
+    @get:Inject
+    protected abstract val projectLayout: ProjectLayout
 
     /** Generates the document. */
     @TaskAction
@@ -91,7 +97,9 @@ public abstract class GenerateOpenApiTask : DefaultTask() {
                 spec.classpath(runtimeClasspath, runner)
                 spec.mainClass.set("io.github.mrlarkyy.http4k.openapi.gradle.runner.RunnerMain")
                 spec.args(provider, documentPath.get())
-                spec.workingDir = temporaryDir
+                spec.workingDir = projectLayout.projectDirectory.asFile
+                // Where the runner leaves its results. On Windows an argument cannot hold every path.
+                spec.standardInput = temporaryDir.absolutePath.byteInputStream()
                 spec.isIgnoreExitValue = true
             }.exitValue
 

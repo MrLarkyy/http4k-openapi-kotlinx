@@ -13,6 +13,7 @@ public abstract class io/github/mrlarkyy/http4k/openapi/gradle/GenerateOpenApiTa
 	protected abstract fun getExecOperations ()Lorg/gradle/process/ExecOperations;
 	public abstract fun getJavaLauncher ()Lorg/gradle/api/provider/Property;
 	public abstract fun getOutputFile ()Lorg/gradle/api/file/RegularFileProperty;
+	protected abstract fun getProjectLayout ()Lorg/gradle/api/file/ProjectLayout;
 	public abstract fun getRuntimeClasspath ()Lorg/gradle/api/file/ConfigurableFileCollection;
 }
 

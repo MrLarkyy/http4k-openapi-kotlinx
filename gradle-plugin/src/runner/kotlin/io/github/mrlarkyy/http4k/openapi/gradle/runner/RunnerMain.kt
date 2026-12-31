@@ -9,8 +9,9 @@ import java.nio.file.StandardCopyOption
 import kotlin.system.exitProcess
 
 /**
- * Entry point of the forked JVM. Arguments are the provider and the document path; the results go to files with fixed
- * names in the working directory, which `GenerateOpenApiTask` reads.
+ * Entry point of the forked JVM, which runs in the project directory. Arguments are the provider and the document path.
+ * Standard input is the absolute path, in UTF-8, of the directory for the results: files with fixed names, which
+ * `GenerateOpenApiTask` reads.
  */
 internal object RunnerMain {
     private const val MAX_FAILURE_LENGTH = 2000
@@ -18,12 +19,14 @@ internal object RunnerMain {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        // Read to its end before the provider runs, which could read standard input too.
+        val results = File(System.`in`.readBytes().decodeToString())
         var exitCode = 1
         try {
-            generate(args[0], args[1])
+            generate(args[0], args[1], results)
             exitCode = 0
         } catch (failure: Throwable) {
-            report(unwrap(failure))
+            report(unwrap(failure), results)
         } finally {
             // Threads the user's code started must not keep the build waiting.
             exitProcess(exitCode)
@@ -33,6 +36,7 @@ internal object RunnerMain {
     private fun generate(
         provider: String,
         documentPath: String,
+        results: File,
     ) {
         val response = ContractProvider(provider).handler()(Request(Method.GET, documentPath))
         check(response.status.code in 200..299) {
@@ -40,13 +44,16 @@ internal object RunnerMain {
                 "contract"
         }
         response.body.stream.use {
-            Files.copy(it, File("document.json").toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.copy(it, results.resolve("document.json").toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
-    private fun report(failure: Throwable) {
-        File("stacktrace.txt").writeText(failure.stackTraceToString().take(MAX_TRACE_LENGTH))
-        File("failure.txt").writeText(failure.toString().take(MAX_FAILURE_LENGTH))
+    private fun report(
+        failure: Throwable,
+        results: File,
+    ) {
+        results.resolve("stacktrace.txt").writeText(failure.stackTraceToString().take(MAX_TRACE_LENGTH))
+        results.resolve("failure.txt").writeText(failure.toString().take(MAX_FAILURE_LENGTH))
     }
 
     private tailrec fun unwrap(failure: Throwable): Throwable {

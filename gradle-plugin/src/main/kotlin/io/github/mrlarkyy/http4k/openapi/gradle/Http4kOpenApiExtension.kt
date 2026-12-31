@@ -18,10 +18,10 @@ public abstract class Http4kOpenApiExtension {
     /**
      * Fully qualified name of a public function without parameters that returns the contract's `HttpHandler`: a top
      * level function (`com.example.ApiKt.api` for `api()` in `Api.kt`), a member of an `object` or a `@JvmStatic`
-     * function. It runs in a separate JVM.
+     * function. It runs in a separate JVM whose working directory is the project directory.
      *
      * What it reads beyond its classpath, such as environment variables or project files, is not an input of
-     * `generateOpenApi`; see [GenerateOpenApiTask].
+     * `generateOpenApi` until it is declared with `inputs.property` or `inputs.file`; see [GenerateOpenApiTask].
      */
     public abstract val contractProvider: Property<String>
 

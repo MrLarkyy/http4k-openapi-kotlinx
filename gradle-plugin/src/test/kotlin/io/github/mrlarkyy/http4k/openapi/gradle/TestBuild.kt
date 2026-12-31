@@ -9,11 +9,15 @@ import org.gradle.testkit.runner.GradleRunner
 import java.io.File
 import java.nio.file.Files
 
-/** A temporary build that applies the plugin under test; [gradleVersion] null means the Gradle running the tests. */
+/**
+ * A temporary build that applies the plugin under test; [gradleVersion] null means the Gradle running the tests. The
+ * name of its directory starts with [directoryName].
+ */
 internal class TestBuild(
     private val gradleVersion: String? = null,
+    directoryName: String = "http4k-openapi",
 ) : AutoCloseable {
-    private val directory: File = Files.createTempDirectory("http4k-openapi").toFile()
+    private val directory: File = Files.createTempDirectory(directoryName).toFile()
 
     init {
         write("settings.gradle.kts", "rootProject.name = \"sample\"\n")

@@ -208,6 +208,30 @@ class GenerateOpenApiTest {
         }
     }
 
+    @Test
+    fun `a provider reads a file by its path in the project`() {
+        TestBuild().use { build ->
+            build.sample("sample.SampleContractsKt.fileTitleApi")
+            build.write("config/title.txt", "Title of the project")
+
+            build.build("generateOpenApi")
+
+            assertEquals("Title of the project", build.title())
+        }
+    }
+
+    @Test
+    fun `a project in a directory with a non-ASCII name gets its document`() {
+        // A letter that the code pages of Western and Central European Windows share: java takes no other on a classpath.
+        TestBuild(directoryName = "projet-\u00e9").use { build ->
+            build.javaProvider("/items")
+
+            build.build("generateOpenApi")
+
+            assertEquals(setOf("/items"), build.keys("paths"))
+        }
+    }
+
     @TestFactory
     fun `a provider that cannot deliver a document fails the build naming it and the reason`(): List<DynamicTest> =
         listOf(

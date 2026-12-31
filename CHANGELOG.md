@@ -9,7 +9,8 @@ All notable changes to this project are documented in this file. The format foll
 
 - Gradle plugin `io.github.mrlarkyy.http4k-openapi` (Gradle 9.0 and newer, not published yet): the `generateOpenApi`
   task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
-  The function runs in a separate JVM on the project's runtime classpath; the task is cacheable.
+  The function runs in a separate JVM on the project's runtime classpath and in the project directory. The task is
+  cacheable; declare files that the function reads as inputs of the task (`inputs.file`).
 - The plugin's `checkOpenApi` task, run by `check`: it compares the generated document with the approved one in
   `openapi/baseline.json` (`http4kOpenApi.baselineFile`), lists the changes (at most 1000 of each kind) and fails on
   those that can break a client of the baseline, such as a removed operation, server URL or response property or a new
