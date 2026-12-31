@@ -15,6 +15,9 @@ import java.nio.file.Files
  * Fails when the generated document has a change that can break a client of the approved one, and lists the changes, up
  * to 1000 of each kind. Registered as `checkOpenApi` and run by `check`; see [Http4kOpenApiExtension] for the baseline.
  *
+ * A removed property is breaking in a request as well as in a response: a strict server rejects a request property it no
+ * longer knows and a lenient one drops it. Accept the removal by updating the baseline.
+ *
  * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
  * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not
  * compared and do not fail the task. Removing a security scheme does fail it while a `security` of the generated document

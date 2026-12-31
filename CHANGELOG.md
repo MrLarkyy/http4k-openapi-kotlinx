@@ -1,7 +1,11 @@
 # Changelog
 
 All notable changes to this project are documented in this file. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Changes are listed under Unreleased until they are released, grouped as Added, Changed, Deprecated, Removed, Fixed
+and Security. Entries are written for users of the library and name every breaking change.
 
 ## [Unreleased]
 
@@ -13,12 +17,14 @@ All notable changes to this project are documented in this file. The format foll
   cacheable; declare files that the function reads as inputs of the task (`inputs.file`).
 - The plugin's `checkOpenApi` task, run by `check`: it compares the generated document with the approved one in
   `openapi/baseline.json` (`http4kOpenApi.baselineFile`), lists the changes (at most 1000 of each kind) and fails on
-  those that can break a client of the baseline, such as a removed operation, server URL or response property or a new
-  required request property. Limitation: while either document holds a reference that the check does not follow, such
+  those that can break a client of the baseline, such as a removed operation, server URL, request property or response
+  property or a new required request property. A removed request property counts because a strict server rejects it and
+  a lenient one drops it; accept it by updating the baseline. Limitation: while either document holds a reference that the check does not follow, such
   as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf` or `anyOf`, any change of the
   document outside `info` fails until the baseline is updated. The comparison runs in a separate JVM limited to 2 GiB
   of heap and 2 minutes. A missing, malformed or oversized baseline, or one that needs more than that, fails the task;
   nothing is read from the network.
+- A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or
@@ -38,3 +44,5 @@ All notable changes to this project are documented in this file. The format foll
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
+
+[Unreleased]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/commits/main

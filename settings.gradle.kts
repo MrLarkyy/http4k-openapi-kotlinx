@@ -18,3 +18,4 @@ rootProject.name = "http4k-openapi-kotlinx"
 
 include(":core", ":http4k", ":tests")
 include(":gradle-plugin")
+include(":samples:java", ":samples:kotlin")
