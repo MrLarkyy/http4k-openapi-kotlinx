@@ -3,6 +3,7 @@ package io.github.mrlarkyy.http4k.openapi.tests.golden
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.listDirectoryEntries
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -130,6 +131,18 @@ class GoldenFilesTest {
         assertEquals("base\n", Files.readString(dir.resolve("a.json")))
         assertFalse(Files.exists(dir.resolve("a.current.json")))
         assertEquals("newest\n", Files.readString(dir.resolve("a.newest.json")))
+    }
+
+    @Test
+    fun `approving the first entry that renders a golden writes its own file`() {
+        files(MatrixEntry.CURRENT).approve("a", "x\n", MatrixEntry.CURRENT)
+
+        assertEquals("x\n", Files.readString(dir.resolve("a.current.json")))
+        assertFalse(Files.exists(dir.resolve("a.json")))
+
+        files(MatrixEntry.NEWEST).approve("a", "x\n", MatrixEntry.CURRENT)
+
+        assertEquals(listOf("a.current.json"), dir.listDirectoryEntries().map { it.fileName.toString() })
     }
 
     @Test
