@@ -27,6 +27,9 @@ public fun processIdApi(): HttpHandler = contractOf(ProcessHandle.current().pid(
 /** Throws. */
 public fun broken(): HttpHandler = error("the sample contract is broken")
 
+/** Throws with a stack trace longer than the build logs. */
+public fun verbose(): HttpHandler = error("x".repeat(30_000))
+
 /** Returns no handler. */
 public fun wrongType(): String = "not a handler"
 

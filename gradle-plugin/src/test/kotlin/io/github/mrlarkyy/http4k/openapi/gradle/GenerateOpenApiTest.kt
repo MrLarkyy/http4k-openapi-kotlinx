@@ -130,6 +130,29 @@ class GenerateOpenApiTest {
         }
 
     @Test
+    fun `a failing provider's stack trace is logged`() {
+        TestBuild().use { build ->
+            build.sample("sample.SampleContractsKt.broken")
+
+            val result = build.buildAndFail("generateOpenApi")
+
+            assertContains(result.output, "at sample.SampleContractsKt.broken")
+        }
+    }
+
+    @Test
+    fun `an endless stack trace of the provider is cut in the log`() {
+        TestBuild().use { build ->
+            build.sample("sample.SampleContractsKt.verbose")
+
+            val result = build.buildAndFail("generateOpenApi")
+
+            assertContains(result.output, "x".repeat(10_000))
+            assertFalse(result.output.contains("x".repeat(20_000)))
+        }
+    }
+
+    @Test
     @Timeout(value = 5, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `a thread left behind by the provider does not hang the build`() {
         TestBuild().use { build ->
