@@ -1,8 +1,5 @@
 package io.github.mrlarkyy.http4k.openapi.reference.app
 
-import java.util.logging.Handler
-import java.util.logging.LogRecord
-import java.util.logging.Logger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -43,7 +40,7 @@ class AppConfigTest {
             listOf(
                 "Environment variable DB_PASSWORD is not set",
                 "Environment variable DB_USER is not set",
-                "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials",
+                "Environment variable DB_URL must be of the form jdbc:postgresql://host[:port]/database[?sslmode=mode]",
                 "Environment variable KAFKA_BOOTSTRAP_SERVERS must be a list of host:port",
                 "Environment variable KAFKA_TOPIC must be a Kafka topic name",
                 "Environment variable HTTP_HOST must be a host name or address",
@@ -54,59 +51,55 @@ class AppConfigTest {
     }
 
     @Test
-    fun `a database URL with credentials in any form is refused without quoting it`() {
+    fun `a plain database URL is accepted`() {
         val urls =
             listOf(
-                "jdbc:postgresql://orders:secret@db/orders",
-                "jdbc:postgresql://orders:se/cret@db/orders",
-                "jdbc:postgresql://orders:secret%40db/orders",
-                "jdbc:postgresql://db/orders?sslpassword=secret",
-                "jdbc:postgresql://db/orders?pass%77ord=secret",
-                "jdbc:postgresql://db/orders?token=secret%",
+                "jdbc:postgresql://127.0.0.1:5432/orders",
+                "jdbc:postgresql://db.example/orders",
+                "jdbc:postgresql://[::1]:5432/orders_db",
+                "jdbc:postgresql://db:65535/orders?sslmode=verify-full",
             )
 
-        val messages =
-            urls.map { url ->
-                assertFailsWith<IllegalArgumentException> { AppConfig.fromEnvironment(required + ("DB_URL" to url)) }.message
-            }
-
-        assertEquals(List(urls.size) { "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials" }, messages)
+        assertEquals(urls, urls.map { AppConfig.fromEnvironment(required + ("DB_URL" to it)).databaseUrl })
     }
 
     @Test
-    fun `a database URL the driver cannot parse is refused without quoting or logging it`() {
-        val urls = listOf("jdbc:postgresql://db.example", "jdbc:postgresql://db.example:54x2/ordersdb")
+    fun `a refused database URL appears in no output or exception`() {
+        val urls =
+            listOf(
+                "jdbc:postgresql://orders:s3cret-marker/ordersdb",
+                "jdbc:postgresql://s3cret-marker",
+                "jdbc:postgresql:s3cret-marker",
+                "jdbc:postgresql:///s3cret-marker",
+                "orders:s3cret-marker@db/orders",
+                "postgresql://orders:s3cret-marker@db/orders",
+                "jdbc:postgresql://orders:s3cret-marker@db/orders",
+                "jdbc:postgresql://orders:s3cret/-marker@db/orders",
+                "jdbc:postgresql://orders:s3cret-marker%40db/orders",
+                "jdbc:postgresql://db/orders?password=s3cret-marker",
+                "jdbc:postgresql://db/orders?sslpassword=s3cret-marker",
+                "jdbc:postgresql://db/orders?pass%77ord=s3cret-marker",
+                "jdbc:postgresql://db/orders?token=s3cret-marker%",
+                "jdbc:postgresql://db/orders?sslmode=s3cret-marker",
+                "jdbc:postgresql://db/orders?s3cret-marker",
+                "jdbc:postgresql://db:0/s3cret-marker",
+                "jdbc:postgresql://db:65536/s3cret-marker",
+                "jdbc:postgresql://db/orders s3cret-marker",
+                " jdbc:postgresql://db/s3cret-marker",
+                "jdbc:postgresql://db/s3cret-marker\n",
+            )
 
-        val (messages, logged) =
-            recordingDriverLog {
+        val (failures, output) =
+            capturingOutput {
                 urls.map { url ->
-                    assertFailsWith<IllegalArgumentException> { AppConfig.fromEnvironment(required + ("DB_URL" to url)) }.message
+                    assertFailsWith<IllegalArgumentException> { AppConfig.fromEnvironment(required + ("DB_URL" to url)) }
                 }
             }
 
-        assertEquals(List(urls.size) { "Environment variable DB_URL must be a jdbc:postgresql: URL without credentials" }, messages)
-        assertEquals(emptyList(), logged.filter { "db.example" in it })
-    }
-
-    // pgjdbc logs through java.util.logging; a record holds the URL in its parameters, not in its message.
-    private fun <T> recordingDriverLog(block: () -> T): Pair<T, List<String>> {
-        val logged = mutableListOf<String>()
-        val handler =
-            object : Handler() {
-                override fun publish(record: LogRecord) {
-                    logged += "${record.message} ${record.parameters.orEmpty().joinToString()}"
-                }
-
-                override fun flush() = Unit
-
-                override fun close() = Unit
-            }
-        val logger = Logger.getLogger("org.postgresql")
-        logger.addHandler(handler)
-        return try {
-            block() to logged
-        } finally {
-            logger.removeHandler(handler)
-        }
+        val expected = "Environment variable DB_URL must be of the form jdbc:postgresql://host[:port]/database[?sslmode=mode]"
+        assertEquals(List(urls.size) { expected }, failures.map { it.message })
+        assertEquals("", output)
+        val exceptions = failures.joinToString("\n") { it.stackTraceToString() }
+        assertEquals(emptyList(), (urls + "s3cret-marker").filter { it in exceptions })
     }
 }

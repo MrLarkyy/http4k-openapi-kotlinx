@@ -88,6 +88,11 @@ stack frames are logged, for the relay and the consumer with the SQL state of th
 exception message, stack trace or status description, because a message can quote a value: a failed database statement
 keeps its error status, exception type and SQL state.
 
+`DB_URL` has the form `jdbc:postgresql://host[:port]/database[?sslmode=mode]`; anything else is refused, because the
+driver logs what it cannot parse. The credentials belong in `DB_USER` and `DB_PASSWORD`. An invalid variable stops the
+start without its value being logged. The host, port and database name of an accepted `DB_URL` are not secret: they can
+appear in the log of a failed connection and in database spans.
+
 ## Event delivery
 
 1. A use case stores its state change and its events in one transaction, the events in `outbox_event`.

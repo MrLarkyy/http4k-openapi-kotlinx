@@ -16,7 +16,6 @@ dependencies {
     implementation(libs.opentelemetry.exporter.otlp)
     implementation(libs.opentelemetry.jdbc)
     implementation(libs.hikaricp)
-    implementation(libs.postgresql)
     implementation(libs.slf4j.api)
     implementation(libs.jul.to.slf4j)
     runtimeOnly(libs.logback.classic)

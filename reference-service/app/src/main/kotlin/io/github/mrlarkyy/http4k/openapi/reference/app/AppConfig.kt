@@ -1,10 +1,5 @@
 package io.github.mrlarkyy.http4k.openapi.reference.app
 
-import org.postgresql.Driver
-import java.net.URLDecoder
-import java.util.logging.Level
-import java.util.logging.Logger
-
 /** What the service needs to start. A plain class, so no `toString` can print the password. */
 public class AppConfig(
     public val databaseUrl: String,
@@ -20,6 +15,11 @@ public class AppConfig(
 ) {
     public companion object {
         private const val MAX_PORT = 65535
+        private val DATABASE_URL =
+            Regex(
+                """jdbc:postgresql://(?:\[[0-9A-Fa-f:.]+]|[A-Za-z0-9._-]+)(?::(\d{1,5}))?/[A-Za-z0-9._-]+""" +
+                    """(?:\?sslmode=(?:disable|allow|prefer|require|verify-ca|verify-full))?""",
+            )
         private val SERVER = Regex("""(\[[0-9A-Fa-f:.]+]|[A-Za-z0-9._-]+):(\d{1,5})""")
         private val KAFKA_NAME = Regex("""(?!\.{1,2}$)[A-Za-z0-9._-]{1,249}""")
         private val HOST = Regex("""[A-Za-z0-9._:-]+""")
@@ -48,9 +48,12 @@ public class AppConfig(
             val defaults = AppConfig("", "", "", "")
             return AppConfig(
                 databaseUrl =
-                    valid("DB_URL", required("DB_URL"), "a jdbc:postgresql: URL without credentials") {
-                        isCredentialFreeUrl(it) && isParsableByDriver(it)
-                    },
+                    valid(
+                        "DB_URL",
+                        required("DB_URL"),
+                        "of the form jdbc:postgresql://host[:port]/database[?sslmode=mode]",
+                        ::isDatabaseUrl,
+                    ),
                 databaseUser = required("DB_USER"),
                 databasePassword = required("DB_PASSWORD"),
                 kafkaBootstrapServers =
@@ -70,30 +73,12 @@ public class AppConfig(
             )
         }
 
-        // pgjdbc, the pool and the migrations quote the URL in messages and logs, so it must hold no secret.
-        private fun isCredentialFreeUrl(url: String): Boolean {
-            // Decoded, because pgjdbc decodes parts of the URL. A broken escape would make it quote the URL.
-            val decoded =
-                try {
-                    URLDecoder.decode(url, Charsets.UTF_8)
-                } catch (_: IllegalArgumentException) {
-                    return false
-                }
-            // `user:secret@host` is not a form pgjdbc reads: it fails quoting all of it. `password=` covers sslpassword.
-            return url.startsWith("jdbc:postgresql:") && '@' !in decoded && !decoded.contains("password=", ignoreCase = true)
-        }
-
-        // A URL the driver cannot parse is quoted in full by the pool that is given it, and by the driver while parsing:
-        // its logger is off for the length of the check.
-        private fun isParsableByDriver(url: String): Boolean {
-            val logger = Logger.getLogger(Driver::class.java.name)
-            val level = logger.level
-            logger.level = Level.OFF
-            return try {
-                Driver().acceptsURL(url)
-            } finally {
-                logger.level = level
-            }
+        // Checked here and not by pgjdbc, which logs the parts of a URL it cannot parse. The form has no place for a
+        // user, a password or an escape, because the driver quotes host, port and database when it cannot connect.
+        private fun isDatabaseUrl(url: String): Boolean {
+            val match = DATABASE_URL.matchEntire(url) ?: return false
+            val port = match.groups[1]?.value ?: return true
+            return port.toInt() in 1..MAX_PORT
         }
 
         private fun isServer(entry: String): Boolean {
