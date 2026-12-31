@@ -1,0 +1,152 @@
+{
+  "components": {
+    "schemas": {
+      "Item": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {}
+  },
+  "info": {
+    "description": "",
+    "title": "golden",
+    "version": "v1"
+  },
+  "openapi": "3.0.0",
+  "paths": {
+    "/forms": {
+      "post": {
+        "deprecated": false,
+        "operationId": "postForms",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {},
+            "description": ""
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/items": {
+      "post": {
+        "callbacks": {
+          "created": {
+            "/{$request.query.filter}": {
+              "post": {
+                "deprecated": false,
+                "parameters": [],
+                "requestBody": {
+                  "content": {
+                    "application/json": {
+                      "example": {
+                        "name": "pen"
+                      },
+                      "schema": {
+                        "$ref": "#/components/schemas/Item"
+                      }
+                    }
+                  },
+                  "required": true
+                },
+                "responses": {
+                  "200": {
+                    "content": {},
+                    "description": ""
+                  }
+                },
+                "summary": "<unknown>"
+              }
+            }
+          }
+        },
+        "deprecated": false,
+        "operationId": "postItems",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "filter",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "name": "pen"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Item"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "name": "pen"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          "items"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "",
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "items"
+    }
+  ]
+}

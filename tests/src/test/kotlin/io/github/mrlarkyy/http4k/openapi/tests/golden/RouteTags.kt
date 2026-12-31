@@ -10,7 +10,7 @@ object RouteTags {
     /** A tag named [name] with [description], which keeps http4k from rendering its empty default tag. */
     fun of(
         name: String,
-        description: String,
+        description: String?,
     ): Tag {
         val constructor =
             Tag::class.java.constructors

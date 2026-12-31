@@ -16,6 +16,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.collectOperationSchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.collectSchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.repaired
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.withRenamedOperationRefs
@@ -152,8 +153,15 @@ public class KotlinxApiRenderer
          * in the form of the document's OpenAPI version, names the instantiations of generic classes after their
          * element types, and sorts `components/schemas` by name. A schema that an operation or webhook refers to and
          * that http4k left out, as 6.0.0.0 does for webhook bodies, is added.
+         *
+         * A `description` without a value is left out. Several examples of one request body or response become the
+         * schema itself when they have the same one, and otherwise an `anyOf` of their schemas instead of http4k's
+         * `oneOf`.
          */
-        override fun api(api: Api<JsonElement>): JsonElement = inForm(openApi3.api(api), SchemaForm.of(api.openapi))
+        override fun api(api: Api<JsonElement>): JsonElement {
+            val assembled = openApi3.api(api)
+            return inForm((assembled as? JsonObject)?.repaired() ?: assembled, SchemaForm.of(api.openapi))
+        }
 
         /**
          * Renders the schema of [obj] from its descriptor when it is an instance of a `@Serializable` class or

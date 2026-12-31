@@ -641,10 +641,12 @@ class KotlinxApiRendererTest {
                     descriptionPath = "/openapi.json"
                     routes +=
                         "/a" meta {
+                            description = "First."
                             receiving(lens to parse("""{"name":"one"}"""), "Shared")
                         } bindContract POST to { _: Request -> Response(OK) }
                     routes +=
                         "/b" meta {
+                            description = "Second."
                             receiving(lens to parse("""{"name":"two"}"""), "Shared")
                         } bindContract POST to { _: Request -> Response(OK) }
                 }
