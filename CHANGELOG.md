@@ -21,6 +21,10 @@ and Security. Entries are written for users of the library and name every breaki
   and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
   details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
   bytes.
+- In `filters` (not published yet): `RequestIdPropagation` keeps the valid `X-Request-Id` of an incoming request or
+  generates one, echoes it in the response and, with its client filter, forwards it on outgoing requests.
+- In `filters` (not published yet): `ConditionalRequestFilter` answers `If-None-Match` and `If-Match` preconditions
+  (RFC 9110) with 304 or 412; a write with a precondition that does not hold does not reach the handler.
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - Both artifacts come with a sources jar and a Javadoc jar. The Javadoc jar holds the README; the KDoc is in the
   sources jar.
