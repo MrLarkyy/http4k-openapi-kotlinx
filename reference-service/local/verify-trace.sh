@@ -45,8 +45,9 @@ trap finish EXIT
 deadline=$((SECONDS + 300))
 while true; do
     kill -0 "$service" 2>/dev/null || fail "runLocal ended before the service listened"
-    curl --silent --max-time 5 --output /dev/null "$api/openapi.json" && break
-    [ "$SECONDS" -lt "$deadline" ] || fail "the service did not listen on $api within 5 minutes"
+    # Only the log of this run counts: while Gradle builds, something else can take the port and answer on it.
+    grep --quiet "Listening on port ${api##*:}" "$log" && break
+    [ "$SECONDS" -lt "$deadline" ] || fail "the service did not log that it listens on $api within 5 minutes"
     sleep 2
 done
 
