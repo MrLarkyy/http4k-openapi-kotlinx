@@ -170,7 +170,7 @@ internal class RefResolver(
         ): JsonElement? {
             var element: JsonElement = from
             for (token in pointer.substring(1).split('/')) {
-                val name = decoded(token).replace("~1", "/").replace("~0", "~")
+                val name = name(token)
                 element =
                     when (val parent = element) {
                         is JsonObject -> parent[name]
@@ -180,6 +180,13 @@ internal class RefResolver(
             }
             return element
         }
+
+        /**
+         * The name that the [token] of a JSON pointer stands for, as it stands in a `$ref`.
+         *
+         * @throws IllegalArgumentException when it is not validly percent-encoded
+         */
+        fun name(token: String): String = decoded(token).replace("~1", "/").replace("~0", "~")
 
         /** A `$ref` is a URI, so its fragment may be percent-encoded; a `+` in it stands for itself. */
         fun decoded(token: String): String = URLDecoder.decode(token.replace("+", "%2B"), Charsets.UTF_8)

@@ -10,10 +10,6 @@ internal class OpenApiComparison(
     private val baseline = ReferenceScopes.qualified(baseline, "baseline")
     private val current = ReferenceScopes.qualified(current, "current")
 
-    /** The reference that [compare] found and does not follow, if the documents differ and hold one. */
-    var unfollowed: UnfollowedReference? = null
-        private set
-
     /** The changes, ordered by their place in the documents. Paths are matched by their exact template. */
     fun compare(): List<Change> {
         val collector = ChangeCollector(DocumentSide(baseline, "baseline"), DocumentSide(current, "current"))
@@ -43,11 +39,14 @@ internal class OpenApiComparison(
         return collector.changes()
     }
 
-    /** A reference that is not followed can lead to any part of the document, so with one any difference may be breaking. */
+    /**
+     * A reference that is not followed can lead to any part of the document, so with one any difference may be breaking,
+     * other than one of the [InfoTexts].
+     */
     private fun unfollowed(collector: ChangeCollector) {
-        if (baseline - "info" == current - "info") return
-        val found = UnfollowedReference.first(collector.before) ?: UnfollowedReference.first(collector.after) ?: return
-        unfollowed = found
+        if (InfoTexts.without(baseline) == InfoTexts.without(current)) return
+        val found =
+            DocumentReferences.of(collector.before).unfollowed ?: DocumentReferences.of(collector.after).unfollowed ?: return
         collector.breaking(
             found.pointer,
             "the documents differ and hold a reference that is not followed, to '${found.target}', so the change cannot be classified",

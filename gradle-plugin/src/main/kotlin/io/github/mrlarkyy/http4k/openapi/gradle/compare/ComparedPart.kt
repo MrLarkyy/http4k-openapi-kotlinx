@@ -59,6 +59,9 @@ internal enum class ComparedPart(
             else -> WHOLE
         }
 
+    /** What the member [key] is; `null` for one without a meaning for a client. */
+    fun meaningful(key: String): ComparedPart? = if (isMeaningless(key)) null else member(key)
+
     /** What each element is of an array that is this part. */
     fun element(): ComparedPart = listed ?: WHOLE
 

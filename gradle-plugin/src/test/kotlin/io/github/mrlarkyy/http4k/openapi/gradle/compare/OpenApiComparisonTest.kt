@@ -361,6 +361,10 @@ class OpenApiComparisonTest {
 
     private val header = ok("""{"headers":{"h":{"schema":{"${'$'}ref":"https://a.invalid/b"}}}}""")
 
+    /** A schema whose discriminator names a schema in `info` that is not a branch of its union. */
+    private val mapped =
+        """{"oneOf":[{"type":"object"}],"discriminator":{"propertyName":"k","mapping":{"a":"#/info/x-s/Leaf"}}}"""
+
     private val references =
         listOf(
             Row(
@@ -476,6 +480,24 @@ class OpenApiComparisonTest {
                 "an unchanged unknown keyword with a reference as an example",
                 ok("""{${json("""{"not":{"example":{"${'$'}ref":"#/nowhere"}}}""")}}"""),
                 ok("""{${json("""{"not":{"example":{"${'$'}ref":"#/nowhere"}}}""")}}"""),
+                emptyList(),
+            ),
+            Row(
+                "a changed schema in the info behind a dynamic reference",
+                body(json("""{"${'$'}dynamicRef":"#/info/x-s/Leaf"}""")) + ""","info":{"x-s":{"Leaf":{"maxLength":9}}}""",
+                body(json("""{"${'$'}dynamicRef":"#/info/x-s/Leaf"}""")) + ""","info":{"x-s":{"Leaf":{"maxLength":3}}}""",
+                listOf("B $at/requestBody/$media/schema/${'$'}dynamicRef"),
+            ),
+            Row(
+                "a changed schema in the info behind the mapping of a discriminator",
+                body(json(mapped)) + ""","info":{"x-s":{"Leaf":{"maxLength":9}}}""",
+                body(json(mapped)) + ""","info":{"x-s":{"Leaf":{"maxLength":3}}}""",
+                listOf("B $at/requestBody/$media/schema/discriminator"),
+            ),
+            Row(
+                "a changed title beside a dynamic reference",
+                body(json("""{"${'$'}dynamicRef":"#/info/x-s/Leaf"}""")) + ""","info":{"title":"a"}""",
+                body(json("""{"${'$'}dynamicRef":"#/info/x-s/Leaf"}""")) + ""","info":{"title":"b"}""",
                 emptyList(),
             ),
         )
@@ -623,11 +645,284 @@ class OpenApiComparisonTest {
             ),
         )
 
+    private fun ref(target: String): String = """{"${'$'}ref":"$target"}"""
+
+    private val tightened = "the 'maxLength' limit was tightened"
+    private val meaningless = "differs, without a meaning for a client"
+    private val notFollowed = "the documents differ and hold a reference that is not followed"
+    private val texts = "a" to "b"
+    private val lengths = "9" to "3"
+
+    /** The same document with each of the [values] in it. */
+    private fun changed(
+        name: String,
+        values: Pair<String, String>,
+        expected: List<String>,
+        members: (String) -> String,
+    ): Row = Row(name, members(values.first), members(values.second), expected)
+
+    /** A report of nothing but a difference at [pointer] that has no meaning for a client. */
+    private fun compatible(pointer: String): List<String> =
+        listOf("Breaking (0)", "Not compared (0)", "Compatible (1)", "$pointer: $meaningless")
+
+    /** A report of a breaking [change] and of a difference at [pointer] that is not judged there. */
+    private fun opened(
+        change: String,
+        pointer: String,
+    ): List<String> = listOf("Breaking (1)", change, "Not compared (1)", "$pointer: $unjudged", "Compatible (0)")
+
+    /** A report of nothing but a [change] that is not compared and of a difference at [pointer] that is part of it. */
+    private fun notCompared(
+        change: String,
+        pointer: String,
+    ): List<String> =
+        listOf(
+            "Breaking (0)",
+            "Not compared (2)",
+            "$change: changed, not compared",
+            "$pointer: part of the change at $change",
+            "Compatible (0)",
+        )
+
+    /** A report of the reference to [target] at [pointer] that is not followed and of a difference at [other]. */
+    private fun unfollowed(
+        pointer: String,
+        target: String,
+        other: String,
+    ): List<String> =
+        listOf(
+            "Breaking (1)",
+            "$pointer: $notFollowed, to '$target', so the change cannot be classified",
+            "Not compared (1)",
+            "$other: differs, not compared, as the reference to '$target' is not followed",
+            "Compatible (0)",
+        )
+
+    private val oneSided =
+        listOf(
+            "Breaking (3)",
+            "$requested: $tightened",
+            "$requested/${'$'}ref: part of the change at $requested",
+            "$requested/maxLength: part of the change at $requested",
+            "Not compared (1)",
+            "/x-s/I/maxLength: $unjudged",
+            "Compatible (0)",
+        )
+
+    private val leaf = "#/x-s/Leaf"
+
+    /** The targets that the comparison reads through a reference as it reads them at their place. */
+    private val known =
+        listOf(
+            changed("a description of a component schema", texts, compatible("/components/schemas/I/description")) {
+                item("components/schemas", """"components":{"schemas":{"I":{"description":"$it"}}}""")
+            },
+            changed("a description of a component parameter", texts, compatible("/components/parameters/I/description")) {
+                get("""{"parameters":[${ref("#/components/parameters/I")}]}""") +
+                    ""","components":{"parameters":{"I":{$query,"description":"$it"}}}"""
+            },
+            changed("a description of a component request body", texts, compatible("/components/requestBodies/I/description")) {
+                get("""{"requestBody":${ref("#/components/requestBodies/I")}}""") +
+                    ""","components":{"requestBodies":{"I":{"description":"$it","content":{}}}}"""
+            },
+            changed("a description of a component response", texts, compatible("/components/responses/I/description")) {
+                ok(ref("#/components/responses/I")) + ""","components":{"responses":{"I":{"description":"$it"}}}"""
+            },
+            changed("a description in a component path item", texts, compatible("/components/pathItems/I/get/description")) {
+                """"paths":{"/a":${ref("#/components/pathItems/I")}},"components":{"pathItems":{"I":{"get":{"description":"$it"}}}}"""
+            },
+            changed("a description of a security scheme", texts, compatible("/components/securitySchemes/k/description")) {
+                get("""{"security":[{"k":[]}]}""") +
+                    ""","components":{"securitySchemes":{"k":{"type":"http","scheme":"basic","description":"$it"}}}"""
+            },
+            changed("a description of a schema behind another one", texts, compatible("/components/schemas/J/description")) {
+                val other = ref("#/components/schemas/J")
+                item("components/schemas", """"components":{"schemas":{"I":$other,"J":{"description":"$it"}}}""")
+            },
+            changed("a description of a schema that refers to itself", texts, compatible("/components/schemas/I/description")) {
+                val next = ref("#/components/schemas/I")
+                item("components/schemas", """"components":{"schemas":{"I":{"description":"$it","properties":{"next":$next}}}}""")
+            },
+            changed("a version beside a reference to another document", "1" to "2", compatible("/info/version")) {
+                """"info":{"title":"t","version":"$it"},"components":{"schemas":{"A":${ref("x.json")}}}"""
+            },
+        )
+
+    /** The targets in a member that the comparison skips at its place. */
+    private val skipped =
+        listOf(
+            changed(
+                "a parameter in an extension",
+                "false" to "true",
+                opened("$at/parameters/0/required: became required", "/x-params/P/required"),
+            ) { get("""{"parameters":[${ref("#/x-params/P")}]}""") + ""","x-params":{"P":{$query,"required":$it}}""" },
+            changed(
+                "a response in an extension",
+                "string" to "integer",
+                opened(
+                    "$at/responses/200/$media/schema/type: the type changed from [string] to [integer]",
+                    "/x-res/R/$media/schema/type",
+                ),
+            ) { ok(ref("#/x-res/R")) + ""","x-res":{"R":{${json("""{"type":"$it"}""")}}}""" },
+            changed(
+                "a request body in an extension",
+                lengths,
+                opened("$requested: $tightened", "/x-rb/B/$media/schema/maxLength"),
+            ) { get("""{"requestBody":${ref("#/x-rb/B")}}""") + ""","x-rb":{"B":{${json("""{"maxLength":$it}""")}}}""" },
+            changed(
+                "a request body in an extension of the components",
+                lengths,
+                opened("$requested: $tightened", "/components/x-b/B/$media/schema/maxLength"),
+            ) {
+                get("""{"requestBody":${ref("#/components/x-b/B")}}""") +
+                    ""","components":{"x-b":{"B":{${json("""{"maxLength":$it}""")}}}}"""
+            },
+            Row(
+                "a schema in an extension that only the generated document refers to",
+                body(json("""{"maxLength":9}""")) + ""","x-s":{"I":{"maxLength":9}}""",
+                item("x-s", """"x-s":{"I":{"maxLength":3}}"""),
+                oneSided,
+            ),
+            Row(
+                "a schema in an extension that only the baseline refers to",
+                item("x-s", """"x-s":{"I":{"maxLength":9}}"""),
+                body(json("""{"maxLength":3}""")) + ""","x-s":{"I":{"maxLength":3}}""",
+                oneSided,
+            ),
+            changed(
+                "a description of a schema in an extension that refers to itself",
+                texts,
+                listOf("Breaking (0)", "Not compared (1)", "/x-s/I/description: $unjudged", "Compatible (0)"),
+            ) { item("x-s", """"x-s":{"I":{"description":"$it","properties":{"next":${ref("#/x-s/I")}}}}""") },
+            changed(
+                "a component schema that only refers into an extension",
+                lengths,
+                opened("#/components/schemas/I: $tightened", "/x-s/Leaf/maxLength"),
+            ) { item("components/schemas", """"components":{"schemas":{"I":${ref(leaf)}}},"x-s":{"Leaf":{"maxLength":$it}}""") },
+            changed(
+                "a component schema that only refers into a default",
+                lengths,
+                opened("#/components/schemas/I: $tightened", "/components/schemas/H/default/maxLength"),
+            ) {
+                val default = ref("#/components/schemas/H/default")
+                item("components/schemas", """"components":{"schemas":{"I":$default,"H":{"default":{"maxLength":$it}}}}""")
+            },
+            changed(
+                "the items of a component schema that only refers into an extension",
+                lengths,
+                opened("#/components/schemas/I: $tightened", "/x-s/Leaf/maxLength"),
+            ) {
+                body(json("""{"items":${ref("#/components/schemas/I")}}""")) +
+                    ""","components":{"schemas":{"I":${ref(leaf)}}},"x-s":{"Leaf":{"maxLength":$it}}"""
+            },
+            changed(
+                "two component schemas in a row that only refer into an extension",
+                lengths,
+                opened("#/components/schemas/I: $tightened", "/x-s/Leaf/maxLength"),
+            ) {
+                val schemas = """"I":${ref("#/components/schemas/J")},"J":${ref(leaf)}"""
+                item("components/schemas", """"components":{"schemas":{$schemas}},"x-s":{"Leaf":{"maxLength":$it}}""")
+            },
+            Row(
+                "an added target in an extension that a parameter of a removed path refers to",
+                """"paths":{"/b":{"get":{"parameters":[${ref("#/x-params/Gone")}]}}},"x-params":{}""",
+                """"paths":{},"x-params":{"Gone":{$query}}""",
+                opened("/paths/~1b: path removed", "/x-params/Gone"),
+            ),
+        )
+
+    /** The targets of references that the comparison does not follow, or follows as another kind of object. */
+    private val unread =
+        listOf(
+            changed(
+                "a description of a schema outside the components",
+                texts,
+                notCompared("/definitions", "/definitions/I/description"),
+            ) { item("definitions", """"definitions":{"I":{"description":"$it"}}""") },
+            changed(
+                "a description of a schema in an unknown section of the components",
+                texts,
+                listOf("Breaking (0)", "Not compared (1)", "/components/foo/I/description: $unjudged", "Compatible (0)"),
+            ) { item("components/foo", """"components":{"foo":{"I":{"description":"$it"}}}""") },
+            changed(
+                "a description of a component schema that only a callback refers to",
+                texts,
+                notCompared("#/components/schemas/I", "/components/schemas/I/description"),
+            ) {
+                val post = """{"requestBody":{${json(ref("#/components/schemas/I"))}}}"""
+                get("""{"callbacks":{"c":{"/x":{"post":$post}}}}""") + ""","components":{"schemas":{"I":{"description":"$it"}}}"""
+            },
+            changed(
+                "a description of a component schema that a request body and a header refer to",
+                texts,
+                notCompared("#/components/schemas/I", "/components/schemas/I/description"),
+            ) {
+                val schema = ref("#/components/schemas/I")
+                get("""{"requestBody":{${json(schema)}},"responses":{"200":{"headers":{"h":{"schema":$schema}}}}}""") +
+                    ""","components":{"schemas":{"I":{"description":"$it"}}}"""
+            },
+            changed(
+                "a description of a component schema behind one that is referred to as a parameter",
+                texts,
+                notCompared("#/components/schemas/J", "/components/schemas/J/description"),
+            ) {
+                val schemas = """"I":{$query,"items":${ref("#/components/schemas/J")}},"J":{"description":"$it"}"""
+                get("""{"parameters":[${ref("#/components/schemas/I")}]}""") + ""","components":{"schemas":{$schemas}}"""
+            },
+            changed(
+                "a description of a schema that is referred to by its anchor",
+                texts,
+                listOf("Breaking (0)", "Not compared (1)", "/components/schemas/K/description: $unjudged", "Compatible (0)"),
+            ) {
+                body(json(ref("#Key"))) + ""","components":{"schemas":{"K":{"${'$'}anchor":"Key","description":"$it"}}}"""
+            },
+            changed(
+                "a description beside a reference to another document",
+                texts,
+                unfollowed("/components/schemas/A/${'$'}ref", "x.json", "/components/schemas/B/description"),
+            ) { """"components":{"schemas":{"A":${ref("x.json")},"B":{"description":"$it"}}}""" },
+            changed(
+                "a contact beside a reference to another document",
+                texts,
+                unfollowed("/components/schemas/A/${'$'}ref", "x.json", "/info/contact/name"),
+            ) { """"info":{"contact":{"name":"$it"}},"components":{"schemas":{"A":${ref("x.json")}}}""" },
+            changed(
+                "a schema in the info behind a dynamic reference",
+                lengths,
+                unfollowed("$requested/${'$'}dynamicRef", "#/info/x-s/Leaf", "/info/x-s/Leaf/maxLength"),
+            ) { body(json("""{"${'$'}dynamicRef":"#/info/x-s/Leaf"}""")) + ""","info":{"x-s":{"Leaf":{"maxLength":$it}}}""" },
+            changed(
+                "a schema in the info behind the mapping of a discriminator",
+                lengths,
+                unfollowed("$requested/discriminator", "#/info/x-s/Leaf", "/info/x-s/Leaf/maxLength"),
+            ) { body(json(mapped)) + ""","info":{"x-s":{"Leaf":{"maxLength":$it}}}""" },
+        )
+
+    /** The comparison gives the change twice, as breaking for the request and as compatible for the response. */
+    private val twice =
+        listOf(
+            changed(
+                "a tightened component schema of a request and a response",
+                lengths,
+                listOf(
+                    "Breaking (2)",
+                    "#/components/schemas/I: $tightened",
+                    "/components/schemas/I/maxLength: part of the change at #/components/schemas/I",
+                    "Not compared (0)",
+                    "Compatible (0)",
+                ),
+            ) {
+                val content = json(ref("#/components/schemas/I"))
+                get("""{"requestBody":{$content},"responses":{"200":{$content}}}""") +
+                    ""","components":{"schemas":{"I":{"maxLength":$it}}}"""
+            },
+        )
+
     @TestFactory
     fun `the report lists no difference as compatible that can fail the check`(
         @TempDir directory: File,
     ): List<DynamicTest> =
-        reports.map { row ->
+        (reports + known + skipped + unread + twice).map { row ->
             dynamicTest(row.name) {
                 val baseline = document(row.baseline)
                 val current = document(row.current)

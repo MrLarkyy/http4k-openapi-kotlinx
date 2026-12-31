@@ -62,11 +62,13 @@ and Security. Entries are written for users of the library and name every breaki
   property or a new required request property. A removed request property counts because a strict server rejects it and
   a lenient one drops it; accept it by updating the baseline. Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
-  or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document outside `info` fails until the baseline is updated. The comparison runs in a
-  separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or oversized baseline, or one that needs
-  more than that, fails the task; nothing is read from the network. Every difference from the baseline, with its JSON
-  pointer and whether it is breaking, not compared or compatible, is written to `build/reports/openapi/changes.txt`
-  (`http4kOpenApi.reportFile`).
+  or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document
+  fails until the baseline is updated, other than one of the texts of `info` (title, summary, description, terms of
+  service, version). The comparison runs in a separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed
+  or oversized baseline, or one that needs more than that, fails the task; nothing is read from the network. Every
+  difference from the baseline, with its JSON pointer and whether it is breaking, not compared or compatible, is written
+  to `build/reports/openapi/changes.txt` (`http4kOpenApi.reportFile`); a difference is listed as compatible only where
+  the comparison knows that no reference leads to it.
 - The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
   for, never as part of `check`.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,

@@ -1,33 +1,13 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
-import io.github.mrlarkyy.http4k.openapi.gradle.internal.DocumentException
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import java.util.Collections
-import java.util.IdentityHashMap
 
 /** A reference to [target] at the [pointer] of a document that is not followed: what it leads to is not known. */
 internal data class UnfollowedReference(
     val pointer: String,
     val target: String,
 ) {
-    /**
-     * An [element] by its [key] in what is at [parent]; the key of one without a parent is where its pointers start.
-     * Pointers are only written out for the one that is reported.
-     */
-    private class Place(
-        val parent: Place?,
-        val key: String,
-        val element: JsonElement,
-        val holder: DocumentMember,
-    ) {
-        fun pointer(): String {
-            val path = generateSequence(this, Place::parent).toList().asReversed()
-            return path.first().key + path.drop(1).joinToString("") { "/" + it.key.replace("~", "~0").replace("/", "~1") }
-        }
-    }
-
     companion object {
         private const val SCHEMAS = "#/components/schemas/"
         private val UNIONS = listOf("oneOf", "anyOf")
@@ -38,63 +18,14 @@ internal data class UnfollowedReference(
         /** Which schema these mean depends on the way that led to them. */
         private val DYNAMIC = listOf("\$dynamicRef", "\$recursiveRef")
 
-        /**
-         * The first one in [document] where OpenAPI gives a reference a meaning, in the order of its keys, and after
-         * those the first one in what a local reference leads to, which can be anywhere, also in an example or an
-         * extension.
-         */
-        fun first(document: DocumentSide): UnfollowedReference? {
-            val pending = ArrayDeque<Place>()
-            pending.add(Place(null, "", document.root, DocumentMember.OBJECT))
-            val targets = ArrayDeque<Pair<String, DocumentMember>>()
-            val met = HashSet<Pair<String, DocumentMember>>()
-            // By identity: the hash code of an object covers everything below it.
-            val walked: MutableSet<JsonElement> = Collections.newSetFromMap(IdentityHashMap())
-            while (true) {
-                val place = pending.removeLastOrNull() ?: nextTarget(targets, document) ?: return null
-                // A link is only looked at in part, so what else leads to it looks again.
-                if (place.holder != DocumentMember.LINK && !walked.add(place.element)) continue
-                when (val element = place.element) {
-                    is JsonArray -> {
-                        for (index in element.indices.reversed()) {
-                            pending.add(Place(place, "$index", element[index], place.holder.element()))
-                        }
-                    }
-
-                    is JsonObject -> {
-                        val found = of(element, document) ?: scheme(place, element, document)
-                        found?.let { (key, target) -> return UnfollowedReference("${place.pointer()}/$key", target) }
-                        val local = document.localRef(element)
-                        local?.let { it to place.holder }?.takeIf(met::add)?.let(targets::add)
-                        for (key in element.keys.sortedDescending()) {
-                            if (place.holder.holds(key)) {
-                                pending.add(Place(place, key, element.getValue(key), place.holder.member(key)))
-                            }
-                        }
-                    }
-
-                    else -> {}
-                }
-            }
-        }
-
-        /** The next of the [targets] that exists, with the reference as the start of its pointers. */
-        private fun nextTarget(
-            targets: ArrayDeque<Pair<String, DocumentMember>>,
+        /** The one that the object at [place] in [document] itself holds. */
+        fun at(
+            place: DocumentReferences.Place,
             document: DocumentSide,
-        ): Place? {
-            while (targets.isNotEmpty()) {
-                val (ref, holder) = targets.removeFirst()
-                val element =
-                    try {
-                        document.target(ref)
-                    } catch (_: DocumentException) {
-                        // Without a target there is nothing to look at; where it is compared, the comparison fails.
-                        continue
-                    }
-                return Place(null, if (ref.startsWith("#/")) ref.substring(1) else ref, element, holder)
-            }
-            return null
+        ): UnfollowedReference? {
+            val node = place.element as? JsonObject ?: return null
+            val found = of(node, document) ?: scheme(place, node, document)
+            return found?.let { (key, target) -> UnfollowedReference("${place.pointer()}/$key", target) }
         }
 
         /** The keyword and the target of a reference that [node] itself holds. */
@@ -110,7 +41,7 @@ internal data class UnfollowedReference(
 
         /** A security scheme that the document or operation at [place] names by a URI instead of its name (OpenAPI 3.2). */
         private fun scheme(
-            place: Place,
+            place: DocumentReferences.Place,
             node: JsonObject,
             document: DocumentSide,
         ): Pair<String, String>? {

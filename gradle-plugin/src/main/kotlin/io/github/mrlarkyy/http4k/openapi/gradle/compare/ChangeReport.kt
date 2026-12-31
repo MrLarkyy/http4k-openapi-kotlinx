@@ -4,11 +4,12 @@ import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.Writer
 import java.util.TreeMap
+import java.util.TreeSet
 
 /**
  * The report file: every change of the comparison and every other difference of the two documents, grouped by class.
- * A difference that no change is at is only compatible when the comparison skips it as one without a meaning for a
- * client. Equal documents give equal bytes.
+ * A difference that no change is at is compatible only when that is known: the comparison skips it as one without a
+ * meaning for a client, and no reference can lead to it, see [ReferenceReach]. Equal documents give equal bytes.
  */
 internal object ChangeReport {
     /** Left for the headings and the last line below 64 MiB. */
@@ -69,16 +70,14 @@ internal object ChangeReport {
         var below: Change? = null
     }
 
-    /** [unfollowed] is the target of a reference that the comparison does not follow. */
     fun write(
         file: File,
         changes: List<Change>,
         baseline: JsonObject,
         current: JsonObject,
-        unfollowed: String? = null,
         maxBytes: Int = MAX_BYTES,
     ) {
-        val differences = differences(changes, baseline, current, unfollowed)
+        val differences = differences(changes, baseline, current)
         file.bufferedWriter(Charsets.UTF_8).use { writer ->
             if (changes.isEmpty() && differences.isEmpty()) {
                 writer.write("No differences\n")
@@ -111,8 +110,12 @@ internal object ChangeReport {
             missing++
         }
 
+        // A line that the comparison gives in two classes, for a schema of a request and of a response, is listed in the
+        // stricter one. Not a hash set: any number of pointers can have one hash code.
+        val listed = TreeSet<Change>(compareBy(Change::pointer, Change::message))
         for ((severity, title) in SECTIONS) {
-            val changed = changes.filter { it.severity == severity }
+            val changed = changes.filter { it.severity == severity && it !in listed }
+            listed.addAll(changed)
             val other = differences.filter { it.severity == severity }
             if (severity != SECTIONS.first().first) writer.write("\n")
             writer.write("$title (${changed.size + other.size})\n")
@@ -126,32 +129,51 @@ internal object ChangeReport {
         changes: List<Change>,
         baseline: JsonObject,
         current: JsonObject,
-        unfollowed: String?,
     ): List<Difference> {
         val root = places(changes)
+        // Only looked for when the documents differ.
+        val reach by lazy { ReferenceReach.of(baseline, current) }
+
+        /**
+         * The class of a difference that no change is at. Nothing else calls one compatible, and this does so only when
+         * that is known: the comparison skips the member [skipped] that the difference lies in as one without a meaning
+         * for a client, it reported no change in that member, no reference of either document leads to that member, into
+         * it or to what is around it, and every reference is followed, unless the difference is one of the [InfoTexts].
+         * Any other difference is as strict as the change [around] it, or not compared.
+         */
+        fun judged(
+            place: DocumentDifferences.Place,
+            names: List<String>,
+            skipped: List<String>?,
+            entered: Boolean,
+            around: Change?,
+        ): Difference {
+            val unread = skipped != null && !entered && !reach.opens(skipped)
+            // A compatible change around says nothing about the rest of what is below it.
+            val part = around?.takeIf { !unread && it.severity != ChangeSeverity.COMPATIBLE }
+            val unknown = reach.unfollowed?.takeIf { part == null && !InfoTexts.differ(names, baseline, current) }
+            val known = unread && unknown == null
+            val severity = part?.severity ?: if (known) ChangeSeverity.COMPATIBLE else ChangeSeverity.NOT_COMPARED
+            return Difference(place, severity, part, unknown)
+        }
+
         val differences = ArrayList<Difference>()
         DocumentDifferences.walk(baseline, current) { place, skipped ->
             var node: Node? = root
             var above: Change? = null
             val names = place.names()
-            var meaningless = skipped != null
             val skippedDepth = skipped?.names()?.size
+            var entered = false
             names.forEachIndexed { index, name ->
                 above = stricter(node?.here, above)
                 node = node?.members?.get(name)
-                // A reference led the comparison into the skipped member, for example into an extension.
-                if (index + 1 == skippedDepth && node != null) meaningless = false
+                // A change in the skipped member: something led the comparison into it.
+                if (index + 1 == skippedDepth && node != null) entered = true
             }
             // A change at the very place has a line of its own.
             if (node?.here == null) {
-                // A compatible change around says nothing about the rest of what is below it.
-                val around =
-                    stricter(above, node?.below)?.takeIf { !meaningless && it.severity != ChangeSeverity.COMPATIBLE }
-                val unknown = unfollowed?.takeIf { around == null && names.first() != "info" }
-                val severity =
-                    around?.severity
-                        ?: if (meaningless && unknown == null) ChangeSeverity.COMPATIBLE else ChangeSeverity.NOT_COMPARED
-                differences.add(Difference(place, severity, around, unknown))
+                val member = skippedDepth?.let(names::take)
+                differences.add(judged(place, names, member, entered, stricter(above, node?.below)))
             }
         }
         return differences
