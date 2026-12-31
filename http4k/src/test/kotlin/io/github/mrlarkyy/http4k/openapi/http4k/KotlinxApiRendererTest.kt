@@ -4,6 +4,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaFixtures
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.definitionOrder
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.node
+import kotlinx.serialization.Contextual
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -21,8 +22,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.modules.SerializersModule
 import org.http4k.contract.ContractRoute
 import org.http4k.contract.bindWebhook
 import org.http4k.contract.contract
@@ -61,6 +65,29 @@ class KotlinxApiRendererTest {
     data class Label(
         val text: String,
     )
+
+    @Serializable
+    @JvmInline
+    value class Sku(
+        val value: String,
+    )
+
+    @Serializable
+    data class Priced(
+        val sku: Sku,
+        @Contextual val at: java.time.Instant,
+    )
+
+    object InstantText : KSerializer<java.time.Instant> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("probe.Instant", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: java.time.Instant,
+        ) = encoder.encodeString(value.toString())
+
+        override fun deserialize(decoder: Decoder): java.time.Instant = java.time.Instant.parse(decoder.decodeString())
+    }
 
     @Serializable
     data class Shelf(
@@ -541,21 +568,34 @@ class KotlinxApiRendererTest {
     @Test
     fun `eight threads rendering at once produce the same output as one`() {
         val wrapper = SchemaFixtures.Wrapper(SchemaFixtures.Inner("y"), "l")
-        val expected = KotlinxApiRenderer().let { snapshot(it.toSchema(item, null, null)) to snapshot(it.toSchema(wrapper, null, null)) }
-        val shared = KotlinxApiRenderer()
+        val priced = Priced(Sku("a"), java.time.Instant.EPOCH)
+        val format =
+            ConfigurableKotlinxSerialization(
+                json = { serializersModule = SerializersModule { contextual(java.time.Instant::class, InstantText) } },
+            )
+        val overrides =
+            SchemaOverrides
+                .Builder()
+                .type(java.time.Instant::class.java, buildJsonObject { put("type", "string") })
+                .build()
+
+        fun renderer() = KotlinxApiRenderer(format, SchemaLimits(), overrides)
+        val expected =
+            renderer().let {
+                listOf(item, wrapper, priced).map { example -> snapshot(it.toSchema(example, null, null)) }
+            }
+        val shared = renderer()
         val barrier = CyclicBarrier(THREADS)
         val pool = Executors.newFixedThreadPool(THREADS)
         try {
             val futures =
                 (1..THREADS).map { index ->
-                    pool.submit<Pair<Snapshot, Snapshot>> {
+                    pool.submit<List<Snapshot>> {
                         barrier.await(30, TimeUnit.SECONDS)
-                        if (index % 2 == 0) {
-                            snapshot(shared.toSchema(item, null, null)) to snapshot(shared.toSchema(wrapper, null, null))
-                        } else {
-                            val second = snapshot(shared.toSchema(wrapper, null, null))
-                            snapshot(shared.toSchema(item, null, null)) to second
-                        }
+                        val examples = listOf(item, wrapper, priced)
+                        val order = if (index % 2 == 0) examples else examples.reversed()
+                        val rendered = order.associateWith { snapshot(shared.toSchema(it, null, null)) }
+                        examples.map { rendered.getValue(it) }
                     }
                 }
 

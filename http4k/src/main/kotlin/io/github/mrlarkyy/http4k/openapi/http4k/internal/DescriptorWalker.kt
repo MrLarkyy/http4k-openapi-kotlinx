@@ -1,14 +1,18 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.descriptors.capturedKClass
 import kotlinx.serialization.descriptors.nonNullOriginal
 import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Walks a root descriptor into [SchemaModel] definitions.
@@ -20,32 +24,63 @@ import kotlinx.serialization.json.Json
  * required unless it is optional, or nullable while [json] has no explicit nulls. Anything else fails with an
  * [IllegalArgumentException]. Every failure starts with the path to the type, such as `Order.lines[].product`. A type
  * met again becomes a reference, so recursive types terminate. Further instantiations of a generic class are called
- * `Box-2` and so on. An element of type `kotlin.Unit` accepts any JSON, see [isUnknownType].
+ * `Box-2` and so on. An element of type `kotlin.Unit` accepts any JSON, see [isUnknownType]. A type with an override
+ * is that schema, and nothing behind it is walked.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DescriptorWalker(
     private val json: Json = Json,
     private val maxDepth: Int = MAX_DEPTH,
     private val maxDefinitions: Int = MAX_DEFINITIONS,
+    overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
 ) {
     private val explicitNulls = json.configuration.explicitNulls
     private val polymorphic = PolymorphicDescriptors(json)
     private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
-    private val resolver = ElementResolver(maxDepth)
+    private val resolver = ElementResolver(maxDepth, overrides)
 
     /**
-     * Walks [root], which must be a class, an object or a value class. The root definition of a value class is the class
-     * it wraps when its JSON is never `null`, otherwise a [SchemaModel.Alias] of what it wraps.
+     * Walks [root], which must be a class, an object, a value class or overridden; [type] is the class of the example
+     * it belongs to. The root definition of a value class is the class it wraps when its JSON is never `null`,
+     * otherwise a [SchemaModel.Alias] of what it wraps. That of an overridden type is an alias of the override.
      */
-    fun walk(root: SerialDescriptor): WalkedSchema {
-        require(!isJsonType(root)) { "${SchemaNames.shorten(root.serialName)}: JSON element types are not supported yet" }
-        require(root.isInline || isObjectLike(root.kind)) {
-            "${SchemaNames.shorten(root.serialName)}: ${root.kind} not supported yet"
-        }
+    fun walk(
+        root: SerialDescriptor,
+        type: Class<*>? = null,
+    ): WalkedSchema {
         val run = Run()
         val location = SchemaNames.shorten(root.serialName)
+        val resolved = resolver.resolve(root, type)
+        val override = resolved.override
+        if (override != null) {
+            val name = run.aliasRoot(root, location, SchemaModel.Property(overridden(override), resolved.nullable))
+            return WalkedSchema(name, run.definitions.toSortedMap())
+        }
+        require(!isJsonType(root)) {
+            "${SchemaNames.shorten(root.serialName)}: JSON element types are not supported yet${hint(root)}"
+        }
+        require(root.isInline || isObjectLike(root.kind)) {
+            "${SchemaNames.shorten(root.serialName)}: ${root.kind} not supported yet${hint(root)}"
+        }
         val rootName = if (root.isInline) run.valueRoot(root, location) else run.visit(root, 0, location)
         return WalkedSchema(rootName, run.definitions.toSortedMap())
+    }
+
+    // An empty override says nothing about the JSON, not even that it is no null.
+    private fun overridden(override: JsonObject): SchemaModel =
+        if (override.isEmpty()) SchemaModel.Unknown else SchemaModel.Override(override.toString())
+
+    // How to describe an element that the descriptor does not.
+    private fun hint(
+        element: SerialDescriptor,
+        location: String = "",
+    ): String {
+        // A message that had to cut its path has no room for the whole call.
+        if (SchemaNames.shorten(location) != location) return "; see SchemaOverrides"
+        val plain = element.nonNullOriginal
+        val call =
+            if (plain.capturedKClass != null) "type(...)" else "serialName(\"${SchemaNames.shorten(plain.serialName)}\", ...)"
+        return "; describe it with SchemaOverrides.Builder().$call"
     }
 
     private inner class Run {
@@ -63,6 +98,15 @@ internal class DescriptorWalker(
             val use = property(root, 0, location)
             val schema = use.schema
             if (schema is SchemaModel.Ref && !use.nullable) return schema.name
+            return aliasRoot(root, location, use)
+        }
+
+        /** The definition of [root] that is what [use] is. */
+        fun aliasRoot(
+            root: SerialDescriptor,
+            location: String,
+            use: SchemaModel.Property,
+        ): String {
             val name = located(location) { SchemaNames.of(root) }
             check(name !in seen && name !in variants) { collision(location, name, seen[name], root) }
             claim(root, 0, location)
@@ -147,6 +191,10 @@ internal class DescriptorWalker(
             val mapping = LinkedHashMap<String, String>(subclasses.size * 2)
             for (subclass in subclasses) {
                 val subclassName = SchemaNames.shorten(subclass.serialName)
+                require(resolver.overrideOf(subclass) == null) {
+                    "$type: subclass $subclassName has a schema override, which cannot carry the discriminator; " +
+                        "override the base type instead"
+                }
                 require(!subclass.isInline) {
                     "$type: subclass $subclassName is a value class, whose JSON has no place for the discriminator"
                 }
@@ -204,8 +252,11 @@ internal class DescriptorWalker(
             location: String,
         ): SchemaModel.Property {
             val resolved = located(location) { resolver.resolve(child) }
+            resolved.override?.let { return SchemaModel.Property(overridden(it), resolved.nullable) }
             unsupportedReason(resolved.descriptor)?.let { reason ->
-                throw IllegalArgumentException("${SchemaNames.shorten(location)}: $reason not supported yet")
+                throw IllegalArgumentException(
+                    "${SchemaNames.shorten(location)}: $reason not supported yet${hint(resolved.descriptor, location)}",
+                )
             }
             val model = unsigned(resolved.inline) ?: elementModel(resolved.descriptor, depth + 1, location)
             return SchemaModel.Property(model, resolved.nullable)
@@ -229,11 +280,16 @@ internal class DescriptorWalker(
             val resolved = located(location) { resolver.resolve(key) }
             val written = resolved.descriptor
             // JSON object keys are strings, which only primitives and enums are written as.
-            require(
-                !resolved.nullable && unsupportedReason(written) == null &&
-                    (written.kind is PrimitiveKind || written.kind == SerialKind.ENUM),
-            ) {
-                "${SchemaNames.shorten(location)}: map key ${SchemaNames.shorten(key.serialName)} not supported yet"
+            val override = resolved.override
+            val scalar =
+                if (override != null) {
+                    isScalar(override)
+                } else {
+                    unsupportedReason(written) == null && (written.kind is PrimitiveKind || written.kind == SerialKind.ENUM)
+                }
+            require(!resolved.nullable && scalar) {
+                "${SchemaNames.shorten(location)}: map key ${SchemaNames.shorten(key.serialName)} not supported yet" +
+                    hint(written)
             }
             return SchemaModel.Dictionary(property(map.getElementDescriptor(1), depth, "$location{}"))
         }
@@ -279,15 +335,30 @@ internal class DescriptorWalker(
             PrimitiveKind.DOUBLE -> SchemaModel.Primitive("number", "double")
         }
 
+    private fun isScalar(override: JsonObject): Boolean {
+        val type = override["type"]?.let { (it as JsonPrimitive).content }
+        return type == "string" || type == "number" || type == "integer" || type == "boolean"
+    }
+
     private fun unsupportedReason(child: SerialDescriptor): String? =
         when {
             isJsonType(child) -> SchemaNames.shorten(child.nonNullOriginal.serialName)
+            child.kind == SerialKind.CONTEXTUAL && child.capturedKClass != null -> contextualReason(child)
             child.kind == SerialKind.ENUM && child.elementsCount == 0 -> "enum without entries"
             child.kind is PrimitiveKind || child.kind is PolymorphicKind -> null
             child.kind == SerialKind.ENUM || isObjectLike(child.kind) -> null
             child.kind == StructureKind.LIST || child.kind == StructureKind.MAP -> null
             else -> child.kind.toString()
         }
+
+    private fun contextualReason(child: SerialDescriptor): String {
+        val name =
+            child.capturedKClass
+                ?.java
+                ?.name
+                .orEmpty()
+        return "contextual serializer of ${SchemaNames.shorten(name)}"
+    }
 
     // Their kinds (a string, a sealed class) say nothing about the JSON they stand for.
     private fun isJsonType(descriptor: SerialDescriptor): Boolean = descriptor.nonNullOriginal.serialName.startsWith(JSON_PACKAGE)

@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
@@ -19,9 +20,10 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class DefaultValues(
     json: Json,
     private val maxDepth: Int = DescriptorWalker.MAX_DEPTH,
+    overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
 ) {
     private val polymorphic = PolymorphicDescriptors(json)
-    private val leaves = ExampleLeaves(maxDepth, polymorphic)
+    private val leaves = ExampleLeaves(maxDepth, polymorphic, overrides)
 
     // The format of the contract may leave defaults and nulls out, which would hide them here.
     private val json =

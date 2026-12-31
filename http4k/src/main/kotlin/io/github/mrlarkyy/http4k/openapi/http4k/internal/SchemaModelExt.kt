@@ -1,11 +1,13 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
@@ -18,7 +20,7 @@ internal fun schemaRef(name: String): JsonObject = buildJsonObject { put("\$ref"
 /** This model with every definition name it refers to replaced by [refName] of it. */
 internal fun SchemaModel.renamed(refName: (String) -> String): SchemaModel =
     when (this) {
-        is SchemaModel.Primitive, is SchemaModel.Enum, SchemaModel.Unknown -> this
+        is SchemaModel.Primitive, is SchemaModel.Enum, is SchemaModel.Override, SchemaModel.Unknown -> this
         is SchemaModel.Ref -> SchemaModel.Ref(refName(name))
         is SchemaModel.Array -> SchemaModel.Array(items.renamed(refName))
         is SchemaModel.Dictionary -> SchemaModel.Dictionary(values.renamed(refName))
@@ -140,6 +142,10 @@ internal fun SchemaModel.toJson(
 
         is SchemaModel.Alias -> {
             use.toJson(refName, form)
+        }
+
+        is SchemaModel.Override -> {
+            Json.parseToJsonElement(json).jsonObject
         }
 
         is SchemaModel.Enum -> {

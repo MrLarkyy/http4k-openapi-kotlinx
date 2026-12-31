@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -20,8 +21,9 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class ExampleLeaves(
     private val maxDepth: Int,
     private val polymorphic: PolymorphicDescriptors,
+    overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
 ) {
-    private val resolver = ElementResolver(maxDepth)
+    private val resolver = ElementResolver(maxDepth, overrides)
     private val samples = ExampleSamples(polymorphic, resolver)
 
     /** The leaves of element [index] of the class [type] in [value], with paths that start at [value]. */
@@ -59,6 +61,8 @@ internal class ExampleLeaves(
         depth: Int,
     ): List<ExampleLeaf> {
         val resolved = resolver.resolve(descriptor)
+        // The descriptor of an overridden type does not say what its JSON looks like.
+        if (resolved.override != null) return unreadable(path)
         val type = resolved.descriptor
         val present = values.filter { it !is JsonNull }
         val leaves = ArrayList<ExampleLeaf>()

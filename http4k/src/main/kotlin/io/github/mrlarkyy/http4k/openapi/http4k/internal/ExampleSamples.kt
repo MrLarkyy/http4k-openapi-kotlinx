@@ -23,7 +23,9 @@ internal class ExampleSamples(
      * the same value with each of [TEXTS] as its strings. Empty when its required classes are nested too deeply.
      */
     fun of(element: SerialDescriptor): List<JsonElement> {
-        val type = resolver.resolve(element).descriptor
+        val resolved = resolver.resolve(element)
+        if (resolved.override != null) return emptyList()
+        val type = resolved.descriptor
         return when (type.kind) {
             PrimitiveKind.BOOLEAN -> {
                 listOf(JsonPrimitive(true), JsonPrimitive(false))
@@ -50,7 +52,9 @@ internal class ExampleSamples(
         text: String,
         depth: Int,
     ): JsonElement? {
-        val type = resolver.resolve(element).descriptor
+        val resolved = resolver.resolve(element)
+        if (resolved.override != null) return null
+        val type = resolved.descriptor
         return when (type.kind) {
             PrimitiveKind.STRING -> JsonPrimitive(text)
             PrimitiveKind.CHAR -> JsonPrimitive("x")

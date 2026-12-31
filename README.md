@@ -199,7 +199,8 @@ defined once. `required` lists the properties in declaration order.
 
 Everything else throws an `IllegalArgumentException` that names the path to the property:
 
-- maps with other keys, `JsonElement` types and contextual serializers, all of which are planned;
+- maps with other keys, and `JsonElement` types and contextual serializers that no `SchemaOverrides` passed to the
+  renderer describes;
 - a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
   named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
 

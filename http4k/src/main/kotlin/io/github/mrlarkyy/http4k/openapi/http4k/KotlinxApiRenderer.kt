@@ -5,6 +5,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorWalker
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DocumentNames
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ElementResolver
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
@@ -101,8 +102,15 @@ import java.util.concurrent.ConcurrentHashMap
  * allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
  * `minimum` of 0.
  *
+ * A type with an entry in [SchemaOverrides] is that schema wherever it occurs, inline and with the nullability of the
+ * property, and nothing behind it is read, so it has no defaults of its own. A contextual element is found by its class
+ * and otherwise, like every other type, by its serial name; the example of a body also by its class, and such an
+ * example of any kind becomes a component. A map key needs an override with a scalar `type`. An override of a
+ * polymorphic base replaces the whole choice, while one of a subclass inside a choice fails.
+ *
  * Everything else fails with an [IllegalArgumentException] that names
- * the path to the property: maps with other keys, `JsonElement` types and contextual serializers. So do a polymorphic type without registered subclasses, with a
+ * the path to the property: maps with other keys, `JsonElement` types and contextual serializers, both of which an
+ * override describes. So do a polymorphic type without registered subclasses, with a
  * subclass that is no class or object or has a property named like the discriminator, or with `useArrayPolymorphism`
  * or `classDiscriminatorMode = NONE`. A [json] with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS`
  * is rejected too.
@@ -117,25 +125,34 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * @param json the http4k kotlinx.serialization format of the contract; its serializers module finds the serializers.
  * @param limits how large the schemas may get; the constructor without it uses the default [SchemaLimits].
+ * @param overrides schemas that replace what the descriptors say; the other constructors have none.
  */
 @OptIn(ExperimentalSerializationApi::class)
 public class KotlinxApiRenderer
     public constructor(
         private val json: ConfigurableKotlinxSerialization,
         limits: SchemaLimits,
+        private val overrides: SchemaOverrides,
     ) : ApiRenderer<Api<JsonElement>, JsonElement> {
+        /** A renderer for the schemas of [json] within [limits], without [SchemaOverrides]. */
+        public constructor(
+            json: ConfigurableKotlinxSerialization,
+            limits: SchemaLimits,
+        ) : this(json, limits, SchemaOverrides.Builder().build())
+
         /** A renderer for the schemas of [json] with the default [SchemaLimits]. */
         @JvmOverloads
         public constructor(json: ConfigurableKotlinxSerialization = KotlinxSerialization) : this(json, SchemaLimits())
 
         private val openApi3 = OpenApi3ApiRenderer(json)
-        private val walker = DescriptorWalker(json.json, limits.maxDepth, limits.maxDefinitions)
+        private val walker = DescriptorWalker(json.json, limits.maxDepth, limits.maxDefinitions, overrides)
         private val registry =
             DefinitionRegistry(
                 limits.maxDefinitions,
                 DescriptorEquivalence(PolymorphicDescriptors(json.json), limits.maxDepth, limits.maxDefinitions),
             )
-        private val defaultValues = DefaultValues(json.json, limits.maxDepth)
+        private val defaultValues = DefaultValues(json.json, limits.maxDepth, overrides)
+        private val resolver = ElementResolver(limits.maxDepth, overrides)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
@@ -258,8 +275,10 @@ public class KotlinxApiRenderer
         }
 
         private fun objectSerializerOf(obj: Any): KSerializer<Any>? {
-            if (obj is JsonElement) return null
             val serializer = json.json.serializersModule.serializerOrNull(obj.javaClass) ?: return null
+            // An override says what the schema is, whatever the kind of the descriptor.
+            if (resolver.resolve(serializer.descriptor, obj.javaClass).override != null) return serializer
+            if (obj is JsonElement) return null
             val kind = serializer.descriptor.kind
             return serializer.takeIf { kind == StructureKind.CLASS || kind == StructureKind.OBJECT }
         }
@@ -283,7 +302,7 @@ public class KotlinxApiRenderer
         ): JsonSchema<JsonElement>? {
             val type = examples.first().javaClass
             val cached = walked[type]
-            val schema = cached ?: objectSerializerOf(examples.first())?.let { walker.walk(it.descriptor) } ?: return null
+            val schema = cached ?: objectSerializerOf(examples.first())?.let { walker.walk(it.descriptor, type) } ?: return null
             val names = registry.register(schema, overrideDefinitionId, refModelNamePrefix.orEmpty())
             val clockChecked = HashSet<String>()
             examples.forEach { resolveDefaults(it, schema, clockChecked, names::getValue) }

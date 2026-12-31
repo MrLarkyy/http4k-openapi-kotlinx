@@ -1,9 +1,13 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.http4k.format.KotlinxSerialization
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -66,6 +70,30 @@ class SchemaOverridesTest {
 
         assertEquals(mapOf("probe.Money" to json("""{"type":"string"}""")), overrides.serialNames)
     }
+
+    @Test
+    fun `an override of a subclass inside a choice fails asking for the base type`() {
+        val overrides = SchemaOverrides.Builder().serialName("probe.Coin", json("""{"type":"object"}""")).build()
+        val renderer = KotlinxApiRenderer(KotlinxSerialization, SchemaLimits(), overrides)
+
+        val failure = assertFailsWith<IllegalArgumentException> { renderer.toSchema(Purse(Coin(1)), null, null) }
+
+        assertContains(failure.message.orEmpty(), "override the base type instead")
+    }
+
+    @Serializable
+    sealed interface Money
+
+    @Serializable
+    @SerialName("probe.Coin")
+    data class Coin(
+        val value: Int,
+    ) : Money
+
+    @Serializable
+    data class Purse(
+        val money: Money,
+    )
 
     private fun json(text: String): JsonObject = Json.decodeFromString(JsonObject.serializer(), text)
 }

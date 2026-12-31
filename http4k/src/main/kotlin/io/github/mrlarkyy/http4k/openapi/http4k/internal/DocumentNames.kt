@@ -2,6 +2,7 @@ package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.capturedKClass
 import java.security.MessageDigest
 
 /**
@@ -102,6 +103,8 @@ internal class DocumentNames(
         val descriptor = requireNotNull(owner.descriptor)
         val model = owner.model.get()
         if (model is SchemaModel.Alias) {
+            // The alias of an overridden class has no wrapped type to be told apart by.
+            if (!descriptor.isInline) return emptyList()
             return listOf(label(descriptor.getElementDescriptor(0), model.use.schema, holders, depth))
         }
         check(model is SchemaModel.Object) { "Schema '${SchemaNames.shorten(name)}' has no properties to label" }
@@ -117,6 +120,7 @@ internal class DocumentNames(
         holders: Set<String>,
         depth: Int,
     ): String {
+        descriptor.capturedKClass?.let { return SchemaNames.sanitize(it.java.simpleName).take(MAX_NAME_LENGTH) }
         // A value class says more than what it wraps.
         if (descriptor.isInline) return SchemaNames.of(descriptor).take(MAX_NAME_LENGTH)
         return when (model) {
@@ -125,7 +129,8 @@ internal class DocumentNames(
             }
 
             is SchemaModel.Dictionary -> {
-                SchemaNames.of(descriptor.getElementDescriptor(0)) +
+                val key = descriptor.getElementDescriptor(0)
+                (key.capturedKClass?.let { SchemaNames.sanitize(it.java.simpleName) } ?: SchemaNames.of(key)) +
                     label(descriptor.getElementDescriptor(1), model.values.schema, holders, depth) + "Map"
             }
 
@@ -180,7 +185,7 @@ internal class DocumentNames(
 
             is SchemaModel.Alias -> {
                 val descriptor = requireNotNull(owner.descriptor)
-                describe(descriptor.getElementDescriptor(0), model.use, met, out)
+                describe(if (descriptor.isInline) descriptor.getElementDescriptor(0) else descriptor, model.use, met, out)
             }
 
             is SchemaModel.OneOf -> {
@@ -208,7 +213,7 @@ internal class DocumentNames(
         met: MutableMap<String, Int>,
         out: StringBuilder,
     ) {
-        out.text(descriptor.serialName)
+        out.identity(descriptor)
         // A custom serializer may keep one serial name for a nullable and a non-null descriptor. The mark is outside the
         // length-prefixed name, and names that end in it already, as those of kotlinx.serialization do, stay as they are.
         if (use.nullable && !descriptor.serialName.endsWith("?")) out.append('?')
@@ -222,7 +227,7 @@ internal class DocumentNames(
             }
 
             is SchemaModel.Dictionary -> {
-                out.text(descriptor.getElementDescriptor(0).serialName)
+                out.identity(descriptor.getElementDescriptor(0))
                 describe(descriptor.getElementDescriptor(1), model.values, met, out)
             }
 
@@ -239,9 +244,19 @@ internal class DocumentNames(
                 out.text(descriptor.kind.toString())
             }
 
+            is SchemaModel.Override -> {
+                out.text(model.json)
+            }
+
             // Nothing below them but the serial name written above.
             is SchemaModel.Object, is SchemaModel.OneOf, is SchemaModel.Variant, is SchemaModel.Alias, SchemaModel.Unknown -> {}
         }
+    }
+
+    // The serial name, and the class of a contextual descriptor, whose serial name holds only its simple name.
+    private fun StringBuilder.identity(descriptor: SerialDescriptor) {
+        text(descriptor.serialName)
+        descriptor.capturedKClass?.let { text(it.java.name) }
     }
 
     private fun StringBuilder.text(value: String) {

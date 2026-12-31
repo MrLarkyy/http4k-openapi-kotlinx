@@ -27,7 +27,12 @@ internal sealed interface SchemaModel {
         val minimum: Int? = null,
     ) : SchemaModel
 
-    /** A definition that is what [use] is: a value class that is an example of its own. */
+    /** The schema that a user gave for a type, as the text of a JSON object that has a `type`. */
+    data class Override(
+        val json: String,
+    ) : SchemaModel
+
+    /** A definition that is what [use] is: a value class or an overridden type that is an example of its own. */
     data class Alias(
         val use: Property,
     ) : SchemaModel
