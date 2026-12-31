@@ -1,5 +1,7 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import kotlinx.serialization.json.JsonObject
+
 /**
  * Schema of one definition, free of http4k and kotlinx.serialization types and of the OpenAPI version of the document.
  */
@@ -27,10 +29,15 @@ internal sealed interface SchemaModel {
         val minimum: Int? = null,
     ) : SchemaModel
 
-    /** The schema that a user gave for a type, as the text of a JSON object that has a `type`. */
+    /** The validated [schema] that a user gave for a type, which has a `type`. */
     data class Override(
-        val json: String,
-    ) : SchemaModel
+        val schema: JsonObject,
+    ) : SchemaModel {
+        // The key order is written to the document, so schemas that differ only in it are not interchangeable.
+        override fun equals(other: Any?): Boolean = other is Override && other.schema.toString() == schema.toString()
+
+        override fun hashCode(): Int = schema.toString().hashCode()
+    }
 
     /** A definition that is what [use] is: a value class or an overridden type that is an example of its own. */
     data class Alias(

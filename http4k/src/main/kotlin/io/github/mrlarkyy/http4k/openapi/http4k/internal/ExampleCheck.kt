@@ -4,13 +4,11 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.capturedKClass
 import kotlinx.serialization.descriptors.nonNullOriginal
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
@@ -39,8 +37,6 @@ internal class ExampleCheck(
     private inner class Run(
         private val schema: WalkedSchema,
     ) {
-        private val overrideTypes = HashMap<String, String>()
-
         fun node(
             descriptor: SerialDescriptor,
             model: SchemaModel,
@@ -74,13 +70,9 @@ internal class ExampleCheck(
 
                 is SchemaModel.Override -> {
                     val type =
-                        overrideTypes.getOrPut(model.json) {
-                            Json
-                                .parseToJsonElement(model.json)
-                                .jsonObject
-                                .getValue("type")
-                                .jsonPrimitive.content
-                        }
+                        model.schema
+                            .getValue("type")
+                            .jsonPrimitive.content
                     requireType(type, descriptor, element, location, overridden = true)
                 }
 

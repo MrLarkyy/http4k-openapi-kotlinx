@@ -245,7 +245,7 @@ internal class DocumentNames(
             }
 
             is SchemaModel.Override -> {
-                out.text(model.json)
+                out.text(model.schema.toString())
             }
 
             // Nothing below them but the serial name written above.
