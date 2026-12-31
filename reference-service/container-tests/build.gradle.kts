@@ -8,6 +8,9 @@ val containerTest = sourceSets.create("containerTest")
 dependencies {
     "containerTestImplementation"(project(":reference-service:domain"))
     "containerTestImplementation"(project(":reference-service:persistence"))
+    "containerTestImplementation"(project(":reference-service:messaging"))
+    "containerTestImplementation"(libs.kafka.clients)
+    "containerTestImplementation"(libs.testcontainers.kafka)
     // Gradle picks kotlin-test's JUnit 5 variant by itself only for the `test` source set.
     "containerTestImplementation"(kotlin("test-junit5"))
     "containerTestImplementation"(platform(libs.junit.bom))

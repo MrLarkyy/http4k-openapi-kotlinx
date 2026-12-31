@@ -5,9 +5,12 @@ import io.github.mrlarkyy.http4k.openapi.reference.domain.order.Money
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.Tables.CONSUMED_EVENT
 import io.github.mrlarkyy.http4k.openapi.reference.persistence.generated.Tables.CUSTOMER_SPEND
 import org.jooq.SQLDialect
+import org.jooq.exception.DataAccessException
 import org.jooq.impl.DSL
 import java.util.UUID
 import javax.sql.DataSource
+
+private const val NUMERIC_VALUE_OUT_OF_RANGE = "22003"
 
 /** What each customer paid, counted once per event. */
 public class CustomerSpendStore(
@@ -18,8 +21,23 @@ public class CustomerSpendStore(
     /**
      * Adds one paid order over [amount] to the total of [customerId], unless [consumer] already counted [eventId].
      * Returns whether it was added.
+     *
+     * @throws SpendOutOfRangeException if the total would no longer fit; nothing is stored then
      */
     public fun addPaidOrder(
+        consumer: String,
+        eventId: UUID,
+        customerId: CustomerId,
+        amount: Money,
+    ): Boolean =
+        try {
+            countOnce(consumer, eventId, customerId, amount)
+        } catch (e: DataAccessException) {
+            if (e.sqlState() != NUMERIC_VALUE_OUT_OF_RANGE) throw e
+            throw SpendOutOfRangeException(customerId, amount.currency, e)
+        }
+
+    private fun countOnce(
         consumer: String,
         eventId: UUID,
         customerId: CustomerId,
