@@ -46,7 +46,10 @@ internal class TestBuild(
     )
 
     /** A Java build whose own class `Api` is the provider; its contract has one route at [route]. */
-    fun javaProvider(route: String) {
+    fun javaProvider(
+        route: String,
+        script: String = "",
+    ) {
         write(
             "build.gradle.kts",
             """
@@ -56,6 +59,7 @@ internal class TestBuild(
             }
             dependencies { implementation(files(${sampleClasspath("lowest")})) }
             http4kOpenApi { contractProvider.set("Api.api") }
+            $script
             """.trimIndent(),
         )
         write(
@@ -96,6 +100,8 @@ internal class TestBuild(
     fun delete(path: String) = Files.delete(directory.resolve(path).toPath())
 
     fun exists(path: String): Boolean = directory.resolve(path).exists()
+
+    fun text(path: String): String = directory.resolve(path).readText()
 
     private fun read(document: String): JsonObject = Json.parseToJsonElement(directory.resolve(document).readText()).jsonObject
 

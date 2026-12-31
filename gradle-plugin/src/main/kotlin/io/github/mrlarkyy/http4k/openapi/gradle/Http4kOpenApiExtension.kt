@@ -34,12 +34,15 @@ public abstract class Http4kOpenApiExtension {
     /** Classpath of the contract. Holds the runtime classpath of the main source set once `java` is applied. */
     public abstract val runtimeClasspath: ConfigurableFileCollection
 
-    /** The generated document, `build/openapi/openapi.json` by default. */
+    /**
+     * The generated document, `build/openapi/openapi.json` by default. `generateOpenApi` replaces it, so it fails
+     * without touching the file when it is the [baselineFile].
+     */
     public abstract val outputFile: RegularFileProperty
 
     /**
-     * The approved document to compare against, `openapi/baseline.json` by default; not the [outputFile]. See
-     * [CheckOpenApiTask] for what is not compared.
+     * The approved document to compare against, `openapi/baseline.json` by default. It must be another file than the
+     * [outputFile], else `generateOpenApi` and `checkOpenApi` fail. See [CheckOpenApiTask] for what is not compared.
      */
     public abstract val baselineFile: RegularFileProperty
 }

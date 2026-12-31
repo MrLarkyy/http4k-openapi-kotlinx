@@ -75,6 +75,37 @@ class GenerateOpenApiTest {
         }
     }
 
+    @TestFactory
+    fun `an output file that is the baseline fails and leaves the approved document as it was`(): List<DynamicTest> {
+        val sameOutput = """http4kOpenApi { outputFile.set(layout.projectDirectory.file("openapi/baseline.json")) }"""
+        // The baseline of the check task alone is moved onto the default output.
+        val sameTaskBaseline =
+            """tasks.named<io.github.mrlarkyy.http4k.openapi.gradle.CheckOpenApiTask>("checkOpenApi") {
+            |    baselineFile.set(layout.projectDirectory.file("openapi/baseline.json"))
+            |}
+            |$sameOutput
+            """.trimMargin()
+        return listOf(
+            Triple("generateOpenApi", "generateOpenApi", sameOutput),
+            Triple("check", "check", sameOutput),
+            Triple("a baseline set on the task", "generateOpenApi", sameTaskBaseline),
+        ).map { (name, task, script) ->
+            dynamicTest(name) {
+                TestBuild().use { build ->
+                    build.javaProvider("/items")
+                    build.build("generateOpenApi", "--build-cache")
+                    build.write("openapi/baseline.json", "approved")
+                    build.javaProvider("/items", script)
+
+                    val result = build.buildAndFail(task, "--build-cache", "--configuration-cache")
+
+                    assertContains(result.output, "are the same file")
+                    assertEquals("approved", build.text("openapi/baseline.json"))
+                }
+            }
+        }
+    }
+
     @Test
     fun `the provider runs outside the Gradle daemon`() {
         TestBuild().use { build ->
