@@ -105,9 +105,10 @@ internal class OpenApiDocument(
             reason: String,
         ): Nothing = throw GradleException(message(file, reason))
 
+        /** A reason can quote the document, and it ends up in the log: no control characters. */
         private fun message(
             file: File,
             reason: String,
-        ): String = "Cannot read the OpenAPI document $file: $reason"
+        ): String = "Cannot read the OpenAPI document $file: ${reason.filterNot { it.isISOControl() }}"
     }
 }

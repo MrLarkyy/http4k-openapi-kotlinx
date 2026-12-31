@@ -9,19 +9,25 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 class CheckOpenApiTest {
-    @Test
-    fun `check fails on a breaking change and names it`() {
-        TestBuild().use { build ->
-            build.javaProvider("/items")
-            build.write(BASELINE, """{"openapi":"3.1.0","paths":{"/gone":{}}}""")
+    @TestFactory
+    fun `check fails on a breaking change and names it on every supported Gradle end`(): List<DynamicTest> =
+        listOf(
+            "lowest" to requireNotNull(System.getProperty("h4oa.gradle.lowest")),
+            "current" to null,
+        ).map { (name, gradleVersion) ->
+            dynamicTest("$name Gradle") {
+                TestBuild(gradleVersion).use { build ->
+                    build.javaProvider("/items")
+                    build.write(BASELINE, """{"openapi":"3.1.0","paths":{"/gone":{}}}""")
 
-            val result = build.buildAndFail("check")
+                    val result = build.buildAndFail("check")
 
-            assertEquals(TaskOutcome.FAILED, result.task(":checkOpenApi")?.outcome)
-            assertContains(result.output, "1 breaking change(s)")
-            assertContains(result.output, "BREAKING /paths/~1gone: path removed")
+                    assertEquals(TaskOutcome.FAILED, result.task(":checkOpenApi")?.outcome)
+                    assertContains(result.output, "1 breaking change(s)")
+                    assertContains(result.output, "BREAKING /paths/~1gone: path removed")
+                }
+            }
         }
-    }
 
     @Test
     fun `check passes on compatible changes and lists them`() {
@@ -73,6 +79,7 @@ class CheckOpenApiTest {
             Triple("not JSON", "{", "it is not valid JSON"),
             Triple("too deep", "[".repeat(201) + "]".repeat(201), "it is nested more than 200 levels deep"),
             Triple("OpenAPI 2", """{"openapi":"2.0"}""", "its 'openapi' field is not a 3.0.x, 3.1.x or 3.2.x version"),
+            Triple("control character in the version", """{"openapi":"\u001b[2J"}""", "x version but [2J"),
             Triple("dangling reference", dangling, "'#/components/schemas/Nope' in the baseline document has no target"),
         ).map { (name, baseline, reason) ->
             dynamicTest(name) {

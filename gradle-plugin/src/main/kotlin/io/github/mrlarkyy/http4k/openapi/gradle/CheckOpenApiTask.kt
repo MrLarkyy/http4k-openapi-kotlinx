@@ -18,9 +18,10 @@ import java.nio.file.Files
  * Fails when the generated document has a change that can break a client of the approved one, and lists every change.
  * Registered as `checkOpenApi` and run by `check`; see [Http4kOpenApiExtension] for the baseline.
  *
- * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, encodings,
- * security scheme flows, `operationId` and other members the comparison does not know are only listed as not compared
- * and do not fail the task. Descriptions, examples, defaults, tags, `deprecated` and `x-` extensions are ignored.
+ * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
+ * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not
+ * compared and do not fail the task. Descriptions, examples, defaults, tags, `deprecated` and `x-` extensions are
+ * ignored.
  */
 @DisableCachingByDefault(because = "It has no output")
 public abstract class CheckOpenApiTask : DefaultTask() {
