@@ -20,6 +20,7 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.repaired
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.withRenamedOperationRefs
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.withoutEmptyRequired
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.StructureKind
@@ -96,9 +97,12 @@ import java.util.concurrent.ConcurrentHashMap
  * values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
  * document then shows the value of that moment, so keep secrets out of default arguments.
  *
+ * A value class is rendered as what it wraps, also as a list item, map value, map key or body example, and `null` is
+ * allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
+ * `minimum` of 0.
+ *
  * Everything else fails with an [IllegalArgumentException] that names
- * the path to the property: maps with other keys, `JsonElement` types, value classes (as
- * property, item or example) and contextual serializers. So do a polymorphic type without registered subclasses, with a
+ * the path to the property: maps with other keys, `JsonElement` types and contextual serializers. So do a polymorphic type without registered subclasses, with a
  * subclass that is no class or object or has a property named like the discriminator, or with `useArrayPolymorphism`
  * or `classDiscriminatorMode = NONE`. A [json] with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS`
  * is rejected too.
@@ -154,7 +158,7 @@ public class KotlinxApiRenderer
          * element types, and sorts `components/schemas` by name. A schema that an operation or webhook refers to and
          * that http4k left out, as 6.0.0.0 does for webhook bodies, is added.
          *
-         * A `description` without a value is left out. Several examples of one request body or response become the
+         * A `description` without a value and an empty `required` list are left out. Several examples of one request body or response become the
          * schema itself when they have the same one, and otherwise an `anyOf` of their schemas instead of http4k's
          * `oneOf`.
          */
@@ -246,7 +250,7 @@ public class KotlinxApiRenderer
                     model.renamed { it.also(open::add) }
                 } else {
                     val delegated = registry.delegatedSchema(name) ?: continue
-                    schemas[name] = delegated
+                    schemas[name] = delegated.withoutEmptyRequired()
                     delegated.collectSchemaNames(open, inSchema = true)
                 }
             }

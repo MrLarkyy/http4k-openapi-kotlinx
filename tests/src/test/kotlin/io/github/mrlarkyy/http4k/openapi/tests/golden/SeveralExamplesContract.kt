@@ -108,20 +108,14 @@ object SeveralExamplesContract {
                 returning(OK, holder to circle)
                 returning(OK, holder to square)
             } bindContract POST to { _: Request -> Response(OK) },
+            "/elements" meta {
+                description = "Two JSON elements."
+                receiving(element to count)
+                receiving(element to label)
+                returning(OK, element to count)
+                returning(OK, element to label)
+            } bindContract POST to { _: Request -> Response(OK) },
         )
-
-    /**
-     * Kept apart from [routes]: http4k 6.0.0.0 writes an empty `required` list into the schema it builds for a JSON
-     * element, which OpenAPI 3.0 does not allow.
-     */
-    fun elementRoute(): ContractRoute =
-        "/elements" meta {
-            description = "Two JSON elements."
-            receiving(element to count)
-            receiving(element to label)
-            returning(OK, element to count)
-            returning(OK, element to label)
-        } bindContract POST to { _: Request -> Response(OK) }
 
     private fun <T : Any> encode(
         lens: BiDiBodyLens<T>,

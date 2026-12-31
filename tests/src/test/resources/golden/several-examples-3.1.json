@@ -116,7 +116,6 @@
             "type": "integer"
           }
         },
-        "required": [],
         "type": "object"
       },
       "object1587736831": {
@@ -126,7 +125,6 @@
             "type": "string"
           }
         },
-        "required": [],
         "type": "object"
       },
       "square": {

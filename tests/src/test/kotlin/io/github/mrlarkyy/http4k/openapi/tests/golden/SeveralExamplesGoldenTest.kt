@@ -4,7 +4,6 @@ import io.github.mrlarkyy.http4k.openapi.http4k.KotlinxApiRenderer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import org.http4k.contract.ContractRoute
 import org.http4k.format.KotlinxSerialization
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,8 +17,8 @@ class SeveralExamplesGoldenTest {
     }
 
     @Test
-    fun `several examples contract with json elements as openapi 3_1`() {
-        GoldenOpenApi.verify("several-examples-3.1", OpenApiSpec.V3_1, { renderWithElements(OpenApiSpec.V3_1) })
+    fun `several examples contract as openapi 3_1`() {
+        GoldenOpenApi.verify("several-examples-3.1", OpenApiSpec.V3_1, { render(OpenApiSpec.V3_1) })
     }
 
     @Test
@@ -33,7 +32,7 @@ class SeveralExamplesGoldenTest {
     }
 
     private fun errors(spec: OpenApiSpec): List<String> {
-        val document = renderWithElements(spec)
+        val document = render(spec)
         val root = Json.parseToJsonElement(document).jsonObject
         return paths.flatMap { path ->
             val operation = root.child("paths").child(path).child("post")
@@ -51,13 +50,6 @@ class SeveralExamplesGoldenTest {
 
     private fun JsonObject.child(name: String): JsonObject = getValue(name).jsonObject
 
-    private fun render(spec: OpenApiSpec): String = render(spec, SeveralExamplesContract.routes())
-
-    private fun renderWithElements(spec: OpenApiSpec): String =
-        render(spec, SeveralExamplesContract.routes() + SeveralExamplesContract.elementRoute())
-
-    private fun render(
-        spec: OpenApiSpec,
-        routes: List<ContractRoute>,
-    ): String = ContractFixtures.render(spec, routes, KotlinxApiRenderer(KotlinxSerialization))
+    private fun render(spec: OpenApiSpec): String =
+        ContractFixtures.render(spec, SeveralExamplesContract.routes(), KotlinxApiRenderer(KotlinxSerialization))
 }
