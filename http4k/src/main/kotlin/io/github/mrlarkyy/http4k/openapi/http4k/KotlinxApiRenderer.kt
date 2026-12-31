@@ -113,7 +113,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A value class is rendered as what it wraps, also as a list item, map value, map key or body example, and `null` is
  * allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
- * `minimum` of 0.
+ * `minimum` of 0. A value class that wraps itself, directly or through lists and maps, fails at the depth limit.
  *
  * A type with an entry in [SchemaOverrides] is that schema wherever it occurs, inline and with the nullability of the
  * property, and nothing behind it is read, so it has no defaults of its own. A contextual element is found by its class

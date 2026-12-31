@@ -38,8 +38,8 @@ public class SchemaOverrides private constructor(
         private var entries = 0
 
         /**
-         * The schema of contextual elements of class [type] and of body examples of it. A primitive class and its boxed
-         * class are the same key.
+         * The schema of contextual elements of class [type] and of body examples of it. It also replaces the choice of
+         * an open polymorphic base of that class. A primitive class and its boxed class are the same key.
          */
         public fun type(
             type: Class<*>,

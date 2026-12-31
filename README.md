@@ -206,7 +206,8 @@ defined once. `required` lists the properties in declaration order.
 - A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
 - A value class is rendered as what it wraps, as a property, list item, map value, map key or body example, and `null`
   is allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
-  `minimum` of 0. A value class cannot be a subclass in a sealed or open hierarchy.
+  `minimum` of 0. A value class cannot be a subclass in a sealed or open hierarchy. One that wraps itself, directly or
+  through lists and maps, fails at the depth limit.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
@@ -360,6 +361,7 @@ The `components/schemas` of its document is:
 - `type(Money::class.java, schema)` applies to the contextual elements of a class and to body examples of it; a
   primitive class and its boxed class are one key. `serialName("shop.Money", schema)` applies to every type with that
   serial name. A contextual element is looked up by its class first and then by the serial name of its descriptor.
+  `type(Base::class.java, schema)` also replaces the choice of an open polymorphic `Base`.
 - An override is written inline, wherever its type occurs, and is nullable where the property is. Nothing behind it is
   read, so it has no defaults of its own. A map key needs an override with a scalar `type`. An override of a polymorphic
   base replaces the whole `oneOf`; an override of a subclass inside one fails.
@@ -466,10 +468,10 @@ Java has to spell out what Kotlin leaves implicit:
 - Without `KotlinxApiRenderer`, declare one example per status and per request body. Several become a `oneOf` that the
   examples themselves can fail.
 - With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type.
-  Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them, nothing
-  says which status or content belongs to which type beyond that, and client generators may name such a union
-  differently than a `oneOf`. A branch that http4k renders itself, such as one of a JSON element, requires no property.
-  Use a sealed type when clients have to tell the types apart.
+  Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them. The
+  document says that the status or request body accepts each of these types, but not when which one is sent, and
+  client generators may name such a union differently than a `oneOf`. A branch that http4k renders itself, such as one
+  of a JSON element, requires no property. Use a sealed type when clients have to tell the types apart.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
 - Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
   with it) have these defects: an empty list in one makes rendering the document fail; a decimal such as `1.5` gives
