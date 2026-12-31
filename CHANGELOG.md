@@ -13,6 +13,10 @@ All notable changes to this project are documented in this file. The format foll
   `application/problem+json` without internal messages (lens failures into 400 or 415 naming the parameter), with
   custom `ProblemMapper`s and an `onUnhandled` hook; `ProblemErrorResponseRenderer` renders the errors and unknown
   paths of an http4k contract the same way.
+- In `filters` (not published yet): `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
+  and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
+  details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
+  bytes.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. It supports classes and objects with `String`,
   `Boolean`, `Int`, `Long` and `Double` properties and nested classes (as `$ref`); other constructs (nullable or
