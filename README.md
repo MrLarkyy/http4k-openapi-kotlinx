@@ -251,7 +251,8 @@ Java has to spell out what Kotlin leaves implicit:
   with it) have these defects: an empty list in one makes rendering the document fail; on http4k 6.0.0.0 an object
   schema gets `"required": []`, which is not valid OpenAPI 3.0; a decimal such as `1.5` gives `"example": "1.5"` on a
   `number` property.
-- Generated documents are checked for OpenAPI 3.0 and 3.1 only.
+- Contracts are checked against the official OpenAPI schemas for 3.0 and 3.1 on http4k 6.0.0.0 and 6.61.0.0, and for
+  3.2.0, which 6.61.0.0 writes unless you choose a version, on 6.61.0.0; 6.0.0.0 cannot write 3.2.
 
 ## Modules
 

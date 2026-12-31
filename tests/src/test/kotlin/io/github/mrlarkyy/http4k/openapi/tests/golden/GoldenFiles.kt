@@ -31,19 +31,23 @@ class GoldenFiles(
      * Records [canonical] as the approved output of this entry: the own override file is written only when the output
      * differs from what the entries below it already approve, and a stale override is deleted.
      *
-     * @throws IllegalStateException when an entry above the lowest approves a golden that no lower entry has approved
-     *   yet, because the shared file written instead would stay hidden behind an existing override
+     * [firstEntry] is the lowest entry that can render the golden. It has nothing below it to compare with, so it
+     * always writes its own file, which for [MatrixEntry.LOWEST] is the shared one.
+     *
+     * @throws IllegalStateException when an entry other than [firstEntry] approves a golden that no lower entry has
+     *   approved yet, because the shared file written instead would stay hidden behind an existing override
      */
     fun approve(
         name: String,
         canonical: String,
+        firstEntry: MatrixEntry = MatrixEntry.LOWEST,
     ) {
         requireValidName(name)
         val own = entry.lookupSuffixes.first()
         val inheritedFiles = entry.lookupSuffixes.drop(1).map { fileFor(name, it) }
         val inherited = inheritedFiles.firstOrNull { Files.isRegularFile(it) }?.let { read(it) }
         when {
-            own == null -> write(fileFor(name, null), canonical)
+            entry == firstEntry -> write(fileFor(name, own), canonical)
             inherited == null -> throw missingLowerApproval(name)
             inherited == normalise(canonical) -> Files.deleteIfExists(fileFor(name, own))
             else -> write(fileFor(name, own), canonical)
