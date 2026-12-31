@@ -17,7 +17,7 @@ class ItemsContractTest {
                 "type": "object",
                 "properties": {
                   "name": {"type": "string"},
-                  "count": {"type": "integer"},
+                  "count": {"type": "integer", "format": "int32"},
                   "inner": {"$ref": "#/components/schemas/Inner"}
                 },
                 "required": ["name", "count", "inner"]

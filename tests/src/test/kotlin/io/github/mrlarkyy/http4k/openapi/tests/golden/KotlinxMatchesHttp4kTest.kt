@@ -16,9 +16,12 @@ import kotlin.test.assertEquals
 /**
  * Compares the document of `KotlinxApiRenderer` for a contract with `@Serializable` examples with the one the stock
  * `OpenApi3ApiRenderer` renders for the same contract. Only http4k's known deviations are normalised: it names
- * schemas `object<hash>`, adds an `example` to every property and always writes an empty `required`.
+ * schemas `object<hash>`, adds an `example` to every property and always writes an empty `required`. The one intended
+ * difference is `format`: ours states it on the number properties in `ownFormats`, http4k states none.
  */
 class KotlinxMatchesHttp4kTest {
+    private val ownFormats = mapOf("Item" to mapOf("count" to "int32", "big" to "int64", "price" to "double"))
+
     @Test
     fun `serializable contract matches http4k as openapi 3_0`() {
         assertMatches(OpenApiSpec.V3_0)
@@ -34,7 +37,31 @@ class KotlinxMatchesHttp4kTest {
         val http4k = parse(ContractFixtures.render(spec, SerializableContract.serializableRoutes()))
 
         assertEquals(canonical(parametersOf(http4k)), canonical(parametersOf(ours)), "parameters of $spec")
-        assertEquals(canonical(withoutRequired(http4kNormalised(http4k))), canonical(withoutRequired(ours)), "document of $spec")
+        assertEquals(
+            canonical(withoutRequired(http4kNormalised(http4k))),
+            canonical(withoutRequired(withoutOwnFormats(ours))),
+            "document of $spec",
+        )
+    }
+
+    /** Our document without the formats of `ownFormats`, each of which must be there with that value. */
+    private fun withoutOwnFormats(document: JsonObject): JsonObject {
+        val schemas =
+            schemasOf(document).mapValues { (name, schema) ->
+                val formats = ownFormats[name].orEmpty()
+                val properties = schema.jsonObject.getValue("properties").jsonObject
+                formats.forEach { (property, format) ->
+                    val actual = properties.getValue(property).jsonObject["format"]
+                    assertEquals(JsonPrimitive(format), actual, "$name.$property")
+                }
+                val stripped =
+                    properties.mapValues { (property, value) ->
+                        if (property in formats) JsonObject(value.jsonObject - "format") else value
+                    }
+                JsonObject(schema.jsonObject + ("properties" to JsonObject(stripped)))
+            }
+        val components = document.getValue("components").jsonObject
+        return JsonObject(document + ("components" to JsonObject(components + ("schemas" to JsonObject(schemas)))))
     }
 
     @Test
