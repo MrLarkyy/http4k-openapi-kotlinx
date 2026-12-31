@@ -48,7 +48,17 @@ class ReadmeSnippetsTest {
 
             - A list item.
 
-                Its continuation.
+                val f = 1
+
+            > ```kotlin
+            > val g = 1
+            > ```
+            >
+            >     val h = 1
+
+            - Another item.
+            # Heading
+                val i = 1
             """.trimIndent()
 
         val problems = ReadmeSnippets.problems(markdown) { source }
@@ -61,6 +71,10 @@ class ReadmeSnippetsTest {
                 "README line 14: the block has no snippet marker",
                 "README line 18: indented code block, use a fenced block with a snippet marker",
                 "README line 22: indented code block, use a fenced block with a snippet marker",
+                "README line 26: indented code block, use a fenced block with a snippet marker",
+                "README line 28: the block has no snippet marker",
+                "README line 32: indented code block, use a fenced block with a snippet marker",
+                "README line 36: indented code block, use a fenced block with a snippet marker",
             ),
             problems,
         )

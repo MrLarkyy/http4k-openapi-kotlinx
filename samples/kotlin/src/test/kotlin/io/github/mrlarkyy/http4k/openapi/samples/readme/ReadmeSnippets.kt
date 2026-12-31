@@ -5,11 +5,12 @@ package io.github.mrlarkyy.http4k.openapi.samples.readme
  *
  * The line above a fenced block names its source: `<!-- snippet: samples/path#region -->`, where a region lies between
  * the `// snippet:start region` and `// snippet:end region` lines. Without `#region` the source is the whole file.
- * An indented code block cannot name a source, so every one is reported.
+ * An indented code block cannot name a source, so every line outside a fenced block that is indented like one after a
+ * blank line, a heading or a block is reported, also inside a list item or a blockquote.
  */
 internal object ReadmeSnippets {
     private val marker = Regex("""<!-- snippet: ([^#\s]+)(?:#(\S+))? -->""")
-    private val listItem = Regex(""" {0,3}([-*+]|\d+[.)])(\s.*)?""")
+    private val quoteMarkers = Regex("""^( {0,3}> ?)+""")
 
     /** One message for every block of [markdown] that is not equal to its source, read with [source]. */
     fun problems(
@@ -19,25 +20,19 @@ internal object ReadmeSnippets {
         val lines = markdown.lines()
         val problems = mutableListOf<String>()
         var index = 0
-        var inList = false
         // True where an indented line starts a code block instead of continuing a paragraph.
         var atBlockStart = true
         while (index < lines.size) {
-            val line = lines[index]
+            val line = unquoted(lines[index])
             if (line.isBlank()) {
                 atBlockStart = true
                 index++
                 continue
             }
-            if (atBlockStart && !inList && isIndented(line)) {
+            if (atBlockStart && isIndented(line)) {
                 problems += "README line ${index + 1}: indented code block, use a fenced block with a snippet marker"
-                while (index < lines.size && (lines[index].isBlank() || isIndented(lines[index]))) index++
+                while (index < lines.size && unquoted(lines[index]).let { it.isBlank() || isIndented(it) }) index++
                 continue
-            }
-            if (listItem.matches(line)) {
-                inList = true
-            } else if (atBlockStart && !line.first().isWhitespace()) {
-                inList = false
             }
             val fence = fenceOf(line)
             if (fence == null) {
@@ -45,7 +40,8 @@ internal object ReadmeSnippets {
                 index++
                 continue
             }
-            val length = lines.drop(index + 1).indexOfFirst { closes(it, fence) }
+            val quoted = line != lines[index]
+            val length = lines.drop(index + 1).indexOfFirst { closes(if (quoted) unquoted(it) else it, fence) }
             if (length < 0) {
                 problems += "README line ${index + 1}: the block is not closed"
                 break
@@ -57,6 +53,9 @@ internal object ReadmeSnippets {
         }
         return problems
     }
+
+    /** [line] without the markers of the blockquotes it is in. */
+    private fun unquoted(line: String): String = line.replaceFirst(quoteMarkers, "")
 
     private fun isIndented(line: String): Boolean {
         val indent = line.takeWhile { it == ' ' || it == '\t' }

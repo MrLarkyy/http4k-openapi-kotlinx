@@ -247,8 +247,10 @@ Java has to spell out what Kotlin leaves implicit:
 - Declare one example per status and per request body. Several become a `oneOf` that the examples themselves can fail,
   also with `KotlinxApiRenderer`.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
-- Do not put an empty list in an example that http4k renders itself, such as a JSON element: rendering the document
-  fails.
+- Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
+  with it) have these defects: an empty list in one makes rendering the document fail; on http4k 6.0.0.0 an object
+  schema gets `"required": []`, which is not valid OpenAPI 3.0; a decimal such as `1.5` gives `"example": "1.5"` on a
+  `number` property.
 - Generated documents are checked for OpenAPI 3.0 and 3.1 only.
 
 ## Modules
