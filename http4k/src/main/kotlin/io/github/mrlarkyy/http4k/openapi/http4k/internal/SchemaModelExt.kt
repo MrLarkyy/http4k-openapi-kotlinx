@@ -70,6 +70,11 @@ internal fun JsonElement.withRenamedRefs(
                             JsonObject(value.mapValues { (_, property) -> property.withRenamedRefs(refs, true) })
                         }
 
+                        !inSchema && key == "callbacks" && value is JsonObject -> {
+                            // By entry, as the names are the user's.
+                            JsonObject(value.mapValues { (_, callback) -> callback.withRenamedCallbackRefs(refs) })
+                        }
+
                         isData(key, inSchema) -> {
                             value
                         }
@@ -95,6 +100,10 @@ internal fun JsonElement.withRenamedRefs(
         }
     }
 
+// A callback maps expressions to path items, which are walked like those of the document.
+private fun JsonElement.withRenamedCallbackRefs(refs: Map<String, String>): JsonElement =
+    if (this is JsonObject) JsonObject(mapValues { (_, item) -> item.withRenamedRefs(refs) }) else this
+
 /** Adds to [names] the component names that the schemas in the paths and webhooks of this document refer to. */
 internal fun JsonObject.collectOperationSchemaNames(names: MutableList<String>) {
     for (section in listOf("paths", "webhooks")) {
@@ -116,6 +125,12 @@ internal fun JsonElement.collectSchemaNames(
                 when {
                     inSchema && key == "properties" && value is JsonObject -> {
                         value.values.forEach { it.collectSchemaNames(names, true) }
+                    }
+
+                    !inSchema && key == "callbacks" && value is JsonObject -> {
+                        value.values.forEach { callback ->
+                            (callback as? JsonObject)?.values?.forEach { it.collectSchemaNames(names) }
+                        }
                     }
 
                     isData(key, inSchema) -> {}

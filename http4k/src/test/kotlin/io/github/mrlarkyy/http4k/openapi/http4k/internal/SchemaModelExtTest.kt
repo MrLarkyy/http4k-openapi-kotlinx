@@ -35,6 +35,23 @@ class SchemaModelExtTest {
         assertEquals(listOf("Pong"), names)
     }
 
+    @Test
+    fun `renamed references are followed in callbacks called like an example keyword`() {
+        fun document(ref: String): String {
+            val item = """{"{${'$'}request.body#/url}":{"post":{"requestBody":{"content":{"application/json":""" +
+                """{"schema":{"${'$'}ref":"#/components/schemas/$ref"}}}}}}}"""
+            return """{"paths":{"/a":{"post":{"callbacks":{"example":$item,"examples":$item}}}}}"""
+        }
+        val source = Json.parseToJsonElement(document("Box-2")).jsonObject
+        val names = ArrayList<String>()
+
+        val renamed = source.withRenamedOperationRefs(mapOf("#/components/schemas/Box-2" to "#/components/schemas/Box_Int"))
+        source.collectOperationSchemaNames(names)
+
+        assertEquals(Json.parseToJsonElement(document("Box_Int")), renamed)
+        assertEquals(listOf("Box-2", "Box-2"), names)
+    }
+
     // A webhook may have any name, also one that means something else inside an operation.
     private fun document(ref: String): String {
         val operation = """{"post":{"requestBody":{"content":{"application/json":{"schema":{"${'$'}ref":"$ref"}}}}}}"""
