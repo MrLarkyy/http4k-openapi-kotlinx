@@ -10,7 +10,10 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
 import java.io.File
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
@@ -28,7 +31,10 @@ public abstract class UpdateOpenApiBaselineTask : DefaultTask() {
 
     // Not an OutputFile: a baseline among the resources is read by processResources, which this task depends on.
 
-    /** The approved document, which is replaced, or created with its directories. */
+    /**
+     * The approved document, which is replaced, or created with its directories. A symbolic link stays one: the file it
+     * leads to is written, also when that file does not exist yet.
+     */
     @get:Internal
     public abstract val baselineFile: RegularFileProperty
 
@@ -65,8 +71,8 @@ public abstract class UpdateOpenApiBaselineTask : DefaultTask() {
         document: File,
     ) {
         // A linked baseline stays a link: the file it leads to is replaced.
-        val target = if (baseline.exists()) baseline.toPath().toRealPath() else baseline.toPath().toAbsolutePath()
-        Files.createDirectories(target.parent)
+        val target = if (baseline.exists()) baseline.toPath().toRealPath() else endOfLinks(baseline)
+        createFolder(target.parent, baseline)
         // Not createTempFile: its file is readable by the owner only, and the baseline would keep that.
         val copy = target.resolveSibling("${target.fileName}.${UUID.randomUUID()}.tmp")
         try {
@@ -75,5 +81,43 @@ public abstract class UpdateOpenApiBaselineTask : DefaultTask() {
         } finally {
             Files.deleteIfExists(copy)
         }
+    }
+
+    /** Where a [baseline] that leads to no file is to be written: itself, or the missing end of its symbolic links. */
+    private fun endOfLinks(baseline: File): Path {
+        var path = baseline.toPath().toAbsolutePath()
+        var followed = 0
+        while (Files.isSymbolicLink(path)) {
+            if (followed++ == LINK_LIMIT) {
+                throw GradleException(
+                    "The OpenAPI baseline $baseline is a symbolic link that leads back to itself, or through more than " +
+                        "$LINK_LIMIT links. Point it to a file.",
+                )
+            }
+            // Not normalized: a ".." after a linked folder means the parent of the folder that the link leads to.
+            path = path.resolveSibling(Files.readSymbolicLink(path))
+        }
+        return path
+    }
+
+    private fun createFolder(
+        folder: Path,
+        baseline: File,
+    ) {
+        try {
+            Files.createDirectories(folder)
+        } catch (failed: FileSystemException) {
+            // The exception differs by system and depth, so what is in the way is looked up.
+            val present = generateSequence(folder) { it.parent }.firstOrNull { Files.exists(it, NOFOLLOW_LINKS) }
+            if (present == null || Files.isDirectory(present)) throw failed
+            throw GradleException(
+                "Cannot create the folder of the OpenAPI baseline $baseline: $present is in the way and is not a folder.",
+                failed,
+            )
+        }
+    }
+
+    private companion object {
+        const val LINK_LIMIT = 40
     }
 }

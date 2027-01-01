@@ -121,7 +121,7 @@ and Security. Entries are written for users of the library and name every breaki
   callback, a response header or the `operationRef` of a link, and while a reference is not followed. The
   `operationRef` of a link to another document counts as such a reference in the lists but does not fail the task.
 - The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
-  for, never as part of `check`.
+  for, never as part of `check`. A baseline that is a symbolic link stays one, also when its target does not exist yet.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,
   aliases of `checkKotlinAbi` and `updateKotlinAbi`), ktlint and a check that `core` stays free of http4k.
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the
