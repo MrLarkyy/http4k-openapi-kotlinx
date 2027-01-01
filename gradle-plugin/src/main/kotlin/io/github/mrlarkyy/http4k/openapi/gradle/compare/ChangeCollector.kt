@@ -9,7 +9,23 @@ internal class ChangeCollector(
     val before: DocumentSide,
     val after: DocumentSide,
 ) {
+    /**
+     * An element at the pointer [judged] that only one of the documents has, compared with the one at [covering] that
+     * applies to the same requests or responses in the other document. [isRemoved] when the baseline is the one that has
+     * it.
+     */
+    private class Cover(
+        val judged: String,
+        val covering: String,
+        val isRemoved: Boolean,
+    ) {
+        /** What follows [covering] in the [pointer]; `null` when that leads elsewhere. */
+        fun below(pointer: String): String? =
+            pointer.removePrefix(covering).takeIf { pointer.startsWith(covering) && (it.isEmpty() || it.startsWith("/")) }
+    }
+
     private val changes = ArrayList<Change>()
+    private val covers = ArrayDeque<Cover>()
     private val followed = HashSet<Pair<String, ChangeSeverity>>()
     private var broken = 0
 
@@ -24,16 +40,33 @@ internal class ChangeCollector(
     }
 
     /**
-     * The targets of the two forms of one object, which may be references. A member beside a `$ref` that OpenAPI
-     * ignores is breaking when it differs, because a client may read it.
+     * Runs the [comparison] of an element at [judged] that only the baseline, when it [isRemoved], or only the current
+     * document has with the one at [covering] of the other document. A change listed at that one names the judged one.
+     */
+    fun covered(
+        judged: String,
+        covering: String,
+        isRemoved: Boolean = false,
+        comparison: () -> Unit,
+    ) {
+        covers.addLast(Cover(judged, covering, isRemoved))
+        comparison()
+        covers.removeLast()
+    }
+
+    /**
+     * The targets of the two forms of one object, which may be references, the [old] one at [baselinePointer] and the
+     * [new] one at [pointer]. A member beside a `$ref` that OpenAPI ignores is breaking when it differs, because a
+     * client may read it.
      */
     fun dereferenced(
         old: JsonElement,
         new: JsonElement,
         pointer: String,
+        baselinePointer: String = pointer,
     ): Pair<JsonObject, JsonObject> {
-        ignored(before.ignoredBeside(old, pointer), after.ignoredBeside(new, pointer), pointer)
-        return before.dereference(old, pointer) to after.dereference(new, pointer)
+        ignored(before.ignoredBeside(old, baselinePointer), after.ignoredBeside(new, pointer), pointer)
+        return before.dereference(old, baselinePointer) to after.dereference(new, pointer)
     }
 
     /** Reports that the members which OpenAPI ignores beside a `$ref` differ. */
@@ -50,8 +83,9 @@ internal class ChangeCollector(
         old: JsonElement,
         new: JsonElement,
         pointer: String,
+        baselinePointer: String = pointer,
     ): Pair<JsonObject, JsonObject> {
-        val was = before.pathItem(old, pointer)
+        val was = before.pathItem(old, baselinePointer)
         val now = after.pathItem(new, pointer)
         if ((was.conflicting || now.conflicting) && was.parts != now.parts) {
             breaking(pointer, "a path item and a member beside its '\$ref' conflict")
@@ -67,7 +101,7 @@ internal class ChangeCollector(
     }
 
     fun add(found: SchemaChanges) {
-        changes.addAll(found.listed)
+        found.listed.forEach(::list)
         if (found.breaks) broken++
     }
 
@@ -75,7 +109,7 @@ internal class ChangeCollector(
         pointer: String,
         message: String,
     ) {
-        changes.add(Change(ChangeSeverity.BREAKING, pointer, message))
+        list(Change(ChangeSeverity.BREAKING, pointer, message))
         broken++
     }
 
@@ -83,7 +117,55 @@ internal class ChangeCollector(
         pointer: String,
         message: String,
     ) {
-        changes.add(Change(ChangeSeverity.COMPATIBLE, pointer, message))
+        list(Change(ChangeSeverity.COMPATIBLE, pointer, message))
+    }
+
+    /** Every change is listed here, so that its pointer leads to something that one of the documents has. */
+    private fun list(change: Change) {
+        var pointer = change.pointer
+        var message = change.message
+        for (cover in covers.asReversed()) {
+            val below = cover.below(pointer) ?: continue
+            if (cover.isRemoved && isIn(cover.judged, below, change)) {
+                // What the removed element had too is listed at that one, which the change is about.
+                pointer = cover.judged + below
+            } else {
+                message = "for the ${if (cover.isRemoved) "removed" else "added"} ${cover.judged}: $message"
+                break
+            }
+        }
+        changes.add(change.copy(pointer = existing(pointer, change), message = message))
+    }
+
+    /**
+     * Whether the [removed] element of the baseline has the place [below] it that the [change] of its covering one is at.
+     * Behind an index that may be another element, and what was added is not in the baseline.
+     */
+    private fun isIn(
+        removed: String,
+        below: String,
+        change: Change,
+    ): Boolean =
+        !change.message.endsWith(ADDED) && below.split('/').none { it.toIntOrNull() != null } &&
+            before.place(removed + below)?.missing == 0
+
+    /**
+     * The [pointer], or the one to the nearest element around its place when the document that the [change] is about has
+     * nothing there: the baseline for what was removed, the current one for what was added, and either for the rest.
+     */
+    private fun existing(
+        pointer: String,
+        change: Change,
+    ): String {
+        val sides =
+            when {
+                change.message.endsWith(REMOVED) -> listOf(before)
+                change.message.endsWith(ADDED) -> listOf(after)
+                else -> listOf(after, before)
+            }
+        // Where a place is not known, nothing says that the pointer is wrong.
+        val missing = sides.minOf { it.place(pointer)?.missing ?: 0 }
+        return (1..missing).fold(pointer) { shorter, _ -> shorter.substringBeforeLast('/') }
     }
 
     /**
@@ -161,7 +243,15 @@ internal class ChangeCollector(
         severity: ChangeSeverity,
     ) {
         val message = if (severity == ChangeSeverity.BREAKING) "changed and cannot be classified" else "changed, not compared"
-        changes.add(Change(severity, pointer, message))
+        list(Change(severity, pointer, message))
         if (severity == ChangeSeverity.BREAKING) broken++
+    }
+
+    private companion object {
+        /** How the message of a change ends that is about the baseline alone. */
+        private const val REMOVED = " removed"
+
+        /** How the message of a change ends that is about the current document alone. */
+        private const val ADDED = " added"
     }
 }

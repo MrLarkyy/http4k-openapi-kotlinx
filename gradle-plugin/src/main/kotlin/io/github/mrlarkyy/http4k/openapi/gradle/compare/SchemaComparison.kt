@@ -343,7 +343,7 @@ internal class SchemaComparison(
             }
             types(old.types, new.types, at.keyword("type"))
             format(old.format, new.format, at.keyword("format"))
-            values(old.values, new.values, at)
+            values(old.values, new.values, new.types?.isEmpty() == true, at)
             bound(old.lower, new.lower, 1, "lower bound", at)
             bound(old.upper, new.upper, -1, "upper bound", at)
             counts(old, new, at)
@@ -398,11 +398,14 @@ internal class SchemaComparison(
             val narrowed = new != null && (old == null || !old.all { accepts(new, it) })
             val widened = old != null && (new == null || !new.all { accepts(old, it) })
             when {
-                narrowed && widened -> breaking(at, "the type changed from $old to $new")
-                narrowed -> narrowing(at, "the type was narrowed to $new")
-                widened -> widening(at, "the type was widened from $old")
+                narrowed && widened -> breaking(at, "the type changed from ${named(old)} to ${named(new)}")
+                narrowed -> narrowing(at, "the type was narrowed to ${named(new)}")
+                widened -> widening(at, "the type was widened from ${named(old)}")
             }
         }
+
+        /** The [types] as a message names them; null is not among them, so without any other it is the only one. */
+        private fun named(types: Set<String>?): String = types.orEmpty().ifEmpty { setOf("null") }.toString()
 
         private fun accepts(
             types: Set<String>,
@@ -427,6 +430,7 @@ internal class SchemaComparison(
         private fun values(
             old: Set<String>?,
             new: Set<String>?,
+            isNowNull: Boolean,
             at: SchemaPlaces,
         ) {
             when {
@@ -439,7 +443,8 @@ internal class SchemaComparison(
                 }
 
                 new == null -> {
-                    widening(at.keyword("enum"), "the enum restriction was removed")
+                    // A schema for null alone is known by its type, also when it is written as an enum.
+                    widening(at.keyword("enum"), if (isNowNull) "the enum values gave way to null" else "the enum restriction was removed")
                 }
 
                 else -> {

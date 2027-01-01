@@ -264,6 +264,51 @@ class SchemaComparisonTest {
             ),
         )
 
+    /** A property without a schema that got one for null alone. */
+    private fun nullOnly(
+        written: String,
+        keyword: String,
+    ): Row =
+        row(
+            "a property restricted to null by $written",
+            """{"properties":{"a":{}}}""",
+            """{"properties":{"a":$written}}""",
+            narrowed,
+            "/properties/a/$keyword",
+        )
+
+    private val nullsAlone =
+        listOf(
+            nullOnly("""{"type":"null"}""", "type"),
+            nullOnly("""{"const":null}""", "const"),
+            nullOnly("""{"enum":[null]}""", "enum"),
+            nullOnly("""{"type":"null","enum":[null]}""", "type"),
+            row("a const of null given up", """{"const":null}""", "{}", widened, "/const"),
+            Row(
+                "a const of null behind a reference",
+                "{}",
+                """{${ref("N")}}""",
+                listOf("B s/const"),
+                listOf("C s/const"),
+                """{"N":{"const":null}}""",
+            ),
+            Row(
+                "a const of null behind a reference with a keyword beside it",
+                """{"maxLength":1}""",
+                """{${ref("N")},"maxLength":1}""",
+                listOf("B s/const"),
+                listOf("C s/const"),
+                """{"N":{"const":null}}""",
+            ),
+            Row(
+                "an enum of one text replaced by one of null",
+                """{"enum":[""]}""",
+                """{"enum":[null]}""",
+                listOf("C s", "B s/enum", "C s/enum"),
+                listOf("B s", "C s/enum", "B s/enum"),
+            ),
+        )
+
     private val versions =
         listOf(
             row("nullable in 3.0 and 3.1", """{"type":"string","nullable":true}""", """{"type":["string","null"]}""", same)
@@ -964,7 +1009,7 @@ class SchemaComparisonTest {
 
     @TestFactory
     fun `a schema change is classified by what a client can still send and receive`(): List<DynamicTest> =
-        (keywords + versions + references + nulls + entangled).flatMap { row ->
+        (keywords + nullsAlone + versions + references + nulls + entangled).flatMap { row ->
             listOf(Direction.REQUEST to row.request, Direction.RESPONSE to row.response).map { (direction, expected) ->
                 dynamicTest("${row.name} in a ${direction.name.lowercase()}") {
                     val changes =
@@ -987,6 +1032,21 @@ class SchemaComparisonTest {
         val changes = compare("""{"enum":[1,100]}""", """{"enum":[1]}""", Direction.REQUEST, "{}", "{}")
 
         assertEquals(listOf("the enum value 100 was removed"), changes.map { it.message })
+    }
+
+    @Test
+    fun `an enum of one text replaced by one of null is reported in words`() {
+        val changes = compare("""{"enum":[""]}""", """{"enum":[null]}""", Direction.REQUEST, "{}", "{}")
+        val back = compare("""{"enum":[null]}""", """{"enum":[""]}""", Direction.REQUEST, "{}", "{}")
+
+        assertEquals(
+            listOf("null is now allowed", "the type was narrowed to [null]", "the enum values gave way to null"),
+            changes.map { it.message },
+        )
+        assertEquals(
+            listOf("null is no longer allowed", "the type was widened from [null]", "the value is now restricted to an enum"),
+            back.map { it.message },
+        )
     }
 
     @TestFactory

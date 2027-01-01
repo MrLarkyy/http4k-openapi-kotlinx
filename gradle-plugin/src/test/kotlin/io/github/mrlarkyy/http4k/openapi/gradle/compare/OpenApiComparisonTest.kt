@@ -263,7 +263,7 @@ class OpenApiComparisonTest {
         listOf(
             Row("security added to an open operation", get("{}"), get("{$bearer}"), listOf("B $at/security")),
             Row("security removed", get("{$bearer}"), get("""{"security":[]}"""), listOf("C $at/security")),
-            Row("security inherited from the document", get("{}"), get("{}") + ",$bearer", listOf("B $at/security")),
+            Row("security inherited from the document", get("{}"), get("{}") + ",$bearer", listOf("B /security")),
             Row("the same security declared on the operation", get("{}") + ",$bearer", get("{$bearer}"), emptyList()),
             Row(
                 "another accepted alternative",
@@ -756,16 +756,106 @@ class OpenApiComparisonTest {
             ),
         )
 
+    private val holding = """{"schema":{"type":"object","properties":{"q":{"type":"string"}}}}"""
+    private val lacking = """{"schema":{"type":"object"}}"""
+    private val lost = "schema/properties/q"
+
+    private fun content(mediaType: String): String = """{"content":{"application/json":$mediaType}}"""
+
+    /** A template whose operation has the [members] and answers with `q`, and the paths of [more]. */
+    private fun templated(
+        template: String,
+        more: String = "",
+        members: String = "",
+    ): String = """"paths":{"$template":{"get":{$members"responses":{"200":${content(holding)}}}}$more}"""
+
+    private fun concrete(
+        path: String,
+        mediaType: String,
+    ): String = ""","$path":{"get":{"responses":{"200":${content(mediaType)}}}}"""
+
+    /** What an added element lacks of the one that covered it is listed where the baseline has it. */
+    private val lostRows =
+        listOf(
+            Row(
+                "a status without a property of the range that covered it",
+                answers(""""2XX":${content(holding)}"""),
+                answers(""""2XX":${content(holding)},"200":${content(lacking)}"""),
+                listOf("B $at/responses/2XX/$media/$lost"),
+            ),
+            Row(
+                "a media type without a property of the range that covered it",
+                answers(""""200":{"content":{"application/*":$holding}}"""),
+                answers(""""200":{"content":{"application/*":$holding,"application/json":$lacking}}"""),
+                listOf("B $at/responses/200/content/application~1*/$lost"),
+            ),
+            Row(
+                "a media type with parameters without a property of the plain one that covered it",
+                answers(""""200":{"content":{"application/json":$holding}}"""),
+                answers(""""200":{"content":{"application/json":$holding,"application/json;v=2":$lacking}}"""),
+                listOf("B $at/responses/200/$media/$lost"),
+            ),
+            Row(
+                "a path without a property of the template that covered it",
+                templated("/u/{id}/p/{p}"),
+                templated("/u/{id}/p/{p}", concrete("/u/{id}/p/latest", lacking)),
+                listOf("B /paths/~1u~1{id}~1p~1{p}/get/responses/200/$media/$lost"),
+            ),
+            Row(
+                "a path without the servers of the template that covered it",
+                templated("/u/{id}", members = """"servers":[{"url":"/x"}],"""),
+                templated("/u/{id}", concrete("/u/me", holding), """"servers":[{"url":"/x"}],"""),
+                listOf("B /paths/~1u~1{id}/get/servers", "C /paths/~1u~1{id}/get/servers"),
+            ),
+            Row(
+                "a path without the security of the template that covered it, held to that of the document",
+                templated("/u/{id}", members = """"security":[],""") + ",$bearer",
+                templated("/u/{id}", concrete("/u/me", holding), """"security":[],""") + ",$bearer",
+                listOf("B /paths/~1u~1{id}/get/security"),
+            ),
+            Row(
+                "a status without the media type of the range that covered it",
+                answers(""""4XX":${content(holding)}"""),
+                answers(""""4XX":${content(holding)},"404":{"content":{}}"""),
+                listOf("B $at/responses/4XX/$media"),
+            ),
+            Row(
+                "a removed status with a property that the range now covering it lacks",
+                answers(""""404":${content(holding)}"""),
+                answers(""""4XX":${content(lacking)}"""),
+                listOf("B $at/responses/404/$media/$lost", "C $at/responses/4XX"),
+            ),
+        )
+
+    private val classified =
+        structure + parameters + bodies + responses + serverRows + securityRows + references + coveredRows + lostRows
+
     @TestFactory
     fun `a change is classified by what it does to a client of the baseline`(): List<DynamicTest> =
-        (structure + parameters + bodies + responses + serverRows + securityRows + references + coveredRows).map { row ->
+        classified.map { row ->
             dynamicTest(row.name) {
                 val baseline = document(row.baseline, row.baselineVersion)
-                val changes = OpenApiComparison(baseline, document(row.current, row.currentVersion)).compare()
+                val current = document(row.current, row.currentVersion)
+                val changes = OpenApiComparison(baseline, current).compare()
 
                 assertEquals(row.expected, changes.map { "${it.severity.name.first()} ${it.pointer}" })
+                // What is reached by an `${'$'}id` or an anchor is listed as the reference to it, which is no JSON pointer.
+                val pointers = changes.filter { it.pointer.startsWith("/") || it.pointer.startsWith("#/") }
+                assertEquals(emptyList(), ReportedPointers.unresolved(baseline, current, pointers))
             }
         }
+
+    @Test
+    fun `a loss listed at the element that covered an added one names the added one`() {
+        val baseline = document(answers(""""2XX":${content(holding)}"""))
+        val current = document(answers(""""2XX":${content(holding)},"200":${content(lacking)}"""))
+
+        val change = OpenApiComparison(baseline, current).compare().single()
+
+        assertEquals("$at/responses/2XX/$media/$lost", change.pointer)
+        assertContains(change.message, "for the added $at/responses/200: ")
+        assertContains(change.message, "removed")
+    }
 
     private val requested = "$at/requestBody/$media/schema"
     private val unjudged = "differs, not judged at this place; see the other lines for an effect on a client"

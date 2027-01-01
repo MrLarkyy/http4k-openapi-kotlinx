@@ -44,7 +44,7 @@ internal class OpenApiComparison(
             }
         }
         security.schemes()
-        servers.compare(listOf(baseline), listOf(current), listOf(""))
+        servers.compare(listOf("" to baseline), listOf("" to current))
         collector.otherMembers(baseline, current, HANDLED, "")
         unfollowed(collector)
         return collector.changes()

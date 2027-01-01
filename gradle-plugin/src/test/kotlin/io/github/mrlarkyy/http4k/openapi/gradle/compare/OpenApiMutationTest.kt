@@ -160,17 +160,6 @@ class OpenApiMutationTest {
             "remove media type example",
         )
 
-    /**
-     * Additions that take the place of something the baseline has elsewhere, a wider media type or the inherited servers.
-     * What is lost by them is reported at the added element, which is what breaks a client.
-     */
-    private val judgedElsewhere =
-        setOf(
-            "add a media type with parameters and another schema to a request body",
-            "add a media type with parameters and another schema to a response",
-            "add operation servers",
-        )
-
     private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
     private fun JsonElement.member(name: String): JsonElement = (this as JsonObject).getValue(name)
@@ -623,13 +612,11 @@ class OpenApiMutationTest {
                         }
 
                 val unresolved =
-                    changes
-                        .filter { (name, _) -> name !in judgedElsewhere }
-                        .flatMap { (name, current) ->
-                            listOf(contract, moved).flatMap { baseline ->
-                                ReportedPointers.unresolved(baseline, current, compared(baseline, current)).map { "$name: $it" }
-                            }
+                    changes.flatMap { (name, current) ->
+                        listOf(contract, moved).flatMap { baseline ->
+                            ReportedPointers.unresolved(baseline, current, compared(baseline, current)).map { "$name: $it" }
                         }
+                    }
 
                 assertEquals(emptyList(), unresolved)
             }

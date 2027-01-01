@@ -183,6 +183,7 @@ internal data class SchemaShape(
                     oneOfAt = places.oneOfAt,
                     anyOfAt = places.anyOfAt,
                     isConstant = places.isConstant,
+                    typeAs = places.typeAs,
                     isNoSchema = places.isNoSchema,
                     parts = places.parts,
                 ),
@@ -416,7 +417,15 @@ internal data class SchemaShape(
                             isConstant = isConstant,
                         ),
                 )
-            if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
+            if (nullOnly && shape.copy(types = null, values = null) == ANY) {
+                val typeAs =
+                    when {
+                        types != null -> "type"
+                        isConstant -> "const"
+                        else -> "enum"
+                    }
+                return NULL_ONLY.copy(written = NULL_ONLY.written.copy(typeAs = typeAs))
+            }
             return unwrapped(shape, accepted)
         }
 

@@ -48,7 +48,8 @@ internal class OperationComparison(
         val (oldItem, newItem) = collector.pathItems(old, new, pointer)
         if (external(oldItem, newItem, pointer)) return
         if ("servers" in oldItem || "servers" in newItem) {
-            servers.compare(listOf(oldItem, before.root), listOf(newItem, after.root), listOf(pointer, ""))
+            val levels = listOf(pointer, "")
+            servers.compare(levels.zip(listOf(oldItem, before.root)), levels.zip(listOf(newItem, after.root)))
         }
         collector.otherMembers(oldItem, newItem, PATH_ITEM_MEMBERS, pointer)
         val oldOperations = before.operations(oldItem, pointer)
@@ -69,9 +70,10 @@ internal class OperationComparison(
                 val oldParameters = parameters(before, oldItem, oldOperation, pointer, at)
                 parameters(oldParameters, parameters(after, newItem, newOperation, pointer, at), at)
                 if ("servers" in oldOperation || "servers" in newOperation) {
-                    operationServers(listOf(oldOperation, oldItem), listOf(newOperation, newItem), at, pointer)
+                    val levels = listOf(at, pointer)
+                    operationServers(levels.zip(listOf(oldOperation, oldItem)), levels.zip(listOf(newOperation, newItem)))
                 }
-                operation(oldOperation, newOperation, at)
+                operation(oldOperation, newOperation, at, at)
             }
         }
     }
@@ -82,7 +84,7 @@ internal class OperationComparison(
         pointer: String,
         template: Template,
     ) {
-        val (oldItem, newItem) = collector.pathItems(template.item, added, pointer)
+        val (oldItem, newItem) = collector.pathItems(template.item, added, pointer, template.pointer)
         if (external(oldItem, newItem, pointer)) return
         val newOperations = after.operations(newItem, pointer)
         for (method in newOperations.keys.sorted()) {
@@ -101,34 +103,37 @@ internal class OperationComparison(
         if (external(oldItem, newItem, pointer)) return
         val oldOperation = before.operations(oldItem, template.pointer)[method] ?: return
         val at = "$pointer/$method"
-        val oldParameters = parameters(before, oldItem, oldOperation, template.pointer, "${template.pointer}/$method")
+        val baselineAt = "${template.pointer}/$method"
+        val oldParameters = parameters(before, oldItem, oldOperation, template.pointer, baselineAt)
         if (oldParameters.byKey.values.any { rejects(it, template.arguments) }) return
         val newParameters = parameters(after, newItem, newOperation, pointer, at)
-        parameters(withoutPath(oldParameters), withoutPath(newParameters), at)
-        val oldLevels = listOf(oldOperation, oldItem)
-        val newLevels = listOf(newOperation, newItem)
-        if ((oldLevels + newLevels).any { "servers" in it }) operationServers(oldLevels, newLevels, at, pointer)
-        operation(oldOperation, newOperation, at)
+        collector.covered(at, template.pointer) {
+            parameters(withoutPath(oldParameters), withoutPath(newParameters), at)
+            val oldLevels = listOf(baselineAt to oldOperation, template.pointer to oldItem)
+            val newLevels = listOf(at to newOperation, pointer to newItem)
+            if ((oldLevels + newLevels).any { (_, level) -> "servers" in level }) operationServers(oldLevels, newLevels)
+            operation(oldOperation, newOperation, at, baselineAt)
+        }
     }
 
+    /** The servers of an operation; the levels are the operation and its path item, each with its pointer. */
     private fun operationServers(
-        oldLevels: List<JsonObject>,
-        newLevels: List<JsonObject>,
-        at: String,
-        itemPointer: String,
+        oldLevels: List<Pair<String, JsonObject>>,
+        newLevels: List<Pair<String, JsonObject>>,
     ) {
-        servers.compare(oldLevels + before.root, newLevels + after.root, listOf(at, itemPointer, ""))
+        servers.compare(oldLevels + ("" to before.root), newLevels + ("" to after.root))
     }
 
     private fun operation(
         oldOperation: JsonObject,
         newOperation: JsonObject,
         at: String,
+        baselineAt: String,
     ) {
-        requestBody(oldOperation["requestBody"], newOperation["requestBody"], "$at/requestBody")
-        responses(oldOperation, newOperation, at)
-        security.requirements(oldOperation, newOperation, at)
-        collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at)
+        requestBody(oldOperation["requestBody"], newOperation["requestBody"], "$at/requestBody", "$baselineAt/requestBody")
+        responses(oldOperation, newOperation, at, baselineAt)
+        security.requirements(oldOperation, newOperation, at, baselineAt)
+        collector.otherMembers(oldOperation, newOperation, OPERATION_MEMBERS, at, baselineAt)
     }
 
     private fun withoutPath(parameters: Parameters): Parameters {
@@ -300,14 +305,15 @@ internal class OperationComparison(
         old: JsonElement?,
         new: JsonElement?,
         pointer: String,
+        baselinePointer: String,
     ) {
         if (old != null && new != null) {
-            collector.ignored(before.ignoredBeside(old, pointer), after.ignoredBeside(new, pointer), pointer)
+            collector.ignored(before.ignoredBeside(old, baselinePointer), after.ignoredBeside(new, pointer), pointer)
         }
-        val oldBody = old?.let { before.dereference(it, pointer) }
+        val oldBody = old?.let { before.dereference(it, baselinePointer) }
         val newBody = new?.let { after.dereference(it, pointer) }
         if (newBody == null) {
-            if (oldBody != null) collector.breaking(pointer, "request body removed")
+            if (oldBody != null) collector.breaking(baselinePointer, "request body removed")
         } else if (oldBody == null) {
             if ("\$ref" in newBody || after.flag(newBody, "required", pointer) == true) {
                 collector.breaking(pointer, "required request body added")
@@ -316,12 +322,12 @@ internal class OperationComparison(
             }
         } else if (!external(oldBody, newBody, pointer)) {
             requiredness(
-                before.flag(oldBody, "required", pointer) == true,
+                before.flag(oldBody, "required", baselinePointer) == true,
                 after.flag(newBody, "required", pointer) == true,
-                "$pointer/required",
+                "${if ("required" in newBody) pointer else baselinePointer}/required",
             )
-            content(oldBody, newBody, Direction.REQUEST, pointer)
-            collector.otherMembers(oldBody, newBody, REQUEST_BODY_MEMBERS, pointer)
+            content(oldBody, newBody, Direction.REQUEST, pointer, baselinePointer)
+            collector.otherMembers(oldBody, newBody, REQUEST_BODY_MEMBERS, pointer, baselinePointer)
         }
     }
 
@@ -338,36 +344,43 @@ internal class OperationComparison(
         oldOperation: JsonObject,
         newOperation: JsonObject,
         pointer: String,
+        baselinePointer: String,
     ) {
-        val old = before.child(oldOperation, "responses", pointer)
+        val old = before.child(oldOperation, "responses", baselinePointer)
         val new = after.child(newOperation, "responses", pointer)
         for (status in (old.keys + new.keys).filterNot { it.startsWith("x-") }.sorted()) {
             val at = "$pointer/responses/${escaped(status)}"
+            val baselineAt = "$baselinePointer/responses/${escaped(status)}"
             val oldResponse = old[status]
             val newResponse = new[status]
             if (newResponse == null) {
-                removedResponse(old, new, status, at)
+                removedResponse(old, new, status, baselineAt, "$pointer/responses")
             } else if (oldResponse == null) {
                 // A status that a range or the default of the baseline covered already had a contract.
                 val covering = broader(old, status)
                 val breaks =
                     covering != null &&
                         collector.breaks {
-                            response(before.dereference(covering, at), after.dereference(newResponse, at), at)
+                            val coveringAt = "$baselinePointer/responses/${escaped(covering)}"
+                            val was = before.dereference(old.getValue(covering), coveringAt)
+                            val now = after.dereference(newResponse, at)
+                            collector.covered(at, coveringAt) { response(was, now, at, coveringAt) }
                         }
                 if (!breaks) collector.compatible(at, "response added")
             } else {
-                val (was, now) = collector.dereferenced(oldResponse, newResponse, at)
-                response(was, now, at)
+                val (was, now) = collector.dereferenced(oldResponse, newResponse, at, baselineAt)
+                response(was, now, at, baselineAt)
             }
         }
     }
 
+    /** The response to [status] was removed [at] its place; those that are left are at [newPointer]. */
     private fun removedResponse(
         old: JsonObject,
         new: JsonObject,
         status: String,
         at: String,
+        newPointer: String,
     ) {
         if (status.startsWith("2")) {
             collector.breaking(at, "successful response removed")
@@ -375,8 +388,13 @@ internal class OperationComparison(
         }
         val covering = broader(new, status)
         if (covering != null) {
-            val removed = old.getValue(status)
-            val breaks = collector.breaks { response(before.dereference(removed, at), after.dereference(covering, at), at) }
+            val coveringAt = "$newPointer/${escaped(covering)}"
+            val was = before.dereference(old.getValue(status), at)
+            val now = after.dereference(new.getValue(covering), coveringAt)
+            val breaks =
+                collector.breaks {
+                    collector.covered(at, coveringAt, isRemoved = true) { response(was, now, coveringAt, at) }
+                }
             if (!breaks) collector.compatible(at, "response removed")
         } else if ((status == "default" || status.startsWith("3")) && old.keys.none { it.startsWith("2") }) {
             collector.breaking(at, "response removed and the baseline declares no other success")
@@ -385,23 +403,21 @@ internal class OperationComparison(
         }
     }
 
-    /** The response that applies to [status] when [responses] does not name it: of its range, else the default. */
+    /** The key of the response that applies to [status] when [responses] does not name it: its range, else the default. */
     private fun broader(
         responses: JsonObject,
         status: String,
-    ): JsonElement? {
-        val range = "${status.take(1)}XX"
-        return responses[range].takeUnless { status == range } ?: responses["default"].takeUnless { status == "default" }
-    }
+    ): String? = listOf("${status.take(1)}XX", "default").firstOrNull { it != status && it in responses }
 
     private fun response(
         old: JsonObject,
         new: JsonObject,
         pointer: String,
+        baselinePointer: String,
     ) {
         if (external(old, new, pointer)) return
-        content(old, new, Direction.RESPONSE, pointer)
-        collector.otherMembers(old, new, RESPONSE_MEMBERS, pointer)
+        content(old, new, Direction.RESPONSE, pointer, baselinePointer)
+        collector.otherMembers(old, new, RESPONSE_MEMBERS, pointer, baselinePointer)
     }
 
     private fun content(
@@ -409,9 +425,9 @@ internal class OperationComparison(
         newHolder: JsonObject,
         direction: Direction,
         pointer: String,
-        baselinePointer: String = pointer,
+        baselinePointer: String,
     ) {
-        val old = before.child(oldHolder, "content", pointer)
+        val old = before.child(oldHolder, "content", baselinePointer)
         val new = after.child(newHolder, "content", pointer)
         for (type in (old.keys + new.keys).sorted()) {
             val at = "$pointer/content/${escaped(type)}"
@@ -423,15 +439,18 @@ internal class OperationComparison(
             } else if (oldMedia == null) {
                 // The most specific entry of the baseline that covered it: without its parameters, else a range.
                 val wider = listOf(type.substringBefore(';').trim(), "${type.substringBefore('/')}/*", "*/*")
-                val covering = wider.firstNotNullOfOrNull(old::get)
+                val covering = wider.firstOrNull { it in old }
                 val breaks =
                     covering != null &&
                         collector.breaks {
-                            mediaType(before.dereference(covering, at), after.dereference(newMedia, at), direction, at)
+                            val coveringAt = "$baselinePointer/content/${escaped(covering)}"
+                            val was = before.dereference(old.getValue(covering), coveringAt)
+                            val now = after.dereference(newMedia, at)
+                            collector.covered(at, coveringAt) { mediaType(was, now, direction, at, coveringAt) }
                         }
                 if (!breaks) collector.compatible(at, "media type added")
             } else {
-                val (was, now) = collector.dereferenced(oldMedia, newMedia, at)
+                val (was, now) = collector.dereferenced(oldMedia, newMedia, at, baselineAt)
                 mediaType(was, now, direction, at, baselineAt)
             }
         }
@@ -442,7 +461,7 @@ internal class OperationComparison(
         new: JsonObject,
         direction: Direction,
         pointer: String,
-        baselinePointer: String = pointer,
+        baselinePointer: String,
     ) {
         if (external(old, new, pointer)) return
         schema(old, new, "schema", direction, pointer, baselinePointer)

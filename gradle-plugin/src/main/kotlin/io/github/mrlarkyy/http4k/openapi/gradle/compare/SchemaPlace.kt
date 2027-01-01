@@ -26,6 +26,7 @@ internal class SchemaPlace(
         val written =
             when {
                 keyword in holder.by.other -> keyword
+                keyword == "type" -> holder.by.written.typeAs
                 keyword == "enum" && holder.by.written.isConstant -> "const"
                 keyword == "minimum" && holder.by.lower?.exclusive == true -> "exclusiveMinimum"
                 keyword == "maximum" && holder.by.upper?.exclusive == true -> "exclusiveMaximum"

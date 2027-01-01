@@ -35,6 +35,8 @@ internal data class WrittenSchema(
     val anyOfAt: List<Int> = emptyList(),
     /** Whether the values are written as a `const` and not as an `enum`. */
     val isConstant: Boolean = false,
+    /** The keyword that says the type: `type`, or `enum` or `const` of a schema for null alone that has no `type`. */
+    val typeAs: String = "type",
     /** Whether something else than an object or a boolean is written, which the shape keeps as a keyword. */
     val isNoSchema: Boolean = false,
     /** The schemas that were joined into this one, the outermost first; empty when all it says is written at one place. */

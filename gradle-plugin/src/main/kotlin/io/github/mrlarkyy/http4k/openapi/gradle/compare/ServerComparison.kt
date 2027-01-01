@@ -13,25 +13,31 @@ internal class ServerComparison(
         val pointer: String,
     )
 
-    /** The servers that apply [byUrl], the list that [declared] them and whether it holds one URL twice. */
+    /**
+     * The servers that apply [byUrl], the list that [declared] them [at] a place, which is `null` for the default, and
+     * whether it holds one URL twice.
+     */
     private class Servers(
         val byUrl: Map<String, Server>,
         val declared: List<JsonElement>,
+        val at: String?,
         val repeated: Boolean,
     )
 
     /**
-     * The servers of one level of the documents. [old] and [new] hold that level first and then those it inherits from,
-     * the document itself last; [pointers] are the places of these levels.
+     * The servers of one level of the documents. [oldLevels] and [newLevels] hold that level first and then those it
+     * inherits from, the document itself last, each with its pointer.
      */
     fun compare(
-        old: List<JsonObject>,
-        new: List<JsonObject>,
-        pointers: List<String>,
+        oldLevels: List<Pair<String, JsonObject>>,
+        newLevels: List<Pair<String, JsonObject>>,
     ) {
-        val at = "${pointers.first()}/servers"
-        val was = servers(collector.before, old, pointers)
-        val now = servers(collector.after, new, pointers)
+        // The innermost list of either document is the one that makes the servers differ; without any none does.
+        val (holder) =
+            newLevels.zip(oldLevels).flatMap { it.toList() }.firstOrNull { (_, level) -> "servers" in level } ?: return
+        val at = "$holder/servers"
+        val was = servers(collector.before, oldLevels)
+        val now = servers(collector.after, newLevels)
         // Which of two servers of one URL counts is not defined.
         if ((was.repeated || now.repeated) && was.declared != now.declared) {
             collector.breaking(at, "a server URL is listed twice and the servers changed")
@@ -39,24 +45,25 @@ internal class ServerComparison(
         val before = was.byUrl
         val after = now.byUrl
         for (url in before.keys.sorted()) {
-            val was = before.getValue(url)
-            val now = after[url]
-            if (now != null) {
-                collector.uncompared(was.variables, now.variables, (if (now.variables == null) was else now).pointer)
+            val old = before.getValue(url)
+            val new = after[url]
+            if (new != null) {
+                collector.uncompared(old.variables, new.variables, (if (new.variables == null) old else new).pointer)
             } else {
-                collector.breaking(at, "the server '$url' was removed")
+                collector.breaking(at, "the server '$url' ${if (was.at == at) "was removed" else "no longer applies"}")
             }
         }
-        for (url in (after.keys - before.keys).sorted()) collector.compatible(at, "the server '$url' was added")
+        for (url in (after.keys - before.keys).sorted()) {
+            collector.compatible(at, "the server '$url' ${if (now.at == at) "was added" else "now applies"}")
+        }
     }
 
-    /** The servers by their URLs, of the first level that declares any; without one the URL is `/`. */
+    /** The servers by their URLs, of the first of the [levels] that declares any; without one the URL is `/`. */
     private fun servers(
         side: DocumentSide,
-        levels: List<JsonObject>,
-        pointers: List<String>,
+        levels: List<Pair<String, JsonObject>>,
     ): Servers {
-        for ((level, pointer) in levels.zip(pointers)) {
+        for ((pointer, level) in levels) {
             val at = "$pointer/servers"
             val declared = level["servers"]?.let { side.array(it, at) }.orEmpty()
             if (declared.isEmpty()) continue
@@ -65,8 +72,8 @@ internal class ServerComparison(
                     val server = side.obj(element, "$at/$index")
                     side.string(server["url"], "$at/$index/url") to Server(server["variables"], "$at/$index/variables")
                 }
-            return Servers(byUrl, declared, byUrl.size < declared.size)
+            return Servers(byUrl, declared, at, byUrl.size < declared.size)
         }
-        return Servers(mapOf("/" to Server(null, "${pointers.first()}/servers/0/variables")), emptyList(), false)
+        return Servers(mapOf("/" to Server(null, "/servers/0/variables")), emptyList(), null, false)
     }
 }
