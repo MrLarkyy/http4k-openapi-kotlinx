@@ -5,6 +5,7 @@ import kotlinx.serialization.Contextual
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -21,6 +22,7 @@ import org.http4k.format.ConfigurableKotlinxSerialization
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,7 +32,19 @@ class ContextualDefaultsTest {
     data class Money(
         val amount: String,
         val currency: String,
+    ) {
+        val decimals: Int get() = amount.substringAfter('.', "").length
+
+        override fun toString(): String = "$amount $currency"
+    }
+
+    /** Has no contextual serializer in the module, so its own one is used. */
+    @Serializable(with = RateText::class)
+    data class Rate(
+        val percent: String,
     )
+
+    object RateText : TextSerializer<Rate>("probe.Rate", Rate::percent, ::Rate)
 
     /** Accepts any currency of three capital letters. */
     object AnyCurrency : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "[A-Z]{3}") })
@@ -221,6 +235,13 @@ class ContextualDefaultsTest {
 
     object DollarOnly : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "\\$") })
 
+    /** Writes the currency before the amount, whose sign is then inside the text. */
+    object CurrencyFirst : TextSerializer<Money>(
+        "probe.Money",
+        { "${it.currency} ${it.amount}" },
+        { text -> money(text.split(' ').reversed().joinToString(" "), "[A-Z]{3}") },
+    )
+
     object AnyCase : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "[A-Za-z]{3}") })
 
     object ZonedText : TextSerializer<OffsetDateTime>("probe.Zoned", OffsetDateTime::toString, OffsetDateTime::parse)
@@ -295,6 +316,179 @@ class ContextualDefaultsTest {
             require(names.size <= 1) { "one name" }
         }
     }
+
+    @Serializable
+    data class Charged(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val free: Boolean = total.amount.toDouble() == 0.0,
+        val expensive: Boolean = total.amount.toDouble() > 10_000,
+    )
+
+    @Serializable
+    data class Scheduled(
+        @Contextual val date: LocalDate,
+        @Contextual val at: Instant,
+        @Contextual val zoned: OffsetDateTime,
+        val priority: Int = 1,
+        val leap: Boolean = date.isLeapYear,
+        val whole: Boolean = at.nano == 0,
+        val utc: Boolean = zoned.offset == ZoneOffset.UTC,
+    )
+
+    @Serializable
+    data class Exchanged(
+        @Contextual val from: Money,
+        @Contextual val to: Money,
+        val priority: Int = 1,
+        val foreign: Boolean = from.currency != to.currency,
+        val same: Boolean = from == to,
+        val different: Int = setOf(from, to).size,
+        val unlessSame: Int = if (from == to) 0 else from.decimals,
+        val whenSame: Int = if (from == to) from.decimals else 0,
+    )
+
+    @Serializable
+    data class Converted(
+        @Contextual val from: Money,
+        @Contextual val to: Money,
+        val priority: Int = 1,
+    ) {
+        init {
+            require(from != to) { "nothing to convert" }
+        }
+    }
+
+    @Serializable
+    data class Offered(
+        val price: Priced?,
+        val priority: Int = 1,
+        val decimals: Int = price?.total?.decimals ?: 0,
+    )
+
+    @Serializable
+    data class Shopped(
+        val lines: List<Priced>,
+        val priority: Int = 1,
+        val decimals: Int = lines.firstOrNull()?.total?.decimals ?: 0,
+    )
+
+    @Serializable
+    data class Checked(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+    ) {
+        init {
+            require(total.amount.toDouble() > 0) { "nothing to pay" }
+        }
+    }
+
+    @Serializable
+    data class CheckedExpress(
+        @Contextual val total: Money,
+        val express: Boolean,
+        val priority: Int = 1,
+    ) {
+        init {
+            if (express) require(total.amount.toDouble() > 0) { "nothing to pay" }
+        }
+    }
+
+    @Serializable
+    data class Remembered(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+    ) {
+        @Transient
+        val decimals: Int = total.decimals
+    }
+
+    @Serializable
+    data class Computed(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+    ) {
+        val decimals: Int = total.decimals
+    }
+
+    @Serializable
+    @JvmInline
+    value class Price(
+        @Contextual val money: Money,
+    )
+
+    @Serializable
+    data class Wrapped(
+        val price: Price,
+        val priority: Int = 1,
+    )
+
+    @Serializable
+    data class Rated(
+        @Contextual val rate: Rate,
+        val priority: Int = 1,
+    )
+
+    @Serializable
+    data class CheckedSum(
+        @Contextual val sum: Money,
+        val items: List<Priced>,
+    ) {
+        init {
+            require(sum.amount.toDouble() > 0) { "nothing to pay" }
+        }
+    }
+
+    @Serializable
+    data class CheckedItems(
+        val items: List<Priced>,
+    ) {
+        init {
+            require(items.all { it.total.amount.toDouble() > 0 }) { "nothing to pay" }
+        }
+    }
+
+    @Serializable
+    data class Regional(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val region: String = "eu",
+        val decimals: Int = if (region == "eu") total.decimals else 0,
+    )
+
+    @Serializable
+    data class Domestic(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val region: String = "us",
+        val decimals: Int = if (region == "eu") total.decimals else 0,
+    )
+
+    enum class Delivery { PICKUP, LOCAL, ABROAD }
+
+    @Serializable
+    data class Shipped(
+        @Contextual val total: Money,
+        val express: Boolean,
+        val insured: Boolean,
+        val delivery: Delivery,
+        val notes: List<String>,
+        val priority: Int = 1,
+        val fragile: Boolean = false,
+        val byFlag: Int = if (express) total.decimals else 0,
+        val byDefaultFlag: Int = if (fragile) total.decimals else 0,
+        val byEnum: Int = if (delivery == Delivery.ABROAD) total.decimals else 0,
+        val whenEmpty: Int = if (notes.isEmpty()) total.decimals else 0,
+        val byTwoFlags: Int = if (express && insured) total.decimals else 0,
+    )
+
+    @Serializable
+    data class Printed(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val label: String = "$total",
+        val code: String = label.substring(5, 8),
+    )
 
     @Test
     fun `a default beside a required contextual text is written`() {
@@ -413,6 +607,97 @@ class ContextualDefaultsTest {
         assertEquals(parse("""{"label":"thanks"}"""), defaults(invoice, "Footer"))
     }
 
+    @Test
+    fun `a default that reads a contextual value is left out although no changed value moves it`() {
+        val unrelated = parse("""{"priority":1}""")
+        val scheduled =
+            Scheduled(
+                LocalDate.of(2019, 3, 4),
+                Instant.parse("2020-01-02T03:04:05Z"),
+                OffsetDateTime.parse("2020-01-02T03:04:05+02:00"),
+            )
+
+        assertEquals(unrelated, defaults(Derived(Money("1250", "EUR")), "Derived"))
+        assertEquals(unrelated, defaults(Refunded(Money("-5", "EUR")), "Refunded", renderer(CurrencyFirst)))
+        assertEquals(unrelated, defaults(Charged(Money("1250", "EUR")), "Charged"))
+        assertEquals(unrelated, defaults(Charged(Money("12.50", "EUR")), "Charged"))
+        assertEquals(unrelated, defaults(scheduled, "Scheduled"))
+    }
+
+    @Test
+    fun `a default that compares two contextual values is left out`() {
+        val exchanged = Exchanged(Money("1250", "EUR"), Money("12.50", "USD"))
+        val alike = Exchanged(Money("1250", "EUR"), Money("1250", "EUR"))
+
+        assertEquals(parse("""{"priority":1}"""), defaults(exchanged, "Exchanged"))
+        assertEquals(parse("""{"priority":1}"""), defaults(alike, "Exchanged"))
+    }
+
+    @Test
+    fun `a check that two contextual values differ keeps the unrelated default`() {
+        val converted = Converted(Money("1250", "EUR"), Money("12.50", "USD"))
+
+        assertEquals(parse("""{"priority":1}"""), defaults(converted, "Converted"))
+    }
+
+    @Test
+    fun `a contextual value inside another object leaves out the other defaults`() {
+        val priced = Priced(Money("1250", "EUR"))
+
+        assertEquals(parse("{}"), defaults(Offered(priced), "Offered"))
+        assertEquals(parse("{}"), defaults(Shopped(listOf(priced)), "Shopped"))
+    }
+
+    @Test
+    fun `a constructor that reads a contextual value leaves out all defaults`() {
+        val total = Money("1250", "EUR")
+        val none = parse("{}")
+
+        assertEquals(none, defaults(Checked(total), "Checked"))
+        assertEquals(none, defaults(CheckedExpress(total, express = false), "CheckedExpress"))
+        assertEquals(none, defaults(Remembered(total), "Remembered"))
+        assertEquals(none, defaults(CheckedItems(listOf(Priced(total))), "Priced"))
+    }
+
+    @Test
+    fun `a property in the class body that reads a contextual value only loses its own default`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Computed(Money("1250", "EUR")), "Computed"))
+    }
+
+    @Test
+    fun `a check of one contextual value keeps the defaults beside another one`() {
+        val sum = CheckedSum(Money("1250", "EUR"), listOf(Priced(Money("1250", "EUR"))))
+
+        assertEquals(parse("""{"priority":1}"""), defaults(sum, "Priced"))
+    }
+
+    @Test
+    fun `a contextual value in a value class or without an entry in the module leaves out the other defaults`() {
+        assertEquals(parse("{}"), defaults(Wrapped(Price(Money("1250", "EUR"))), "Wrapped"))
+        assertEquals(parse("{}"), defaults(Rated(Rate("1250")), "Rated"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only beside some value of another default is left out`() {
+        val total = Money("1250", "EUR")
+
+        assertEquals(parse("""{"priority":1,"region":"eu"}"""), defaults(Regional(total, region = "us"), "Regional"))
+        assertEquals(parse("""{"priority":1,"region":"us"}"""), defaults(Domestic(total, region = "eu"), "Domestic"))
+        assertEquals(parse("""{"priority":1,"region":"us"}"""), defaults(Domestic(total, region = "eu", decimals = 3), "Domestic"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only under a condition on another property is left out`() {
+        val shipped = Shipped(Money("1250", "EUR"), express = false, insured = false, Delivery.PICKUP, listOf("door"))
+
+        assertEquals(parse("""{"priority":1,"fragile":false}"""), defaults(shipped, "Shipped"))
+    }
+
+    @Test
+    fun `a default that needs the text of another one keeps the unrelated default`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Printed(Money("1250", "EUR")), "Printed"))
+    }
+
     private fun format(money: KSerializer<Money>): ConfigurableKotlinxSerialization =
         ConfigurableKotlinxSerialization(
             json = {
@@ -439,6 +724,7 @@ class ContextualDefaultsTest {
             .type(UUID::class.java, schema("string"))
             .type(Count::class.java, schema("integer"))
             .type(Flag::class.java, schema("boolean"))
+            .type(Rate::class.java, schema("string"))
 
     private fun renderer(
         money: KSerializer<Money> = AnyCurrency,

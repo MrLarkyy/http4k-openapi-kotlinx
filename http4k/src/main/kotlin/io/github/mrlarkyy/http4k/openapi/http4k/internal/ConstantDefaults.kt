@@ -4,6 +4,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -23,6 +24,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * accepted, and when the budget ends. A decoding in which an object does not come out as itself counts as rejected, but
  * the objects that are left still tell which defaults differ.
  *
+ * A contextual value has more features than any changes of its text show, so the objects are also decoded without the
+ * value, as [dropReaders] tells.
+ *
  * Not seen is what no value shows: a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type
  * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, such as
  * two parts of a second item that is made up, a part of a text that every accepted change keeps, and a source outside
@@ -34,6 +38,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * @param first what each of the [stripped] is decoded to.
  * @param candidates the defaults to judge, by property.
  * @param equivalence tells whether a value is put inside one of its own type.
+ * @param isAcceptedWithNulls whether other JSON of the objects is accepted, in which a contextual value may be null; false
+ * when the budget is spent.
  * @param decode decodes other JSON of the objects, or returns null when that is rejected or the budget is spent.
  */
 @OptIn(ExperimentalSerializationApi::class)
@@ -46,16 +52,21 @@ internal class ConstantDefaults(
     private val leaves: ExampleLeaves,
     private val equivalence: DescriptorEquivalence,
     private val budget: DecodingBudget,
+    private val isAcceptedWithNulls: (List<JsonObject>) -> Boolean,
     private val decode: (List<JsonObject>) -> DecodedObjects?,
 ) {
     private val kept = LinkedHashMap(candidates)
+    private val contextuals = leaves.contextualsOf(descriptor)
 
     // What each object has in an element with all its leaves changed at once.
     private val changed = LinkedHashMap<String, List<JsonElement?>>()
 
     /** The candidates that are constant; none when the budget ends before all is tried. */
     fun find(): Map<String, JsonElement> {
+        dropReadersOfEach(DecodedObjects(JsonArray(stripped), JsonArray(first)), emptySet())
         run(JsonArray(stripped), emptySet())
+        // A default may read a value only beside another one that the example has in place of a default.
+        if (examples != first) dropReadersOfEach(DecodedObjects(JsonArray(examples), JsonArray(examples)), emptySet())
         for (index in 0 until descriptor.elementsCount) {
             if (kept.isEmpty()) return kept
             vary(index)
@@ -80,6 +91,45 @@ internal class ConstantDefaults(
         return result.takeIf { it.isComplete }
     }
 
+    /** [dropReaders] for each contextual value alone, except that of the property [varied], which [decoded] shows changed. */
+    private fun dropReadersOfEach(
+        decoded: DecodedObjects,
+        supplied: Set<String>,
+        varied: String? = null,
+    ) {
+        for (name in contextuals.keys) {
+            if (name != varied) dropReaders(decoded, supplied, setOf(name))
+        }
+    }
+
+    /**
+     * Drops the defaults that are not [supplied] and cannot be computed when the contextual values of the properties
+     * [missing] are null in the accepted objects [decoded], which have all other values written out. When the objects are
+     * rejected without all of these defaults, each one is left out alone. If the class itself reads the value, every one
+     * is rejected. If none is, one of them only needs another one, which tells nothing about the value.
+     */
+    private fun dropReaders(
+        decoded: DecodedObjects,
+        supplied: Set<String>,
+        missing: Set<String>,
+    ) {
+        if (isDecided(supplied)) return
+        val objects = objectsIn(completed(decoded.input, decoded.output) as JsonArray)
+        val judged = kept.filter { (name, value) -> name !in supplied && objects.any { it[name] == value } }
+        if (judged.isEmpty()) return
+        val nulls = missing.associateWith { JsonNull }
+
+        fun isAcceptedWithout(names: Set<String>): Boolean =
+            isAcceptedWithNulls(
+                objects.map { shown -> JsonObject(shown.filterNot { (name, value) -> name in names && value == judged[name] } + nulls) },
+            )
+        if (isAcceptedWithout(judged.keys)) return
+        for (name in judged.keys) {
+            if (judged.size == 1 || !isAcceptedWithout(setOf(name))) kept.remove(name)
+        }
+        if (budget.isSpent) kept.clear()
+    }
+
     private fun objectsIn(array: JsonArray): List<JsonObject> = array.map { it as JsonObject }
 
     /** The stripped objects, each with the [values] for its index. */
@@ -101,6 +151,7 @@ internal class ConstantDefaults(
         val unchanged = DecodedObjects(base, JsonArray(first))
         // The value of the example is known to be accepted, which a changed one may not be.
         val shown = if (asGiven == base) null else run(asGiven, supplied)
+        if (shown != null) dropReadersOfEach(shown, supplied)
 
         val combined = varyElement(index, unchanged, shown, supplied)
         if (combined != base) changed[name] = objectsIn(combined).map { it[name] }
@@ -151,6 +202,7 @@ internal class ConstantDefaults(
         if (unchanged == null) {
             kept.keys.removeAll(judged)
         } else {
+            dropReadersOfEach(unchanged, supplied)
             varyElement(index, unchanged, null, supplied)
         }
     }
@@ -168,6 +220,7 @@ internal class ConstantDefaults(
         search: FillSearch,
     ): JsonArray {
         val supplied = search.supplied
+        val varied = descriptor.getElementName(search.index)
         val base = unchanged.input
         val present = found.mapTo(HashSet()) { it.place }
         var combined = base
@@ -177,12 +230,17 @@ internal class ConstantDefaults(
             val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObjects>()
             // Several changes may make the same input, which is decoded once.
             val decoded = HashMap<JsonArray, DecodedObjects?>()
+            // A condition for which a default reads a contextual value is met by a flag, an enum, or a coarse change.
+            val telling = if (leaf.finite) leaf.variants else leaf.changes.take(MAX_TELLING)
             for (variant in leaf.changes + fills.flatten()) {
                 if (isDecided(supplied)) break
                 val input = leaf.changed(base, variant)
                 if (input == base) continue
-                if (input !in decoded) decoded[input] = run(input, supplied)
-                decoded[input]?.let { accepted[variant] = it }
+                val isNew = input !in decoded
+                if (isNew) decoded[input] = run(input, supplied)
+                val result = decoded[input] ?: continue
+                accepted[variant] = result
+                if (isNew && variant in telling) dropReadersOfEach(result, supplied, varied)
             }
             // A variant may change only some of the items at the place, so all of them together have to reach each value.
             val gone = HashSet<Any?>()
@@ -199,7 +257,7 @@ internal class ConstantDefaults(
                 when (reach) {
                     FillSearch.Reach.FILLED -> {
                         val larger = listOfNotNull(shown) + accepted.values
-                        isSkipped || !(hasNoOther || (isAllGone && isGrown(leaf, unchanged, larger, supplied, decoded.keys)))
+                        isSkipped || !(hasNoOther || (isAllGone && isGrown(leaf, unchanged, larger, search, decoded.keys)))
                     }
 
                     FillSearch.Reach.LEFT_AS_IT_IS -> {
@@ -217,6 +275,7 @@ internal class ConstantDefaults(
             // The groups of one fill in the example share the places that they tried; the fills inside share all of them.
             val tried = if (search.within.isEmpty()) HashSet() else search.tried
             for (filled in fills.mapNotNull { group -> group.firstNotNullOfOrNull(accepted::get) }) {
+                if (!leaf.finite) dropReadersOfEach(filled, supplied, varied)
                 varyInside(leaf, filled, present, search.inside(leaf, tried))
             }
         }
@@ -236,18 +295,22 @@ internal class ConstantDefaults(
         leaf: ExampleLeaf,
         unchanged: DecodedObjects,
         accepted: List<DecodedObjects>,
-        supplied: Set<String>,
+        search: FillSearch,
         tried: Set<JsonArray>,
     ): Boolean {
         val growths = leaf.growths ?: return true
         if (accepted.any { leaf.hasGrown(unchanged, it) }) return true
-        return growths.any { growth ->
-            if (isDecided(supplied)) return@any false
+        for (growth in growths) {
+            if (isDecided(search.supplied)) return false
             val input = leaf.changed(unchanged.input, growth)
-            if (input == unchanged.input || input in tried) return@any false
-            val grown = run(input, supplied)
-            grown != null && leaf.hasGrown(unchanged, grown)
+            if (input == unchanged.input || input in tried) continue
+            val grown = run(input, search.supplied)
+            if (grown != null && leaf.hasGrown(unchanged, grown)) {
+                dropReadersOfEach(grown, search.supplied, descriptor.getElementName(search.index))
+                return true
+            }
         }
+        return false
     }
 
     /**
@@ -364,11 +427,30 @@ internal class ConstantDefaults(
         run(strippedWithAll(changed - optional), emptySet())
         for (name in kept.keys.toList()) {
             val others = changed - name
-            run(strippedWithAll(others), others.keys)
+            run(strippedWithAll(others), others.keys)?.let { dropReadersOfEach(it, others.keys) }
         }
+        contextuals.keys
+            .groupBy(contextuals::get)
+            .values
+            .filter { it.size > 1 }
+            .forEach(::varyAlike)
+    }
+
+    /**
+     * Gives the contextual properties [names] of one class the same value, which no change of one of them does, for a
+     * default that compares them or reads them only when they are equal.
+     */
+    private fun varyAlike(names: List<String>) {
+        if (kept.isEmpty()) return
+        val input = strippedWith { at -> names.associateWith { stripped[at].getValue(names.first()) } }
+        val alike = if (input == JsonArray(stripped)) DecodedObjects(input, JsonArray(first)) else run(input, emptySet())
+        if (alike != null) dropReaders(alike, emptySet(), names.toSet())
     }
 
     private companion object {
+        /** The first changes of a leaf, after which a contextual value is left out: larger, smaller, and empty or zero. */
+        const val MAX_TELLING = 3
+
         /** Bounds the decodings for one place, as every item of a list may have another value there. */
         const val MAX_ALONE = 16
     }

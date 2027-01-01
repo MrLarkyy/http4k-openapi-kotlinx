@@ -17,8 +17,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * fills in.
  *
  * All objects of a class must agree. [ConstantDefaults] decodes them further, after the clock has moved and with changed
- * values, and drops every value that may not be a constant. What is left must also be what each object gets while it
- * keeps all other values that the example gives it; when an object is rejected that way, the property has no default.
+ * values or without a contextual one, and drops every value that may not be a constant. What is left must also be what
+ * each object gets while it keeps all other values that the example gives it; when an object is rejected that way, the
+ * property has no default.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DefaultValues(
@@ -27,18 +28,18 @@ internal class DefaultValues(
     maxDefinitions: Int = DescriptorWalker.MAX_DEFINITIONS,
     overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
 ) {
-    private val polymorphic = PolymorphicDescriptors(json)
-    private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
-    private val leaves = ExampleLeaves(maxDepth, polymorphic, overrides)
-    private val resolver = ElementResolver(maxDepth, overrides)
-    private val omitted = overrides.omittedDefaults
-
     // The format of the contract may leave defaults and nulls out, which would hide them here.
     private val json =
         Json(json) {
             encodeDefaults = true
             explicitNulls = true
         }
+    private val contextuals = NullableContextuals(this.json)
+    private val polymorphic = PolymorphicDescriptors(json)
+    private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
+    private val leaves = ExampleLeaves(maxDepth, polymorphic, overrides, contextuals.classes)
+    private val resolver = ElementResolver(maxDepth, overrides)
+    private val omitted = overrides.omittedDefaults
 
     /** The JSON of [example], of which [probe] reads an object, or null when its serializer rejects it. */
     fun <T> encode(
@@ -246,6 +247,7 @@ internal class DefaultValues(
                         leaves,
                         equivalence,
                         budget,
+                        { isAcceptedWithNulls(layer.occurrences, it) },
                     ) { decodeAny(layer.occurrences, it) }.find()
             }
             return kept
@@ -346,11 +348,29 @@ internal class DefaultValues(
             occurrences: List<Occurrence>,
             values: List<JsonObject>,
         ): DecodedObjects? {
-            val input = changedAll(root, occurrences.zip(values) { occurrence, value -> occurrence.path to { value } }, 0) as JsonObject
+            val input = placed(occurrences, values)
             val output = recode(input) ?: return null
             val shown = objectsAt(occurrences, input, output)
             val left = shown ?: objectsAnywhere(occurrences, output, input)
             return DecodedObjects(JsonArray(values), JsonArray(left), isComplete = shown != null)
+        }
+
+        /** The example with [values] in the places of the [occurrences]. */
+        private fun placed(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): JsonObject = changedAll(root, occurrences.zip(values) { occurrence, value -> occurrence.path to { value } }, 0) as JsonObject
+
+        /**
+         * Whether the example is accepted with [values] in the places of the [occurrences], in which a contextual value
+         * may be null; false when the budget is spent. What it is decoded to is not written, which needs that value.
+         */
+        private fun isAcceptedWithNulls(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): Boolean {
+            if (!budget.spend(rootSize)) return false
+            return attemptChanged { contextuals.format.decodeFromJsonElement(serializer, placed(occurrences, values)) } != null
         }
 
         /** The JSON of what [input] is decoded to, or null when it is rejected or the budget is spent. */

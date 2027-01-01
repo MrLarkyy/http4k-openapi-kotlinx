@@ -7,22 +7,27 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.descriptors.capturedKClass
 import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.reflect.KClass
 
 /**
  * Finds the [ExampleLeaf]s of a value and what to change them to. Their number follows the type and the depth of the
  * value, not its size. A place that cannot be read or is deeper than [maxDepth] is a leaf without variants.
+ *
+ * @param contextuals the classes that have a contextual serializer.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class ExampleLeaves(
     private val maxDepth: Int,
     private val polymorphic: PolymorphicDescriptors,
-    overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
+    overrides: SchemaOverrides,
+    private val contextuals: Set<KClass<*>>,
 ) {
     private val resolver = ElementResolver(maxDepth, overrides)
     private val samples = ExampleSamples(polymorphic, resolver)
@@ -45,8 +50,8 @@ internal class ExampleLeaves(
         val element = type.getElementDescriptor(index)
         val given = objects.mapNotNull { it[name] }
         val inProperty = path + ExampleLeaf.Step.Property(name)
-        val isRequired = !type.isElementOptional(index) && given.size == objects.size
-        val scalar = if (isRequired) ofOverridden(element, given, inProperty) else null
+        val isFollowed = depth == 0 && given.size == objects.size && contextualClass(type, index) != null
+        val scalar = if (isFollowed) ofContextual(given, inProperty) else null
         val leaves = scalar?.let(::listOf) ?: ofValues(element, given, inProperty, depth + 1)
         if (given.size == objects.size) return leaves
         // The property is left out of the JSON while it has its default.
@@ -68,19 +73,33 @@ internal class ExampleLeaves(
     }
 
     /**
-     * The leaf of a required value of an overridden type, such as a contextual one, that is written as a scalar in every
-     * object; null for any other value.
+     * The classes of the contextual properties of [type], by property, whose values are followed although their
+     * descriptor does not say what they look like: the required, non-null ones of a class in [contextuals]. Only those of
+     * the objects that are judged, as a default can read a value further inside behind a `?.`, which accepts that it is
+     * missing.
      */
-    private fun ofOverridden(
-        descriptor: SerialDescriptor,
+    fun contextualsOf(type: SerialDescriptor): Map<String, KClass<*>> =
+        (0 until type.elementsCount)
+            .mapNotNull { index -> contextualClass(type, index)?.let { type.getElementName(index) to it } }
+            .toMap()
+
+    private fun contextualClass(
+        type: SerialDescriptor,
+        index: Int,
+    ): KClass<*>? {
+        val element = type.getElementDescriptor(index)
+        if (type.isElementOptional(index) || element.isNullable || element.kind != SerialKind.CONTEXTUAL) return null
+        return element.capturedKClass?.takeIf { it in contextuals && resolver.overrideOf(element) != null }
+    }
+
+    /** The leaf of the [values] of a contextual property when all of them are written as scalars, else null. */
+    private fun ofContextual(
         values: List<JsonElement>,
         path: List<ExampleLeaf.Step>,
-    ): ExampleLeaf? {
-        val resolved = resolver.resolve(descriptor)
-        if (resolved.override == null || resolved.nullable || resolved.descriptor.isUnknownType()) return null
-        val changes = ScalarTextVariants.changesOf(values) ?: return null
-        return ExampleLeaf(path, changes, observed = ScalarTextVariants::observed)
-    }
+    ): ExampleLeaf? =
+        ScalarTextVariants.changesOf(values)?.let { changes ->
+            ExampleLeaf(path, changes, observed = ScalarTextVariants::observed)
+        }
 
     /** The leaves of [values], which are all at [path] and described by [descriptor]. */
     private fun ofValues(
