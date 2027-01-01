@@ -36,14 +36,16 @@ internal object TextVariants {
             char.isLetterOrDigit() && (index == text.lastIndex || !sameGroup(char, text[index + 1]))
         }
 
-    // Nine becomes one, so that a number gets no leading zero.
+    // Nine becomes one, so that a number gets no leading zero. The next letter may be the same one in the other case, which
+    // a check of the case rejects.
     private fun rotate(char: Char): Char =
         when {
             char == 'z' -> 'a'
             char == 'Z' -> 'A'
             char == '9' -> '1'
             !char.isLetterOrDigit() -> char
-            sameGroup(char, char + 1) -> char + 1
+            sameGroup(char, char + 1) && !char.equals(char + 1, ignoreCase = true) -> char + 1
+            sameGroup(char, char + 2) -> char + 2
             else -> char - 1
         }
 

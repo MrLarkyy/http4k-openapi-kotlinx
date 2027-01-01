@@ -169,7 +169,10 @@ defined once. `required` lists the properties in declaration order.
   one that a serializer skips, replaces or corrects. When one of several is rejected, or a set drops one for another
   with different values, each of them is decoded without the others, unless there are more than 16 different ones.
 - The size of a collection has to be seen to grow too: when no larger list, set or map is accepted, as with
-  `require(names.size <= 1)` and one name, the other properties have no `default`.
+  `require(names.size <= 1)` and one name, the other properties have no `default`. The added entry differs from the last
+  one in all of its properties where that is accepted, otherwise in fewer or in none, and the entries are also tried
+  with the last one in front, so that a default that compares them is left out. A collection that has every value of an
+  enum or a `Boolean`, as items or as keys, needs no larger one.
 - The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
   subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
   made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other properties have no `default`.
@@ -184,10 +187,11 @@ defined once. `required` lists the properties in declaration order.
 - A required, non-null `@Contextual` property of the class itself, with a serializer in the `serializersModule` and a
   [schema override](#schema-overrides), that the example writes as a JSON string, number or boolean is changed as that
   scalar: a text or number keeps the other defaults only when every character of it was seen to change in a text of the
-  same length, apart from spaces and `- . : _ / ,`, and from the `T` and `Z` of an ISO date or time. A change of the
-  letter case alone does not count. So a check that allows only one currency still leaves them out, and so does a symbol
-  such as `$` or `@` that no accepted change replaces. A leading minus, the letter case and the `Z` of an ISO time are
-  changed too, so that a default that tells them is left out where the changed value is accepted.
+  same length in the same object, apart from spaces and `- . : _ / ,`, and from the `T` and `Z` of an ISO date or time.
+  A change of the letter case alone does not count. So a check that allows only a few currencies or wants a check digit,
+  as in an IBAN, still leaves them out, and so does a symbol such as `$` or `@` that no accepted change replaces. The
+  minus of the first number, the letter case and the `Z` of an ISO time are changed too, and zero, midnight and
+  1970-01-01 are tried, so that a default that tells them is left out where the changed value is accepted.
 - The object is also decoded with `null` in place of that value, so a default that reads a member of it, such as
   `total.amount.length`, is left out. When the class itself reads the value, in an `init` block or for a `@Transient`
   property, or when it is in a set that reads it for its hash code or in an outer class that reads it, none of the
@@ -197,12 +201,17 @@ defined once. `required` lists the properties in declaration order.
   property, one in a value class, a list item, a map key or value, a JSON object or array, a text without letters or
   digits or longer than 64 characters. A property that is or contains such a value therefore removes the `default` of
   every other property of its class.
-- What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
-  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
-  inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
-  every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, what one of
-  more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
-  a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
+- What no run shows passes as constant: a comparison of a whole value with one that neither an example nor a changed
+  value has, such as `country == "CZ"` without a Czech example or a look into a fixed map, a comparison of two values
+  that no run makes equal, other than contextual ones of the class itself, a condition on a combination of values that
+  was not tried, where the inside of a made-up second item or entry is changed only all at once, a part of a text that a
+  check keeps the same in every accepted value, what all tried texts of a contextual value have in common when a default
+  reads it as a text, such as the length in `"$total".length`, a read of a contextual value inside `runCatching` or
+  `try`, or behind a condition that no accepted run meets, a condition on another default that is computed itself, a
+  size of a collection more than two entries away from the one in the example, a relation of its entries that needs one
+  the class rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of more
+  than 16 different objects shows only with a value that another of them rejects, random values with few outcomes, a
+  coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
   noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
   because the differing property is never encoded with its default, so a `default` may be written that the original
   object would have contradicted. The document then shows the value of that moment, so keep secrets out of default

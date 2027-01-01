@@ -18,21 +18,33 @@ internal object ScalarTextVariants {
     private val ISO =
         Regex("""(\d{4}-\d{2}-\d{2})?(T)?(\d{2}:\d{2}(?::\d{2})?)?(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})?""")
 
+    /** The first number of a text, with its own minus but not with a hyphen that joins it to a word. */
+    private val FIRST_NUMBER = Regex("""(?:(?<=^|\s)-)?\d+(?:[.,]\d+)*""")
+
     /**
      * One character of a text of some length. Its case is folded, so that a change of the case alone does not count as
      * the character being gone.
+     *
+     * @property holder the number of the object that has the text, as another one may accept what this one rejects.
      */
     data class Part(
         val length: Int,
         val index: Int,
         val char: Char,
-    )
+        val holder: Int = 0,
+    ) {
+        /** The same for the characters that two texts of one length have at one index in the same object. */
+        val place: Any get() = Triple(holder, length, index)
+    }
 
     /** Seen for a value without parts to follow, which therefore never counts as gone. */
     val UNREADABLE = Any()
 
     // Two samples of each ISO field that differ from each other in every digit, so any digit differs from one of them.
     private val SAMPLES = listOf(Triple("1987-12-30", "13:27:41", "+05:30"), Triple("2046-01-19", "02:58:09", "-11:45"))
+
+    // What a whole date or time is compared with most: midnight, the epoch and UTC.
+    private val ISO_ZERO = Triple("1970-01-01", "00:00:00", "+00:00")
 
     private val TEXT_CHANGES: List<(String) -> String> = textChanges()
 
@@ -100,15 +112,33 @@ internal object ScalarTextVariants {
             }
         val numbers =
             listOf<(String) -> String>(
-                { text -> if (number(text) == null) text else "0" },
+                ::zeroed,
                 { text -> if (number(text) == null) text else "1" },
             )
-        val dates = SAMPLES.map { sample -> { text: String -> sampled(text, sample) } }
-        val signs = listOf<(String) -> String>(::negated, ::caseFlipped, ::offsetInPlaceOfZ)
+        val dates = SAMPLES.map { sample -> { text: String -> sampled(text, sample, TextVariants::rotated) } }
+        val signs = listOf<(String) -> String>({ negated(it, 0) }, ::numberNegated, ::caseFlipped, ::offsetInPlaceOfZ)
         return TextVariants.ALL + TextVariants::rotatedHex + lengths + signs + numbers + dates
     }
 
-    private fun negated(text: String): String = if (text.startsWith('-')) text.drop(1) else "-$text"
+    /** [text] with its number, or its first one beside other text, as zero; an ISO one at the start of its fields. */
+    private fun zeroed(text: String): String =
+        when {
+            number(text) != null -> "0"
+            isoFields(text) != null -> sampled(text, ISO_ZERO) { "" }
+            else -> FIRST_NUMBER.replaceFirst(text, "0")
+        }
+
+    /** [text] with its sign changed where the first digit is, as in `EUR -5`. */
+    private fun numberNegated(text: String): String {
+        val digit = text.indexOfFirst(Char::isDigit)
+        return if (digit > 0 && text[digit - 1] == '-') negated(text, digit - 1) else negated(text, digit.coerceAtLeast(0))
+    }
+
+    /** [text] without the minus at [index], or with one before it. */
+    private fun negated(
+        text: String,
+        index: Int,
+    ): String = text.substring(0, index) + if (text.startsWith("-", index)) text.substring(index + 1) else "-" + text.substring(index)
 
     private fun caseFlipped(text: String): String =
         String(CharArray(text.length) { text[it].run { if (isUpperCase()) lowercaseChar() else uppercaseChar() } })
@@ -130,10 +160,11 @@ internal object ScalarTextVariants {
 
     private fun isoFields(text: String): MatchResult? = ISO.matchEntire(text)?.takeIf { it.groups[1] != null || it.groups[3] != null }
 
-    /** An ISO [text] with its date, time and offset taken from [sample] and other fraction digits, else [text]. */
+    /** An ISO [text] with its date, time and offset taken from [sample] and its fraction changed by [fractionOf], else [text]. */
     private fun sampled(
         text: String,
         sample: Triple<String, String, String>,
+        fractionOf: (String) -> String,
     ): String {
         val fields = isoFields(text)?.groupValues ?: return text
         val (date, separator, time, fraction, offset) = fields.drop(1)
@@ -141,7 +172,7 @@ internal object ScalarTextVariants {
             if (date.isNotEmpty()) append(sample.first)
             append(separator)
             append(sample.second.take(time.length))
-            append(TextVariants.rotated(fraction))
+            append(fractionOf(fraction))
             append(if (offset.length > 1) sample.third else offset)
         }
     }

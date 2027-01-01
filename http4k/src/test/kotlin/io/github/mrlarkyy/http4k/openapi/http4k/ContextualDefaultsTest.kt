@@ -21,6 +21,7 @@ import kotlinx.serialization.modules.SerializersModule
 import org.http4k.format.ConfigurableKotlinxSerialization
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -490,9 +491,37 @@ class ContextualDefaultsTest {
         val code: String = label.substring(5, 8),
     )
 
+    object EuroOrDollar : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "EUR|USD") })
+
+    object CapitalLetters : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "\\p{Lu}{3}") })
+
+    object TimeText : TextSerializer<LocalTime>("probe.Time", LocalTime::toString, LocalTime::parse)
+
+    @Serializable
+    data class Negative(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val refund: Boolean = "$total".contains("-"),
+    )
+
+    @Serializable
+    data class Free(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val free: Boolean = total == Money("0", "EUR"),
+    )
+
+    @Serializable
+    data class Started(
+        @Contextual val start: LocalTime,
+        val priority: Int = 1,
+        val allDay: Boolean = start == LocalTime.MIDNIGHT,
+    )
+
     @Test
     fun `a default beside a required contextual text is written`() {
         assertEquals(parse("""{"priority":1}"""), defaults(Priced(Money("1250", "EUR")), "Priced"))
+        assertEquals(parse("""{"priority":1}"""), defaults(Priced(Money("1250", "KČS")), "Priced", renderer(CapitalLetters)))
     }
 
     @Test
@@ -545,6 +574,33 @@ class ContextualDefaultsTest {
         val basket = Basket(listOf(Priced(Money("1250", "EUR")), Priced(Money("9", "USD"))))
 
         assertEquals(parse("""{"priority":1}"""), defaults(basket, "Priced"))
+    }
+
+    @Test
+    fun `items whose contextual values are neighbours keep their unrelated default`() {
+        val three = Basket(List(3) { Priced(Money("${1250 + it}", "EUR")) })
+        val many = Basket(List(200) { Priced(Money("${1000 + it}", "EUR")) })
+
+        assertEquals(parse("""{"priority":1}"""), defaults(three, "Priced"))
+        assertEquals(parse("""{"priority":1}"""), defaults(many, "Priced"))
+    }
+
+    @Test
+    fun `a part that no accepted change replaces in any item leaves out the other defaults`() {
+        val basket = Basket(listOf(Priced(Money("25", "EUR")), Priced(Money("130", "USD"))))
+
+        assertEquals(parse("{}"), defaults(basket, "Priced", renderer(EuroOrDollar)))
+    }
+
+    @Test
+    fun `a default that compares a contextual value with zero is left out`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Free(Money("1250", "EUR")), "Free"))
+        assertEquals(parse("""{"priority":1}"""), defaults(Started(LocalTime.of(9, 30)), "Started"))
+    }
+
+    @Test
+    fun `a default that tells a minus after other text is left out`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Negative(Money("-5", "EUR")), "Negative", renderer(CurrencyFirst)))
     }
 
     @Test
@@ -705,6 +761,7 @@ class ContextualDefaultsTest {
                     SerializersModule {
                         contextual(Money::class, money)
                         contextual(LocalDate::class, DateText)
+                        contextual(LocalTime::class, TimeText)
                         contextual(Instant::class, InstantText)
                         contextual(OffsetDateTime::class, ZonedText)
                         contextual(UUID::class, IdText)
@@ -719,6 +776,7 @@ class ContextualDefaultsTest {
             .Builder()
             .type(Money::class.java, schema(money))
             .type(LocalDate::class.java, schema("string"))
+            .type(LocalTime::class.java, schema("string"))
             .type(Instant::class.java, schema("string"))
             .type(OffsetDateTime::class.java, schema("string"))
             .type(UUID::class.java, schema("string"))

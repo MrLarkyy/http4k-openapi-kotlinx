@@ -25,12 +25,15 @@ import kotlinx.serialization.json.JsonPrimitive
  * the objects that are left still tell which defaults differ.
  *
  * A contextual value has more features than any changes of its text show, so the objects are also decoded without the
- * value, as [dropReaders] tells.
+ * value, as [dropReaders] tells. What the entries of a collection have in common is shown by one more of them and by
+ * another order, as [isGrown] tells.
  *
- * Not seen is what no value shows: a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type
- * that contains itself needs to end, a condition that no value meets or that needs two places changed at once, such as
- * two parts of a second item that is made up, a part of a text that every accepted change keeps, and a source outside
- * the object.
+ * Not seen is what no value shows: a comparison with a whole value that is not tried, or of two values that no run
+ * makes equal, a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type that contains itself
+ * needs to end, a condition that no accepted value meets or that needs two places changed at once, such as two parts of
+ * a second item that is made up, also when it only hides the read of a contextual value, a part of a text that every
+ * accepted change keeps, a condition on another computed default, a size more than two entries away, and a source
+ * outside the object.
  *
  * @param descriptor the class of the objects.
  * @param examples the objects as the example has them, none inside another one.
@@ -256,8 +259,7 @@ internal class ConstantDefaults(
             val isUncertain =
                 when (reach) {
                     FillSearch.Reach.FILLED -> {
-                        val larger = listOfNotNull(shown) + accepted.values
-                        isSkipped || !(hasNoOther || (isAllGone && isGrown(leaf, unchanged, larger, search, decoded.keys)))
+                        isSkipped || !(hasNoOther || (isAllGone && isGrown(leaf, unchanged, accepted.values, shown, search, decoded)))
                     }
 
                     FillSearch.Reach.LEFT_AS_IT_IS -> {
@@ -289,28 +291,62 @@ internal class ConstantDefaults(
 
     /**
      * Whether a larger size than in [unchanged] was accepted at the place of [leaf], where that has to be seen. Unless
-     * one of [accepted] has it, the growths not [tried] yet are run in turn until one does.
+     * one of [accepted] has it, the changed entries are added in turn until one does. A default may compare the entries,
+     * so a plain copy of the last one is added in any case, but only counts when no changed one is accepted, and so does
+     * the value [shown] in the example. What counts is decoded once more with its last entry in front, and so is a full
+     * collection as it was.
+     *
+     * @param decoded what each input tried so far was decoded to, to which those tried here are added.
      */
     private fun isGrown(
         leaf: ExampleLeaf,
         unchanged: DecodedObjects,
-        accepted: List<DecodedObjects>,
+        accepted: Collection<DecodedObjects>,
+        shown: DecodedObjects?,
         search: FillSearch,
-        tried: Set<JsonArray>,
+        decoded: MutableMap<JsonArray, DecodedObjects?>,
     ): Boolean {
-        val growths = leaf.growths ?: return true
-        if (accepted.any { leaf.hasGrown(unchanged, it) }) return true
-        for (growth in growths) {
-            if (isDecided(search.supplied)) return false
-            val input = leaf.changed(unchanged.input, growth)
-            if (input == unchanged.input || input in tried) continue
-            val grown = run(input, search.supplied)
-            if (grown != null && leaf.hasGrown(unchanged, grown)) {
-                dropReadersOfEach(grown, search.supplied, descriptor.getElementName(search.index))
-                return true
-            }
+        val growth = leaf.growth ?: return true
+        val supplied = search.supplied
+
+        fun decodedWith(variant: (JsonElement) -> JsonElement): DecodedObjects? {
+            val input = leaf.changed(unchanged.input, variant)
+            if (input == unchanged.input) return unchanged.takeIf { growth.isFull }
+            if (input !in decoded && !isDecided(supplied)) decoded[input] = run(input, supplied)
+            return decoded[input]
         }
-        return false
+
+        fun copied(way: (JsonElement, (JsonElement) -> JsonElement) -> JsonElement): (JsonElement) -> JsonElement =
+            { value -> way(value) { it } }
+
+        val larger = accepted.firstOrNull { leaf.hasGrown(unchanged, it) }
+        // The copy goes under the first key that is free when a larger size is accepted already, else under the first key
+        // that is accepted with it.
+        val way =
+            if (larger != null) {
+                growth.ways.firstOrNull { leaf.changed(unchanged.input, copied(it)) != unchanged.input }
+            } else {
+                growth.ways.firstOrNull { decodedWith(copied(it)) != null } ?: growth.ways.singleOrNull()
+            }
+        val copy = way?.let { decodedWith(copied(it)) }
+
+        fun DecodedObjects.counts(): Boolean = growth.isFull || leaf.hasGrown(unchanged, this)
+
+        val added =
+            if (larger != null || way == null) {
+                null
+            } else {
+                growth.entries.firstNotNullOfOrNull { entry -> decodedWith { way(it, entry) }?.takeIf { it.counts() } }
+                    ?: copy?.takeIf { it.counts() }
+            }
+        if (added != null) dropReadersOfEach(added, supplied, descriptor.getElementName(search.index))
+        val grown = larger ?: added ?: shown?.takeIf { leaf.hasGrown(unchanged, it) } ?: return false
+        // An entry added to a full set is one that it has already, which moves none of them.
+        for (base in listOfNotNull(grown.input, unchanged.input.takeIf { growth.isFull })) {
+            // Without a look at [decoded], as a map equals itself in another order.
+            growth.inFront.any { !isDecided(supplied) && run(leaf.changed(base, it), supplied) != null }
+        }
+        return true
     }
 
     /**

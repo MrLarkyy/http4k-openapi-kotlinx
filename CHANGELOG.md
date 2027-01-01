@@ -39,8 +39,9 @@ and Security. Entries are written for users of the library and name every breaki
     empty or left out in the example, or that differs between two objects of the example, is not written. Neither is
     that of a property without which an object of the example, keeping its other values, is rejected. Beside a
     collection of which no larger size is accepted, the defaults are not written either. Beside a required, non-null
-    contextual property written as a JSON string, number or boolean, the defaults are kept when that scalar can be
-    changed in every character, plain separators apart, without moving them, and when they do not read the value.
+    contextual property of the class itself, written as a JSON string, number or boolean, the defaults are kept when
+    that scalar can be changed in every character, plain separators apart, without moving them, and when neither they
+    nor the class read the value. The README lists what is not noticed; `withoutDefault` leaves out such a `default`.
   - Instantiations of a generic class or generic sealed type get their own schemas, named after their element types
     when there are several. A type argument that the Kotlin compiler drops (described as `kotlin.Unit`) accepts any
     JSON.
