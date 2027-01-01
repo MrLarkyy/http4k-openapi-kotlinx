@@ -179,6 +179,8 @@ if 1 % or more of the requests fail, a check fails or an iteration could not be 
 ones marked `scenario:load`, except that k6 divides their per-second rates by the whole run, warm-up included. The
 orders it places stay in the database until `docker compose down --volumes`.
 
+[Performance](docs/performance.md) states the figures of one set of runs, the machine and the bottlenecks found.
+
 ## Architecture decisions
 
 New records start from [the template](adr/template.md).
