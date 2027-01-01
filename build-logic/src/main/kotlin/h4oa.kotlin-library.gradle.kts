@@ -7,8 +7,7 @@ import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 plugins {
     id("h4oa.kotlin-jvm")
     id("h4oa.version-matrix")
-    `maven-publish`
-    signing
+    id("h4oa.publishing")
 }
 
 val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
@@ -55,34 +54,10 @@ val checkNoReferenceService =
 
 tasks.named("check") { dependsOn(checkNoReferenceService) }
 
-java {
-    withSourcesJar()
-}
-
 publishing {
     publications {
         create<MavenPublication>("maven") {
             from(components["java"])
-            pom {
-                description.set("OpenAPI documents for http4k contracts, generated from kotlinx.serialization descriptors.")
-                url.set("https://github.com/MrLarkyy/http4k-openapi-kotlinx")
-                licenses {
-                    license {
-                        name.set("The Apache License, Version 2.0")
-                        url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
-                    }
-                }
-                scm {
-                    url.set("https://github.com/MrLarkyy/http4k-openapi-kotlinx")
-                    connection.set("scm:git:https://github.com/MrLarkyy/http4k-openapi-kotlinx.git")
-                }
-                developers {
-                    developer {
-                        id.set("MrLarkyy")
-                        name.set("MrLarkyy")
-                    }
-                }
-            }
         }
     }
 }
@@ -92,14 +67,5 @@ afterEvaluate {
     publishing.publications.named<MavenPublication>("maven") {
         artifactId = library.artifactId.get()
         pom.name.set(library.artifactId)
-    }
-}
-
-signing {
-    val key = providers.gradleProperty("signingInMemoryKey")
-    isRequired = key.isPresent
-    if (key.isPresent) {
-        useInMemoryPgpKeys(key.get(), providers.gradleProperty("signingInMemoryKeyPassword").orNull)
-        sign(publishing.publications)
     }
 }

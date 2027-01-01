@@ -83,3 +83,7 @@ and keep its behaviour.
 
 Fixtures must link on every matrix entry: create tags with `RouteTags.of` (the constructor of http4k's `Tag`
 changed between 6.0.0.0 and 6.61.0.0) and declare bodies with `Body.auto` lenses.
+
+## Releasing
+
+To publish a version to Maven Central, follow [RELEASING.md](RELEASING.md).

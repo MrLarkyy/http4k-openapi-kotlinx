@@ -8,7 +8,7 @@
 #             Library code never constructs ApiInfo, and Http4kLinkageTest checks its http4k references on every entry.
 #   current - the version the project is developed against.
 #   newest  - the newest released version, bumped deliberately (never a dynamic version).
-# The build runs every test suite against all three entries.
+# The build runs the library tests against all three entries; the samples run against the lowest only.
 
 [versions]
 kotlin = "2.4.21"

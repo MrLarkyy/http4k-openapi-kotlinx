@@ -24,6 +24,6 @@ tasks.test {
 // The sample declares the published coordinates; inside this build they resolve to the module that publishes them.
 configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
-        substitute(module("io.github.mrlarkyy:http4k-openapi-kotlinx:${project.version}")).using(project(":http4k"))
+        substitute(module("io.github.mrlarkyy:http4k-openapi-kotlinx")).using(project(":http4k"))
     }
 }
