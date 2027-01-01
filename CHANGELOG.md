@@ -133,4 +133,9 @@ and Security. Entries are written for users of the library and name every breaki
   compare them with approved documents.
 - Generated documents are also checked against the OpenAPI 3.2 schema on http4k 6.61.0.0.
 
+### Fixed
+
+- A `$ref` inside the value of an `x-` extension is no longer rewritten when `KotlinxApiRenderer` renames the schema
+  that it names.
+
 [Unreleased]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/commits/main

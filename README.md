@@ -148,6 +148,7 @@ defined once. `required` lists the properties in declaration order.
   (default 32, at most 256) and the number of schemas (default 4096). Going beyond fails with the path to the type.
 - `Byte`, `Short` and `Int` are `integer`/`int32`, `Long` is `integer`/`int64`, `Float` is `number`/`float`, `Double`
   is `number`/`double`, `Char` is a `string` of length 1. Enums list their serial names.
+- Values of `x-` extensions are written as given, also when a schema that they mention is renamed.
 - Nullable properties use `nullable: true` in OpenAPI 3.0 and a `null` type from 3.1 on.
 - A property with a default is not `required`, and neither is a nullable one when the `Json` has
   `explicitNulls = false`.
