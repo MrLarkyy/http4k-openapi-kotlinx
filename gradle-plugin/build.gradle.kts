@@ -3,12 +3,13 @@ import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
     `java-gradle-plugin`
-    id("h4oa.kotlin-jvm")
+    id("h4oa.publishing")
     id("org.jetbrains.kotlin.plugin.serialization")
     alias(libs.plugins.plugin.publish)
 }
 
 val publishedName = "http4k-openapi-gradle-plugin"
+val pluginName = "http4k OpenAPI"
 val pluginDescription = "Generates the OpenAPI document of an http4k contract at build time."
 
 base {
@@ -142,7 +143,7 @@ gradlePlugin {
         create("http4kOpenApi") {
             id = "io.github.mrlarkyy.http4k-openapi"
             implementationClass = "io.github.mrlarkyy.http4k.openapi.gradle.Http4kOpenApiPlugin"
-            displayName = "http4k OpenAPI"
+            displayName = pluginName
             description = pluginDescription
             tags.set(listOf("http4k", "openapi", "kotlinx-serialization"))
         }
@@ -160,6 +161,7 @@ publishing {
     // The publication of the plugin jar may be created after this script has run.
     publications.withType<MavenPublication>().matching { it.name == "pluginMaven" }.configureEach {
         artifactId = publishedName
+        pom.name.set(pluginName)
         pom.description.set(pluginDescription)
     }
 }
@@ -213,9 +215,14 @@ tasks.test {
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("example")
     val repository = layout.buildDirectory.dir("functional-test-repository")
+    val publications = layout.buildDirectory.dir("publications")
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {
-            listOf("-Dh4oa.example=$example", "-Dh4oa.repository=" + repository.get().asFile)
+            listOf(
+                "-Dh4oa.example=$example",
+                "-Dh4oa.repository=" + repository.get().asFile,
+                "-Dh4oa.publications=" + publications.get().asFile,
+            )
         },
     )
     systemProperty("h4oa.gradle.lowest", gradleLowest)

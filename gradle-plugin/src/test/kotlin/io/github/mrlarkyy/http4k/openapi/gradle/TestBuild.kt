@@ -6,8 +6,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import org.junit.jupiter.api.Assumptions.abort
 import java.io.File
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * A temporary build that applies the plugin under test; [gradleVersion] null means the Gradle running the tests. The
@@ -119,6 +122,26 @@ internal class TestBuild(
     ) {
         Files.createLink(directory.resolve(path).toPath(), directory.resolve(target).toPath())
     }
+
+    /**
+     * Makes [path] a symbolic link that holds [target] as given. Aborts the test where Windows does not allow it, which
+     * needs Developer Mode or the privilege to create symbolic links.
+     */
+    fun symbolicLink(
+        path: String,
+        target: String,
+    ) {
+        val link = directory.resolve(path).toPath()
+        Files.createDirectories(link.parent)
+        try {
+            Files.createSymbolicLink(link, Path.of(target))
+        } catch (refused: FileSystemException) {
+            if (!System.getProperty("os.name").startsWith("Windows")) throw refused
+            abort<Unit>("Windows refused a symbolic link, the privilege SeCreateSymbolicLinkPrivilege is missing")
+        }
+    }
+
+    fun isSymbolicLink(path: String): Boolean = Files.isSymbolicLink(directory.resolve(path).toPath())
 
     fun exists(path: String): Boolean = directory.resolve(path).exists()
 

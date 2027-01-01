@@ -5,8 +5,11 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import java.io.File
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class UpdateOpenApiBaselineTest {
     @Test
@@ -49,6 +52,69 @@ class UpdateOpenApiBaselineTest {
             assertEquals(build.text("build/openapi/openapi.json"), build.text(baseline))
         }
 
+    @TestFactory
+    fun `an update through a linked baseline writes the file at the end and keeps the links`(): List<DynamicTest> =
+        listOf<Pair<String, (TestBuild) -> List<String>>>(
+            "dangling relative link" to { build ->
+                build.symbolicLink(BASELINE, "../approved/api.json")
+                listOf(BASELINE)
+            },
+            "dangling absolute link" to { build ->
+                build.symbolicLink(BASELINE, build.path(APPROVED))
+                listOf(BASELINE)
+            },
+            "chain of links to a missing file" to { build ->
+                build.symbolicLink(BASELINE, "next.json")
+                build.symbolicLink("openapi/next.json", "../approved/api.json")
+                listOf(BASELINE, "openapi/next.json")
+            },
+            "link to an existing file" to { build ->
+                build.write(APPROVED, OLD)
+                build.symbolicLink(BASELINE, "../approved/api.json")
+                listOf(BASELINE)
+            },
+        ).map { (name, arrange) ->
+            dynamicTest(name) {
+                TestBuild().use { build ->
+                    build.javaProvider("/items")
+                    val links = arrange(build)
+
+                    build.build("updateOpenApiBaseline")
+
+                    assertEquals(build.text("build/openapi/openapi.json"), build.text(APPROVED))
+                    assertEquals(emptyList(), links.filterNot(build::isSymbolicLink))
+                }
+            }
+        }
+
+    @Test
+    fun `an update of a baseline whose links form a loop fails and keeps them`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items")
+            build.symbolicLink(BASELINE, "other.json")
+            build.symbolicLink("openapi/other.json", "baseline.json")
+
+            val result = build.buildAndFail("updateOpenApiBaseline")
+
+            assertContains(result.output, "${File(BASELINE).path} is a symbolic link that leads back to itself")
+            assertTrue(build.isSymbolicLink(BASELINE))
+            assertTrue(build.isSymbolicLink("openapi/other.json"))
+        }
+    }
+
+    @Test
+    fun `an update fails with the baseline named when a file is in the place of one of its folders`() {
+        TestBuild().use { build ->
+            build.javaProvider("/items", """http4kOpenApi { baselineFile.set(file("openapi/v1/baseline.json")) }""")
+            build.write("openapi", OLD)
+
+            val result = build.buildAndFail("updateOpenApiBaseline")
+
+            assertContains(result.output, "Cannot create the folder of the OpenAPI baseline ")
+            assertEquals(OLD, build.text("openapi"))
+        }
+    }
+
     private fun onGradleEnds(scenario: (TestBuild) -> Unit): List<DynamicTest> =
         listOf(
             "lowest" to requireNotNull(System.getProperty("h4oa.gradle.lowest")),
@@ -58,6 +124,7 @@ class UpdateOpenApiBaselineTest {
         }
 
     private companion object {
+        const val APPROVED = "approved/api.json"
         const val BASELINE = "openapi/baseline.json"
         const val OLD = """{"openapi":"3.1.0","paths":{"/gone":{}}}"""
     }

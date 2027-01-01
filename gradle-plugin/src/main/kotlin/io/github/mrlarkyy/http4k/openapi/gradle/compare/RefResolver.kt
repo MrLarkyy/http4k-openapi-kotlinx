@@ -19,6 +19,9 @@ internal class RefResolver(
     val dialect: SchemaDialect = SchemaDialect.of(root)
     private val resolved = HashMap<String, SchemaShape>()
 
+    /** The `$id`s that more than one schema declares, equal ones too; complete once [resources] is. */
+    private val repeated = HashSet<String>()
+
     /**
      * The document, by an empty name, and its schemas with an `$id`, by that; `null` for an `$id` of two schemas that
      * differ.
@@ -58,6 +61,7 @@ internal class RefResolver(
                     val id = resourceId(element)
                     val resource = if (id == null) outer else Resource(element, at)
                     if (id != null) {
+                        if (id in found) repeated.add(id)
                         found[id] = if (id in found) found[id]?.takeIf { it.schema == element } else resource
                     }
                     for (name in ANCHOR_KEYWORDS.mapNotNullTo(HashSet()) { string(element[it]) }) {
@@ -279,6 +283,16 @@ internal class RefResolver(
         holder: JsonObject,
         keyword: String,
     ): Boolean = holder.keys.all { it == keyword || SchemaShape.isAnnotation(it) }
+
+    /**
+     * The names from the document down to the target of the local [ref]; `null` when that is not one known place: there
+     * is no target, or more than one schema declares the anchor or the `$id`.
+     */
+    fun targetNames(ref: String): List<String>? {
+        val target = located(ref) ?: return null
+        val uri = ref.substringBefore('#')
+        return if (uri in repeated) null else target.place?.names().orEmpty()
+    }
 
     /** What the local [ref] points at and where that is; `null` when it has no target or more than one. */
     private fun located(ref: String): Located? {

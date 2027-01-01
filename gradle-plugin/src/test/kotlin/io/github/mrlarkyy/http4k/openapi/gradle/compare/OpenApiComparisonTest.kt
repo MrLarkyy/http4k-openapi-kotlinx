@@ -1177,7 +1177,44 @@ class OpenApiComparisonTest {
             changed("a version beside a reference to another document", "1" to "2", compatible("/info/version")) {
                 """"info":{"title":"t","version":"$it"},"components":{"schemas":{"A":${ref("x.json")}}}"""
             },
+            changed("a title beside a reference by an anchor", texts, compatible("/info/title")) {
+                body(json(ref("#Key"))) +
+                    ""","info":{"title":"$it","version":"1"},"components":{"schemas":{"K":{"${'$'}anchor":"Key"}}}"""
+            },
+            changed("a title beside a reference by an id", texts, compatible("/info/title")) {
+                val id = "https://a.invalid/k"
+                body(json(ref(id))) + ""","info":{"title":"$it","version":"1"},"components":{"schemas":{"K":{"${'$'}id":"$id"}}}"""
+            },
+            changed(
+                "a description of a schema that is referred to by its anchor",
+                texts,
+                compatible("/components/schemas/K/description"),
+            ) {
+                body(json(ref("#Key"))) + ""","components":{"schemas":{"K":{"${'$'}anchor":"Key","description":"$it"}}}"""
+            },
         )
+
+    /** A component referred to only below a keyword that the comparison does not model, which it reads as a schema. */
+    private val unmodelled =
+        ref("#/components/schemas/J").let { other ->
+            listOf(
+                "not" to """{"not":$other}""",
+                "if" to """{"if":$other}""",
+                "then" to """{"then":$other}""",
+                "else" to """{"else":$other}""",
+                "prefixItems" to """{"prefixItems":[$other]}""",
+                "\$defs" to """{"${'$'}defs":{"d":$other}}""",
+                "an object below not" to """{"not":{"items":$other}}""",
+                "an array below not" to """{"not":{"allOf":[$other]}}""",
+                "a map below not" to """{"not":{"properties":{"p":$other}}}""",
+            ).map { (keyword, schema) ->
+                changed(
+                    "a description of a schema that is referred to below $keyword",
+                    texts,
+                    compatible("/components/schemas/J/description"),
+                ) { item("components/schemas", """"components":{"schemas":{"I":$schema,"J":{"description":"$it"}}}""") }
+            }
+        }
 
     /** The targets in a member that the comparison skips at its place. */
     private val skipped =
@@ -1260,6 +1297,30 @@ class OpenApiComparisonTest {
                 """"paths":{},"x-params":{"Gone":{$query}}""",
                 opened("/paths/~1b: path removed", "/x-params/Gone"),
             ),
+            changed(
+                "a schema in the info behind a reference by its anchor",
+                lengths,
+                opened("#C: $tightened", "/info/contact/maxLength"),
+            ) {
+                body(json(ref("#C"))) + ""","info":{"title":"t","version":"1","contact":{"${'$'}anchor":"C","maxLength":$it}}"""
+            },
+            changed(
+                "a schema in the info that has the id of a component schema",
+                lengths,
+                listOf(
+                    "Breaking (1)",
+                    "https://a.invalid/s#: $tightened",
+                    "Not compared (2)",
+                    "/components/schemas/S/maxLength: $unjudged",
+                    "/info/contact/maxLength: $unjudged",
+                    "Compatible (0)",
+                ),
+            ) {
+                val id = "https://a.invalid/s"
+                val schema = """{"${'$'}id":"$id","maxLength":$it}"""
+                body(json(ref(id))) +
+                    ""","info":{"title":"t","version":"1","contact":$schema},"components":{"schemas":{"S":$schema}}"""
+            },
         )
 
     /** The targets of references that the comparison does not follow, or follows as another kind of object. */
@@ -1299,13 +1360,6 @@ class OpenApiComparisonTest {
             ) {
                 val schemas = """"I":{$query,"items":${ref("#/components/schemas/J")}},"J":{"description":"$it"}"""
                 get("""{"parameters":[${ref("#/components/schemas/I")}]}""") + ""","components":{"schemas":{$schemas}}"""
-            },
-            changed(
-                "a description of a schema that is referred to by its anchor",
-                texts,
-                listOf("Breaking (0)", "Not compared (1)", "/components/schemas/K/description: $unjudged", "Compatible (0)"),
-            ) {
-                body(json(ref("#Key"))) + ""","components":{"schemas":{"K":{"${'$'}anchor":"Key","description":"$it"}}}"""
             },
             changed(
                 "a description beside a reference to another document",
@@ -1461,6 +1515,9 @@ class OpenApiComparisonTest {
         paths: String = "",
     ): String = """"paths":{"/a":{"get":{"responses":{"200":{"links":{"l":{"operationRef":"$target"}}}$responses}}}$paths}"""
 
+    /** A component with a link below a keyword that the comparison does not model. */
+    private val linkBelowNot = ""","components":{"schemas":{"N":{"not":{"links":{"l":{"operationRef":"#$at"}}}}}}"""
+
     /** The comparison calls the change compatible where it reads it, and something that it does not read leads there. */
     private val beside =
         listOf(
@@ -1491,6 +1548,30 @@ class OpenApiComparisonTest {
                 listOf("Breaking (0)", "Not compared (1)", "$at/responses/404: response added; $reached", "Compatible (0)"),
             ),
             Row(
+                "a response added to an operation that a link below not refers to",
+                linked("#$at") + linkBelowNot,
+                linked("#$at", responses = ""","404":{}""") + linkBelowNot,
+                listOf("Breaking (0)", "Not compared (1)", "$at/responses/404: response added; $reached", "Compatible (0)"),
+            ),
+            changed(
+                "a limit loosened in a component schema that a changed not refers to too",
+                "1" to "2",
+                listOf(
+                    "Breaking (2)",
+                    "#/components/schemas/K/not: 'not' changed and cannot be classified",
+                    "/components/schemas/K/not/minLength: part of the change at #/components/schemas/K/not",
+                    "Not compared (2)",
+                    "#/components/schemas/J: the 'maxLength' limit was loosened; $reached",
+                    "/components/schemas/J/maxLength: part of the change at #/components/schemas/J",
+                    "Compatible (0)",
+                ),
+            ) {
+                val j = ref("#/components/schemas/J")
+                val limit = if (it == "1") 3 else 9
+                body(json("""{"properties":{"j":$j,"k":${ref("#/components/schemas/K")}}}""")) +
+                    ""","components":{"schemas":{"J":{"maxLength":$limit},"K":{"not":{"allOf":[$j],"minLength":$it}}}}"""
+            },
+            Row(
                 "a path added beside a link to an operation of another document",
                 linked(elsewhere),
                 linked(elsewhere, paths = ""","/b":{}"""),
@@ -1519,7 +1600,7 @@ class OpenApiComparisonTest {
     fun `the report lists no difference as compatible that can fail the check`(
         @TempDir directory: File,
     ): List<DynamicTest> =
-        (reports + known + skipped + unread + twice + ways + beside).map { row ->
+        (reports + known + unmodelled + skipped + unread + twice + ways + beside).map { row ->
             dynamicTest(row.name) {
                 val baseline = document(row.baseline, row.baselineVersion)
                 val current = document(row.current, row.currentVersion)
