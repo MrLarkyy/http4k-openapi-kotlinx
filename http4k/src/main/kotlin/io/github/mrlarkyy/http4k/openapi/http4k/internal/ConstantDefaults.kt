@@ -24,9 +24,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * accepted, and when the budget ends. A decoding in which an object does not come out as itself counts as rejected, but
  * the objects that are left still tell which defaults differ.
  *
- * A contextual value has more features than any changes of its text show, so the objects are also decoded without the
- * value, as [dropReaders] tells. What the entries of a collection have in common is shown by one more of them and by
- * another order, as [isGrown] tells.
+ * A contextual value has more features than any changes of its text show, so the objects of every decoding that is
+ * accepted are also decoded without the value, as [run] and [dropReaders] tell. What the entries of a collection have
+ * in common is shown by one more of them and by another order, as [isGrown] tells.
  *
  * Not seen is what no value shows: a comparison with a whole value that is not tried, or of two values that no run
  * makes equal, a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type that contains itself
@@ -43,7 +43,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * @param candidates the defaults to judge, by property.
  * @param equivalence tells whether a value is put inside one of its own type.
  * @param isAcceptedWithNulls whether other JSON of the objects is accepted, in which a contextual value may be null; false
- * when the budget is spent.
+ * when the budget is spent, and where a rejected object would not fail the decoding.
  * @param decode decodes other JSON of the objects, or returns null when that is rejected or the budget is spent.
  */
 @OptIn(ExperimentalSerializationApi::class)
@@ -82,8 +82,9 @@ internal class ConstantDefaults(
     /**
      * Decodes [input], in which the optional properties [supplied] have a value, and drops the defaults that differ. Null
      * when an object is rejected or lost. What is accepted may meet a condition under which a default reads a contextual
-     * value, so it is also decoded without each of these. This is the only place that decodes changed objects, so that
-     * none is accepted without that look, except after a change that [isLate] tells.
+     * value, so it is also decoded without each of these: every decoding that the serializer accepted, also that of one
+     * object without the others and one that lost an object, whatever became of the whole. This is the only place that
+     * decodes changed objects, so that none is accepted without that look, except after a change that [isLate] tells.
      *
      * @param varied the property whose value the input changes, when it is one alone.
      */
@@ -98,9 +99,8 @@ internal class ConstantDefaults(
         if (result == null) return null
         val shown = objectsIn(result.output)
         kept.entries.removeIf { (name, value) -> name !in supplied && shown.any { it[name] != value } }
-        if (!result.isComplete) return null
-        if (!isLate) dropReadersOfEach(result, supplied, varied)
-        return result
+        if (!isLate) result.accepted.forEach { dropReadersOfEach(it, supplied, varied) }
+        return result.takeIf { it.isComplete }
     }
 
     /** Those changes of a place with many, such as a text, after which the contextual values are not left out. */
@@ -122,7 +122,8 @@ internal class ConstantDefaults(
      * Drops the defaults that are not [supplied] and cannot be computed when the contextual values of the properties
      * [missing] are null in the accepted objects [decoded], which have all other values written out. When the objects are
      * rejected without all of these defaults, each one is left out alone. If the class itself reads the value, every one
-     * is rejected. If none is, one of them only needs another one, which tells nothing about the value.
+     * is rejected. If none is, one of them only needs another one, which tells nothing about the value. When the objects
+     * did not all come out as themselves and [allWrittenOut] cannot tell what they became, none of these defaults is kept.
      */
     private fun dropReaders(
         decoded: DecodedObjects,
@@ -130,20 +131,45 @@ internal class ConstantDefaults(
         missing: Set<String>,
     ) {
         if (isDecided(supplied)) return
-        val objects = objectsIn(completed(decoded.input, decoded.output) as JsonArray)
-        val judged = kept.filter { (name, value) -> name !in supplied && objects.any { it[name] == value } }
-        if (judged.isEmpty()) return
         val nulls = missing.associateWith { JsonNull }
+        val objects = allWrittenOut(decoded, nulls)
+        val judged = kept.filter { (name, value) -> name !in supplied && objects.orEmpty().any { it[name] == value } }
 
         fun isAcceptedWithout(names: Set<String>): Boolean =
             isAcceptedWithNulls(
-                objects.map { shown -> JsonObject(shown.filterNot { (name, value) -> name in names && value == judged[name] } + nulls) },
+                objects.orEmpty().map { shown ->
+                    JsonObject(shown.filterNot { (name, value) -> name in names && value == judged[name] } + nulls)
+                },
             )
-        if (isAcceptedWithout(judged.keys)) return
-        for (name in judged.keys) {
-            if (judged.size == 1 || !isAcceptedWithout(setOf(name))) kept.remove(name)
+        if (objects == null) {
+            kept.keys.retainAll(supplied)
+        } else if (judged.isNotEmpty() && !isAcceptedWithout(judged.keys)) {
+            for (name in judged.keys) {
+                if (judged.size == 1 || !isAcceptedWithout(setOf(name))) kept.remove(name)
+            }
         }
         if (budget.isSpent) kept.clear()
+    }
+
+    /**
+     * The objects of [decoded] with all that the constructors gave them. Those that did not all come out as themselves
+     * have nothing written out, so they are first decoded with the [nulls] as they were given, which computes every
+     * default at once: there is nothing to tell when that is accepted. When it is rejected, what the constructors gave is
+     * taken from the objects that are left, which a serializer that corrects a value leaves at their places. Null when
+     * another number of them is left, so that it is not known which one read the value.
+     */
+    private fun allWrittenOut(
+        decoded: DecodedObjects,
+        nulls: Map<String, JsonElement>,
+    ): List<JsonObject>? {
+        if (decoded.isComplete) return objectsIn(completed(decoded.input, decoded.output) as JsonArray)
+        val given = objectsIn(decoded.input)
+        val left = objectsIn(decoded.output)
+        return when {
+            isAcceptedWithNulls(given.map { JsonObject(it + nulls) }) -> emptyList()
+            given.size == left.size -> given.zip(left) { input, shown -> JsonObject(shown + input) }
+            else -> null
+        }
     }
 
     private fun objectsIn(array: JsonArray): List<JsonObject> = array.map { it as JsonObject }

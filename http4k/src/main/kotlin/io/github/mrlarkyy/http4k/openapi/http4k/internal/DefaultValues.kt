@@ -18,8 +18,8 @@ import kotlinx.serialization.json.JsonPrimitive
  *
  * All objects of a class must agree. [ConstantDefaults] decodes them further, after the clock has moved and with changed
  * values or without a contextual one, and drops every value that may not be a constant. What is left must also be what
- * each object gets while it keeps all other values that the example gives it; when an object is rejected that way, the
- * property has no default.
+ * each object gets while it keeps all other values that the example gives it; when an object is rejected that way, or
+ * then needs a contextual value for it, the property has no default.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DefaultValues(
@@ -216,6 +216,9 @@ internal class DefaultValues(
         private val rootSize = sizeOf(root)
         private val isAcceptedAsGiven by lazy { recode(root) != null }
 
+        // What [isRejectionSeen] told, by the paths of the objects.
+        private val rejectionSeen = HashMap<List<List<String>>, Boolean>()
+
         /** The [occurrences] of one definition without their optional properties, in layers by how many of them are around. */
         fun decodeStripped(occurrences: List<Occurrence>): Stripped {
             val layers =
@@ -296,7 +299,9 @@ internal class DefaultValues(
 
         /**
          * Whether the [holders] without the property [name] become what they are with [value] in it, or null when one is
-         * rejected or does not come out as itself, because one that is lost both ways would look the same.
+         * rejected or does not come out as itself, because one that is lost both ways would look the same. The default is
+         * computed beside all other values of the example here, which no other decoding may have had together, so the
+         * holders are also decoded without each of their contextual values, and it is not shown when that is rejected.
          */
         private fun isShown(
             holders: List<Occurrence>,
@@ -308,12 +313,15 @@ internal class DefaultValues(
             val without = with { JsonObject(it - name) }
             val decoded = recode(without) ?: return null
             val expected = with { JsonObject(it + (name to value)) }
-            if (decoded == expected) return true
-            objectsAt(holders, without, decoded) ?: return null
-            // Decoded as well, as a set merges items that become equal.
-            val recoded = recode(expected) ?: return false
-            objectsAt(holders, expected, recoded) ?: return null
-            return decoded == recoded
+            if (decoded != expected) {
+                objectsAt(holders, without, decoded) ?: return null
+                // Decoded as well, as a set merges items that become equal. Nothing is computed in it, so it needs no other look.
+                val recoded = recode(expected) ?: return false
+                objectsAt(holders, expected, recoded) ?: return null
+                if (decoded != recoded) return false
+            }
+            val read = leaves.contextualsOf(holders.first().definition.descriptor).keys
+            return read.all { contextual -> isAcceptedWithNulls(holders, with { JsonObject(it - name + (contextual to JsonNull)) }) }
         }
 
         /**
@@ -328,7 +336,8 @@ internal class DefaultValues(
         /**
          * Like [decode], but with all objects that were seen when one is rejected or does not come out as itself. Such a
          * one may hide what the others become, and a set may have dropped it because its class calls it equal to one that
-         * was given otherwise, so each of a few values is then decoded without the others, in all of the places.
+         * was given otherwise, so each of a few values is then decoded without the others, in all of the places. Every
+         * decoding that was accepted on the way is in [DecodedObjects.accepted], also when the whole is not complete.
          */
         private fun decodeAny(
             occurrences: List<Occurrence>,
@@ -339,9 +348,13 @@ internal class DefaultValues(
             if (together?.isComplete == true || different.size !in 2..MAX_ALONE) return together
             val alone = different.associateWith { value -> decodeTogether(occurrences, values.map { value }) }
             val shown = values.mapNotNull { value -> alone[value]?.takeIf { it.isComplete }?.output?.first() }
-            if (together != null && shown.size == values.size) return DecodedObjects(together.input, JsonArray(shown))
-            val seen = (alone.values + together).flatMap { it?.output.orEmpty() }
-            return DecodedObjects(JsonArray(values), JsonArray(seen), isComplete = false)
+            if (together != null && shown.size == values.size) {
+                // What each of them became is known now, so the objects together count in place of the decoding that lost one.
+                val whole = DecodedObjects(together.input, JsonArray(shown))
+                return DecodedObjects(whole.input, whole.output, parts = alone.values.filterNotNull() + whole)
+            }
+            val accepted = (alone.values + together).filterNotNull()
+            return DecodedObjects(JsonArray(values), JsonArray(accepted.flatMap { it.output }), isComplete = false, parts = accepted)
         }
 
         private fun decodeTogether(
@@ -368,9 +381,32 @@ internal class DefaultValues(
         private fun isAcceptedWithNulls(
             occurrences: List<Occurrence>,
             values: List<JsonObject>,
-        ): Boolean {
+        ): Boolean = isAcceptedWithNulls(occurrences, placed(occurrences, values))
+
+        /**
+         * Whether [input], other JSON of the example in which a contextual value of the [occurrences] may be null, is
+         * accepted. It counts as rejected where that tells nothing, because a rejected object does not fail the decoding.
+         */
+        private fun isAcceptedWithNulls(
+            occurrences: List<Occurrence>,
+            input: JsonObject,
+        ): Boolean = isRejectionSeen(occurrences) && isDecodedWithNulls(input)
+
+        /**
+         * Whether the example is rejected when the objects at the [occurrences] lack their contextual values, which they
+         * require. A serializer that skips or replaces what it cannot decode accepts it, and would hide in the same way
+         * that a default failed to read a value that is null.
+         */
+        private fun isRejectionSeen(occurrences: List<Occurrence>): Boolean =
+            rejectionSeen.getOrPut(occurrences.map { it.path }) {
+                val required = leaves.contextualsOf(occurrences.first().definition.descriptor).keys
+                val lacking = changedAll(root, occurrences.map { it.path to { value: JsonObject -> JsonObject(value - required) } }, 0)
+                required.isEmpty() || !isDecodedWithNulls(lacking as JsonObject)
+            }
+
+        private fun isDecodedWithNulls(input: JsonObject): Boolean {
             if (!budget.spend(rootSize)) return false
-            return attemptChanged { contextuals.format.decodeFromJsonElement(serializer, placed(occurrences, values)) } != null
+            return attemptChanged { contextuals.format.decodeFromJsonElement(serializer, input) } != null
         }
 
         /** The JSON of what [input] is decoded to, or null when it is rejected or the budget is spent. */

@@ -529,6 +529,68 @@ class ContextualDefaultsTest {
     )
 
     @Serializable
+    data class Parcel(
+        @Contextual val total: Money,
+        val delivery: Delivery,
+        val heavy: Boolean,
+        val priority: Int = 1,
+        val decimals: Int = if (delivery == Delivery.ABROAD) total.decimals else 0,
+    ) {
+        init {
+            require(!(heavy && delivery == Delivery.ABROAD)) { "too heavy to go abroad" }
+        }
+    }
+
+    @Serializable
+    data class Shipment(
+        val parcels: List<Parcel>,
+    )
+
+    /** Reads every number below three as three. */
+    object AtLeastThree : KSerializer<Int> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("probe.AtLeastThree", PrimitiveKind.INT)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Int,
+        ) = encoder.encodeInt(value)
+
+        override fun deserialize(decoder: Decoder): Int = decoder.decodeInt().coerceAtLeast(3)
+    }
+
+    @Serializable
+    data class Packed(
+        @Contextual val total: Money,
+        @Serializable(with = AtLeastThree::class) val count: Int,
+        val priority: Int = 1,
+        val decimals: Int = if (count == 3) total.decimals else 0,
+    )
+
+    @Serializable
+    data class Tallied(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val decimals: Int = total.decimals,
+    )
+
+    /** Leaves out each item that is rejected. */
+    object SkippingTallied : DefaultValuesTest.LenientListSerializer<Tallied>(Tallied.serializer(), emptyList())
+
+    @Serializable
+    data class Hamper(
+        @Serializable(with = SkippingTallied::class) val items: List<Tallied>,
+    )
+
+    @Serializable
+    data class Routed(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val region: String = "us",
+        val zone: String = "a",
+        val decimals: Int = if (region == "eu" && zone == "b") total.decimals else 0,
+    )
+
+    @Serializable
     data class Charging(
         @Contextual val from: Money,
         @Contextual val to: Money,
@@ -823,6 +885,33 @@ class ContextualDefaultsTest {
         val items = listOf(Article("pen", 2), Article("ink", 5))
 
         assertEquals(parse("""{"priority":1}"""), defaults(Repeated(Money("1250", "EUR"), items), "Repeated"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value under a condition that only one of two objects accepts is left out`() {
+        val light = Parcel(Money("1250", "EUR"), Delivery.PICKUP, heavy = false)
+        val heavy = Parcel(Money("990", "USD"), Delivery.PICKUP, heavy = true)
+
+        assertEquals(parse("""{"priority":1}"""), defaults(Shipment(listOf(light, heavy)), "Parcel"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only beside two values that the example has together is left out`() {
+        val routed = Routed(Money("1250", "EUR"), region = "eu", zone = "b", decimals = 3)
+
+        assertEquals(parse("""{"priority":1,"region":"us","zone":"a"}"""), defaults(routed, "Routed"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only beside a number that its serializer corrects is left out`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Packed(Money("1250", "EUR"), count = 5), "Packed"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value is left out in a list that skips the items it cannot decode`() {
+        val hamper = Hamper(listOf(Tallied(Money("1250", "EUR"))))
+
+        assertEquals(parse("{}"), defaults(hamper, "Tallied"))
     }
 
     @Test

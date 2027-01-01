@@ -132,9 +132,12 @@ import org.http4k.format.KotlinxSerialization
  * minus of the first number, the letter case and the `Z` of an ISO time are changed too, and zero, midnight and
  * 1970-01-01 are tried, so that a default that tells them is left out where the changed value is accepted. The object
  * is also decoded with `null` in place of that value, so a default that reads a member of it, such as
- * `total.amount.length`, is left out. When the class itself reads the value, in an `init` block or for a `@Transient`
- * property, or when it is in a set that reads it for its hash code or in an outer class that reads it, none of the
- * properties have a `default`.
+ * `total.amount.length`, is left out. That is done after every changed value that is accepted, also when only one of
+ * several objects accepts it or when a serializer corrects it, and while the object keeps all other values of your
+ * example, so that a read behind a condition is seen wherever a run meets the condition. When the class itself reads the
+ * value, in an `init` block or for a `@Transient` property, or when it is in a set that reads it for its hash code or in
+ * an outer class that reads it, none of the properties have a `default`. Neither have they where a serializer skips or
+ * replaces an object that is rejected, because that would hide a default that fails without the value.
  *
  * Every other value of a type with an entry in [SchemaOverrides], and one that does not look like its descriptor, counts
  * as a value that accepts no change, whatever the example holds: an optional or nullable property, one of a class
