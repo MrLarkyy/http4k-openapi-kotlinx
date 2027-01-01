@@ -355,15 +355,15 @@ through that section when you review a change.
 
 Besides removals, the check fails on changes that only look harmless: a schema that no longer accepts null, 3.0 keywords
 left in a document that moves to 3.1, keywords beside a `$ref` that conflict with its target, a changed `xml` object, a
-property added where `additionalProperties` gives it another meaning, an `allOf` member that declares properties removed
-from a request, a property that moves from one part of an `allOf`, `oneOf` or `anyOf` to another, any change in or below
-a schema that uses keywords such as `patternProperties`, `unevaluatedProperties` or `not` or describes one property, the
-items of a list or the values of a map in several parts of an `allOf`, a `oneOf` branch added to a request or removed
-from a response that may share values with another, a status, media type or path that contradicts the range, default,
-template or media type without parameters which covered it, a changed `encoding`, and a changed list that holds a
-parameter or a server URL twice. See the [changelog](CHANGELOG.md) for all of them and for what the comparison does not
-follow. One limit to know: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it
-can alter which branch a value matches.
+property added where `additionalProperties` gives it another meaning, an `allOf` member that does more than restrict
+values, such as declare a property, removed from a request or added to a response, a property that moves from one part of
+an `allOf`, `oneOf` or `anyOf` to another, any change in or below a schema that uses keywords such as
+`patternProperties`, `unevaluatedProperties` or `not` or describes one property, the items of a list or the values of a
+map in several parts of an `allOf`, a `oneOf` branch added to a request or removed from a response that may share values
+with another, a status, media type or path that contradicts the range, default, template or media type without parameters
+which covered it, a changed `encoding`, and a changed list that holds a parameter or a server URL twice. See the
+[changelog](CHANGELOG.md) for all of them and for what the comparison does not follow. One limit to know: a change inside
+a branch of a `oneOf` without a `discriminator` keeps its class although it can alter which branch a value matches.
 
 The plugin needs Gradle 9.0 or newer (tested with 9.0.0 and 9.9.2) and JVM 21. The supported http4k and
 kotlinx.serialization versions are those of [Supported versions](#supported-versions).

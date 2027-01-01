@@ -151,6 +151,7 @@ internal class RefResolver(
         }
         resolved[current] = shape
         for ((link, alias) in chain.entries.reversed()) {
+            if (alias.written.way.isNotEmpty()) shape = shape.copy(written = shape.written.within(alias.written.way))
             if (alias.nullable) {
                 shape =
                     shape.copy(

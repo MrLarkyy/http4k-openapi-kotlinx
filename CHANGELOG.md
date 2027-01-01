@@ -67,7 +67,8 @@ and Security. Entries are written for users of the library and name every breaki
   conflict with the referenced schema; a changed `xml` object. So do: a property added where `additionalProperties`
   gave it another schema or, in a response, allowed none; a request property given a schema that restricts it where any
   value was allowed, because `additionalProperties` was `true` or `{}` or the property was required without a schema; an
-  `allOf` member removed from a request when it or a schema it refers to declares properties; a property that moves from
+  `allOf` member removed from a request or added to a response when it, or a schema it refers to, does more than restrict
+  values or annotate them, such as declare a property or name an XML element; a property that moves from
   one `allOf` member or union branch to another part of the schema; a required response property that had no schema
   declared becoming optional; any change, also an added property, in or
   below a schema with a keyword that the comparison does not model, such as `patternProperties`,

@@ -141,29 +141,6 @@ internal class SchemaParts(
             (ofProperties && this.isOpen && !was.isOpen) || (hasItems && this.hasItems && !was.hasItems)
     }
 
-    /**
-     * Whether leaving the [shape] out can take a property away: it, a schema below it or one that they refer to declares
-     * one, or cannot be read.
-     */
-    fun mayDeclareProperties(shape: SchemaShape): Boolean {
-        val pending = ArrayDeque(listOf(shape))
-        val followed = HashSet<String>()
-        while (pending.isNotEmpty()) {
-            val next = pending.removeLast()
-            step(1)
-            if (next.properties.isNotEmpty() || !next.isModelled) return true
-            pending.addAll(next.allOf)
-            next.oneOf?.let(pending::addAll)
-            next.anyOf?.let(pending::addAll)
-            next.items?.let(pending::add)
-            next.additionalProperties?.let(pending::add)
-            val ref = next.ref ?: continue
-            if (!resolver.isLocal(ref)) return true
-            if (followed.add(ref)) pending.add(resolver.resolve(ref))
-        }
-        return false
-    }
-
     private fun isComposed(shape: SchemaShape): Boolean =
         shape.ref != null || shape.allOf.isNotEmpty() || shape.oneOf != null || shape.anyOf != null
 

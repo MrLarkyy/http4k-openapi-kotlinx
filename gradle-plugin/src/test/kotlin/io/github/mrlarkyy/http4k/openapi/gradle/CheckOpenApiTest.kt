@@ -136,17 +136,16 @@ class CheckOpenApiTest {
                 """
                 Breaking (3)
                 #/components/schemas/Item/properties/100%/type: the type changed from [string] to [integer]
-                #/components/schemas/Item/properties/k/enum: the enum value "a" was removed
+                #/components/schemas/Item/properties/k/const: the enum value "a" was removed
                 #/components/schemas/Item/properties/y: the property became required
 
-                Not compared (4)
+                Not compared (3)
                 /servers/0/variables: changed, not compared
-                /components/schemas/Item/properties/k/const: differs, not judged at this place; see the other lines for an effect on a client
                 /components/schemas/Item/required: differs, not judged at this place; see the other lines for an effect on a client
                 /servers/0/variables/h/default: part of the change at /servers/0/variables
 
                 Compatible (2)
-                #/components/schemas/Item/properties/k/enum: the enum value "b" was added
+                #/components/schemas/Item/properties/k/const: the enum value "b" was added
                 /paths/~1items/get/parameters/0/description: differs, without a meaning for a client
 
                 """.trimIndent(),

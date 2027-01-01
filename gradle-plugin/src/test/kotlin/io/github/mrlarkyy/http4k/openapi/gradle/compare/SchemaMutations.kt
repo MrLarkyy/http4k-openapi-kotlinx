@@ -46,6 +46,9 @@ internal object SchemaMutations {
     private const val NULL_30 = """{"type":"object","nullable":true,"enum":[null]}"""
     private const val NULL_31 = """{"type":"null"}"""
 
+    /** A schema that accepts nothing but null. */
+    fun nullOnly(version: String): String = if (version == "3.0") NULL_30 else NULL_31
+
     private val addable =
         mapOf(
             "type" to "\"string\"",

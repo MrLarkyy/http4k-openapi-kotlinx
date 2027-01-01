@@ -68,16 +68,48 @@ internal data class SchemaShape(
         when {
             allOf.isNotEmpty() || other.allOf.isEmpty() -> this
             written.onlyMemberOf != null -> written.onlyMemberOf
-            other.copy(allOf = emptyList()) == ANY && this in other.allOf -> SchemaShape(allOf = listOf(this))
+            other.copy(allOf = emptyList()) == ANY && this in other.allOf -> asOnlyMember()
             else -> this
         }
 
+    private fun asOnlyMember(): SchemaShape = SchemaShape(allOf = listOf(this), written = WrittenSchema(isOnlyMember = true))
+
+    /** Whether this is a `$ref` with nothing beside it that says more than whether null is accepted. */
+    val isBareReference: Boolean
+        get() = ref != null && copy(ref = null, nullable = false).saysNothing && !written.anyItems
+
     /**
-     * This schema, whose keywords stand next to a `$ref`, joined with the [target] of that reference. Both apply, so a
+     * Whether this schema has the [keyword]. The values of a `const` are those of an `enum`, and an exclusive bound is a
+     * `minimum` or a `maximum`.
+     */
+    fun says(keyword: String): Boolean =
+        keyword in other || keyword in counts ||
+            when (keyword) {
+                "type" -> types != null
+                "format" -> format != null
+                "enum" -> values != null
+                "minimum" -> lower != null
+                "maximum" -> upper != null
+                "properties" -> properties.isNotEmpty()
+                "required" -> required.isNotEmpty()
+                "items" -> items != null || written.anyItems
+                "additionalProperties" -> additionalProperties != null || written.anyProperties
+                "oneOf" -> oneOf != null
+                "anyOf" -> anyOf != null
+                "allOf" -> allOf.isNotEmpty()
+                "discriminator" -> discriminator != null
+                else -> false
+            }
+
+    /**
+     * This schema, whose keywords stand next to a `$ref`, joined with the [target] of that [reference]. Both apply, so a
      * keyword that both sides set differently is not reduced to one of them but listed in [conflicts]. Whether the result
      * accepts null is not set, because it depends on every reference on the way, see [NullAcceptance].
      */
-    fun over(target: SchemaShape): SchemaShape {
+    fun over(
+        target: SchemaShape,
+        reference: String,
+    ): SchemaShape {
         val found = LinkedHashMap<String, List<Any?>>()
 
         fun conflict(
@@ -116,6 +148,14 @@ internal data class SchemaShape(
                 listOf(additionalProperties, target.additionalProperties, properties, target.properties),
             )
         }
+        // Beside nothing the target is all there is, so what it says is where it says it.
+        val places =
+            if (isBareReference) {
+                target.written.within(written.way)
+            } else {
+                val parts = written.parts.ifEmpty { listOf(WrittenSchema.Part(this, null)) }
+                WrittenSchema(way = written.way, parts = parts + WrittenSchema.Part(target, reference))
+            }
         return SchemaShape(
             never = never || target.never,
             ref = target.ref,
@@ -139,6 +179,12 @@ internal data class SchemaShape(
                     unlistedNull = written.unlistedNull || target.written.unlistedNull,
                     anyItems = written.anyItems || target.written.anyItems,
                     anyProperties = written.anyProperties || target.written.anyProperties,
+                    way = places.way,
+                    oneOfAt = places.oneOfAt,
+                    anyOfAt = places.anyOfAt,
+                    isConstant = places.isConstant,
+                    isNoSchema = places.isNoSchema,
+                    parts = places.parts,
                 ),
             conflicts = found,
         )
@@ -164,7 +210,7 @@ internal data class SchemaShape(
             setOf("minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties")
 
         /** Keywords that, where they are only compared by equality, say nothing about any other keyword or schema. */
-        private val INDEPENDENT =
+        val INDEPENDENT: Set<String> =
             COUNTS +
                 setOf(
                     "minimum",
@@ -188,9 +234,11 @@ internal data class SchemaShape(
                     "\$dynamicAnchor",
                 )
 
-        // `$anchor` only names a schema for a `$ref`, so it restricts nothing.
-        // `$dynamicAnchor` is not listed: it also changes what a `$dynamicRef` means.
-        private val ANNOTATIONS = ComparedPart.SCHEMA.meaningless + setOf("\$comment", "\$anchor")
+        /**
+         * Keywords that say nothing about a value; `$anchor` only names a schema for a `$ref`. `$dynamicAnchor` is not
+         * one of them, as it also changes what a `$dynamicRef` means.
+         */
+        val ANNOTATIONS: Set<String> = ComparedPart.SCHEMA.meaningless + setOf("\$comment", "\$anchor")
 
         fun of(
             schema: JsonElement?,
@@ -201,7 +249,7 @@ internal data class SchemaShape(
                 schema is JsonObject -> ofObject(schema, dialect)
                 schema is JsonPrimitive && !schema.isString && schema.content == "true" -> ANY
                 schema is JsonPrimitive && !schema.isString && schema.content == "false" -> SchemaShape(never = true)
-                else -> SchemaShape(other = mapOf("schema" to schema))
+                else -> SchemaShape(other = mapOf("schema" to schema), written = WrittenSchema(isNoSchema = true))
             }
 
         private fun ofObject(
@@ -311,6 +359,7 @@ internal data class SchemaShape(
             counts.entries.removeIf { it.key.startsWith("min") && it.value.signum() == 0 }
             val lower = bound(bounds, "minimum", "exclusiveMinimum", 1, dialect, other)
             val upper = bound(bounds, "maximum", "exclusiveMaximum", -1, dialect, other)
+            val isConstant = constant != null && values == null
             // `const` accepts what an `enum` of that one value does, and next to an `enum` only what both accept.
             constant?.let { only -> values = values?.intersect(setOf(only)) ?: setOf(only) }
             val unlistedNull = nullable && values?.contains(NULL) == false
@@ -330,8 +379,10 @@ internal data class SchemaShape(
             values = values?.minus(NULL)
             val oneOfNulls = oneOf?.count { it == NULL_ONLY } ?: 0
             val anyOfNull = anyOf?.contains(NULL_ONLY) == true
-            oneOf = oneOf?.filter { it != NULL_ONLY }
-            anyOf = anyOf?.filter { it != NULL_ONLY }
+            val oneOfAt = oneOf.orEmpty().indices.filter { oneOf?.get(it) != NULL_ONLY }
+            val anyOfAt = anyOf.orEmpty().indices.filter { anyOf?.get(it) != NULL_ONLY }
+            oneOf = oneOf?.slice(oneOfAt)
+            anyOf = anyOf?.slice(anyOfAt)
 
             val shape =
                 SchemaShape(
@@ -360,6 +411,9 @@ internal data class SchemaShape(
                             anyOfNull = anyOfNull,
                             anyItems = items?.saysNothing == true,
                             anyProperties = additionalProperties?.saysNothing == true,
+                            oneOfAt = oneOfAt,
+                            anyOfAt = anyOfAt,
+                            isConstant = isConstant,
                         ),
                 )
             if (nullOnly && shape.copy(types = null, values = null) == ANY) return NULL_ONLY
@@ -371,19 +425,22 @@ internal data class SchemaShape(
             shape: SchemaShape,
             accepted: Boolean,
         ): SchemaShape {
-            val single =
+            // Two branches for null reject it whatever the other branch says.
+            val keyword =
                 when {
-                    // Two branches for null reject it whatever the other branch says.
                     shape.written.oneOfNulls > 1 -> null
-
-                    shape.oneOf != null && shape.copy(oneOf = null) == ANY -> shape.oneOf.singleOrNull()
-
-                    shape.anyOf != null && shape.copy(anyOf = null) == ANY -> shape.anyOf.singleOrNull()
-
-                    shape.copy(allOf = emptyList()) == ANY -> shape.allOf.singleOrNull()
-
+                    shape.oneOf != null && shape.copy(oneOf = null) == ANY -> "oneOf"
+                    shape.anyOf != null && shape.copy(anyOf = null) == ANY -> "anyOf"
+                    shape.copy(allOf = emptyList()) == ANY -> "allOf"
                     else -> null
                 }
+            val single =
+                when (keyword) {
+                    "oneOf" -> shape.oneOf
+                    "anyOf" -> shape.anyOf
+                    "allOf" -> shape.allOf
+                    else -> null
+                }?.singleOrNull()
             val result = single ?: shape
             // The one schema of a union that has a branch for null as well means "this or null".
             val written =
@@ -396,6 +453,7 @@ internal data class SchemaShape(
                         it.copy(
                             anyProperties = it.anyProperties || shape.written.anyProperties,
                             onlyMemberOf = shape.takeIf { shape.allOf.isNotEmpty() },
+                            way = SchemaPlace("", shape).branch(keyword.orEmpty(), 0) + it.way,
                         )
                     }
                     ?: shape.written

@@ -39,8 +39,9 @@ import java.nio.file.Files
  * `$ref` that 3.0 ignores or that conflict with its target; a changed `xml` object; a property added where
  * `additionalProperties` gives it another meaning; any change in or below a schema with a keyword that the comparison
  * does not model, such as `patternProperties`, `unevaluatedProperties` or `not`, or whose own keywords, `$ref`, `allOf`
- * members and unions name one property twice or restrict each other's by `additionalProperties`; an `allOf` member that
- * declares properties removed from a request; a property that moves from one of these parts to another; a required
+ * members and unions name one property twice or restrict each other's by `additionalProperties`; an `allOf` member
+ * removed from a request or added to a response when it, or a schema it refers to, does more than restrict values or
+ * annotate them, such as declare a property; a property that moves from one of these parts to another; a required
  * response property without a schema becoming optional; a `oneOf` branch added to a request or removed from a response
  * that may share values with another; a status, media type or path that contradicts the range,
  * default or path template which covered it; a `3XX` or default response removed where the baseline declares no `2XX`;

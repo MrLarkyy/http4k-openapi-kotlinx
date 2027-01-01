@@ -160,6 +160,17 @@ class OpenApiMutationTest {
             "remove media type example",
         )
 
+    /**
+     * Additions that take the place of something the baseline has elsewhere, a wider media type or the inherited servers.
+     * What is lost by them is reported at the added element, which is what breaks a client.
+     */
+    private val judgedElsewhere =
+        setOf(
+            "add a media type with parameters and another schema to a request body",
+            "add a media type with parameters and another schema to a response",
+            "add operation servers",
+        )
+
     private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 
     private fun JsonElement.member(name: String): JsonElement = (this as JsonObject).getValue(name)
@@ -256,17 +267,23 @@ class OpenApiMutationTest {
     private fun isBreaking(
         baseline: JsonElement,
         current: JsonElement,
-    ): Boolean =
-        OpenApiComparison(baseline as JsonObject, current as JsonObject)
-            .compare()
-            .any { it.severity == ChangeSeverity.BREAKING }
+    ): Boolean = compared(baseline, current).any { it.severity == ChangeSeverity.BREAKING }
 
-    /** What became of one mutation at one place. */
+    private fun compared(
+        baseline: JsonElement,
+        current: JsonElement,
+    ): List<Change> = OpenApiComparison(baseline as JsonObject, current as JsonObject).compare()
+
+    /** What became of one mutation at one place; [unresolved] are the changes whose pointer neither document has. */
     private data class Outcome(
         val mutation: String,
         val place: String,
         val passes: Boolean,
+        val unresolved: List<String>,
     )
+
+    private fun List<Outcome>.unresolved(): List<String> =
+        flatMap { outcome -> outcome.unresolved.map { "${outcome.mutation} at ${outcome.place} reports $it" } }
 
     /** The outcome of each of the [mutations] at every place of [document] where it applies. */
     private fun outcomes(
@@ -279,7 +296,13 @@ class OpenApiMutationTest {
                 .filter { SchemaMutations.changesUnion(it, document.at(path), union) }
                 .mapNotNull { mutation ->
                     mutated(document, path, listOf(mutation))?.let { current ->
-                        Outcome(mutation.name, path.drop(2).joinToString("/"), !isBreaking(document, current))
+                        val changes = compared(document, current)
+                        Outcome(
+                            mutation.name,
+                            path.drop(2).joinToString("/"),
+                            changes.none { it.severity == ChangeSeverity.BREAKING },
+                            ReportedPointers.unresolved(document, current, changes),
+                        )
                     }
                 }
         }
@@ -340,6 +363,36 @@ class OpenApiMutationTest {
                     (listed - actual).map { "$mutation passes at $it" } + (actual - listed).map { "$mutation breaks at $it" }
                 }
             assertEquals(emptyList(), differences)
+        }
+
+    /** The [schemas] with each one in them as the last member of a [keyword], after the [others]. */
+    private fun wrapped(
+        schemas: Map<String, JsonElement>,
+        keyword: String,
+        others: List<JsonElement> = emptyList(),
+    ): Map<String, JsonElement> {
+        val places = schemas.flatMap { (name, schema) -> places(schema, listOf(name)) }.sortedByDescending { it.size }
+        return places.fold<List<Any>, JsonElement>(JsonObject(schemas)) { all, path ->
+            all.edited(path) { JsonObject(mapOf(keyword to JsonArray(others + it))) }
+        } as JsonObject
+    }
+
+    @TestFactory
+    fun `every change of a schema is reported where one of the documents has it`(): List<DynamicTest> =
+        perVersionAndDirection { version, direction ->
+            val keywords = mapOf("Item" to json(SchemaMutations.keywords(version))) + SchemaMutations.TARGETS
+            val entangled = SchemaMutations.entangled(version).map { schemasOf("""{"components":{"schemas":$it}}""") }
+            val composed =
+                listOf(
+                    wrapped(keywords, "allOf"),
+                    wrapped(keywords, "oneOf"),
+                    wrapped(keywords, "anyOf", listOf(json(SchemaMutations.nullOnly(version)))),
+                )
+            val documents = listOf(richSchemas(version)) + composed + entangled
+
+            val unresolved = documents.flatMap { outcomes(document(version, direction, it), SchemaMutations.all(version)).unresolved() }
+
+            assertEquals(emptyList(), unresolved)
         }
 
     @TestFactory
@@ -550,6 +603,35 @@ class OpenApiMutationTest {
                 assertEquals(notCompared.sorted(), classes[ChangeSeverity.NOT_COMPARED].orEmpty().distinct().sorted())
                 val passed = (classes[ChangeSeverity.COMPATIBLE].orEmpty() + classes[null].orEmpty()).toSet()
                 assertEquals(compatible.sorted(), passed.sorted(), "passed: ${passed - compatible}, not: ${compatible - passed}")
+            }
+        }
+
+    @TestFactory
+    fun `every change outside of schemas is reported where one of the documents has it`(): List<DynamicTest> =
+        listOf("3.0", "3.1").map { version ->
+            dynamicTest("of OpenAPI $version") {
+                val contract = json(golden("contract-serializable", version))
+                val fetch = listOf("paths", "/items/{id}", "get")
+                val fillers = List(9) { json("""{"name":"filler$it","in":"query"}""") }
+                val moved = contract.edited(fetch + "parameters") { JsonArray(fillers + (it as JsonArray)) }
+                val changes =
+                    elementChanges(contract) +
+                        contractPlaces(contract).flatMap { (kind, path) ->
+                            memberChanges(kind, contract.at(path) as JsonObject)
+                                .filter { it.keyword !in setOf("in", "name") || kind != "parameter" }
+                                .map { it.name to changed(contract, path, listOf(it)) }
+                        }
+
+                val unresolved =
+                    changes
+                        .filter { (name, _) -> name !in judgedElsewhere }
+                        .flatMap { (name, current) ->
+                            listOf(contract, moved).flatMap { baseline ->
+                                ReportedPointers.unresolved(baseline, current, compared(baseline, current)).map { "$name: $it" }
+                            }
+                        }
+
+                assertEquals(emptyList(), unresolved)
             }
         }
 

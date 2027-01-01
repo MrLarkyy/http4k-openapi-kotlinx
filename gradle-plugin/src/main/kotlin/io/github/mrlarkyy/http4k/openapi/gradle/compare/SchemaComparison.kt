@@ -23,29 +23,32 @@ internal class SchemaComparison(
     private val queue = ArrayDeque<Pair<Refs, Verdict>>()
     private val verdicts = HashMap<Refs, Verdict>()
     private val changes = ArrayList<Change>()
+    private val harmless = HashSet<Target>()
+    private val harmful = HashSet<Target>()
     private var comparisons = 0
 
-    /** The changes between two schemas and everything they refer to. */
+    /**
+     * The changes between two schemas and everything they refer to. The current one is at [pointer], the other one at
+     * [baselinePointer].
+     */
     fun compare(
         baseline: JsonElement?,
         current: JsonElement?,
         direction: Direction,
         pointer: String,
+        baselinePointer: String = pointer,
     ): SchemaChanges {
         changes.clear()
         val verdict = Verdict()
-        Comparison(verdict, direction, pointer)
+        Comparison(verdict, direction, baselinePointer, pointer)
             .compare(SchemaShape.of(baseline, before.dialect), SchemaShape.of(current, after.dialect))
         while (queue.isNotEmpty()) {
             val (refs, own) = queue.removeFirst()
-            Comparison(own, refs.direction, place(refs.current), strict = refs.strict)
+            Comparison(own, refs.direction, SchemaPlace.of(refs.baseline), SchemaPlace.of(refs.current), strict = refs.strict)
                 .compare(before.resolve(refs.baseline), after.resolve(refs.current))
         }
         return SchemaChanges(changes.toList(), verdict.breaks)
     }
-
-    /** The pointer to what [ref] refers to; its `#` keeps what is appended apart from the path of a URI. */
-    private fun place(ref: String): String = if ('#' in ref) ref else "$ref#"
 
     /** Has the schemas at [refs] compared, unless they were before, and makes their verdict count for the [referrer]. */
     private fun enqueue(
@@ -89,7 +92,7 @@ internal class SchemaComparison(
         while (true) {
             val link = joined.ref?.takeIf(resolver::isLocal) ?: break
             if (!seen.add(link)) resolver.fail(link, "leads back to itself")
-            joined = joined.over(resolver.resolve(link))
+            joined = joined.over(resolver.resolve(link), link)
         }
         val rule = nulls.of(shape)
         return joined.copy(
@@ -106,34 +109,58 @@ internal class SchemaComparison(
     )
 
     /**
-     * One place in the documents; [open] holds the references expanded on the way to it from one side only. [strict]
-     * marks a place in or below a schema that the comparison does not model, where no change is known to be harmless.
+     * What a member of an `allOf` that only one side has refers to by [ref], and what decides whether leaving it out or
+     * adding it breaks a client: what the reference says of [null][NullAcceptance], the [direction], which is that of the
+     * requests when it was removed and that of the responses when it was added, and whether the place is [strict].
+     */
+    private data class Target(
+        val ref: String,
+        val rule: NullAcceptance.Rule,
+        val direction: Direction,
+        val strict: Boolean,
+    )
+
+    /** Tells only whether a member of an `allOf` breaks a client. It looks at each target once, in the order of [seen]. */
+    private class Judgement {
+        val seen = LinkedHashSet<Target>()
+    }
+
+    /**
+     * One place in the documents, [was] in the baseline and [now] in the current one; [open] holds the references expanded
+     * on the way to it from one side only. [strict] marks a place in or below a schema that the comparison does not model,
+     * where no change is known to be harmless. The changes that are found for a [judgement] are not reported.
      */
     private inner class Comparison(
         private val verdict: Verdict,
         private val direction: Direction,
-        private val pointer: String,
+        private val was: String,
+        private val now: String,
         private val depth: Int = 0,
         private val open: Set<String> = emptySet(),
         private val strict: Boolean = false,
+        private val judgement: Judgement? = null,
     ) {
         fun compare(
             old: SchemaShape,
             new: SchemaShape,
-        ) = aligned(old.alongside(new), new.alongside(old))
+        ) {
+            if (judgement != null && verdict.breaks) return
+            aligned(old.alongside(new), new.alongside(old))
+        }
 
         private fun aligned(
             old: SchemaShape,
             new: SchemaShape,
         ) {
             if (!strict && isEntangled(old, new)) {
-                Comparison(verdict, direction, pointer, depth, open, strict = true).compare(old, new)
+                Comparison(verdict, direction, was, now, depth, open, strict = true, judgement).compare(old, new)
                 return
             }
             if (++comparisons > MAX_COMPARISONS) {
                 fail("they need more than $MAX_COMPARISONS schema comparisons")
             }
-            if (depth > MAX_DEPTH) fail("a schema is nested more than $MAX_DEPTH levels deep at $pointer")
+            if (depth > MAX_DEPTH) fail("a schema is nested more than $MAX_DEPTH levels deep at $now")
+            val at = SchemaPlaces(SchemaPlace(was, old), SchemaPlace(now, new))
             val oldRef = old.ref
             val newRef = new.ref
             val oldExternal = isExternal(oldRef, before)
@@ -143,16 +170,21 @@ internal class SchemaComparison(
                     // The same URI can name a schema in only one of the documents.
                     if (oldExternal && newExternal && oldRef == newRef) {
                         nullability(old, new)
-                        keywords(old, new)
+                        keywords(old, new, at)
                     } else {
-                        changedReference()
+                        changedReference(if (newRef != null) at.now.inner else at.was.inner)
                     }
                 }
 
                 oldRef != null && newRef != null -> {
                     enqueue(Refs(oldRef, newRef, direction, strict), verdict)
                     nullability(old, new)
-                    keywords(old, new)
+                    keywords(old, new, at)
+                }
+
+                (oldRef != null && isJudged(oldRef, old, new, nullBefore)) ||
+                    (newRef != null && isJudged(newRef, new, old, nullAfter)) -> {
+                    return
                 }
 
                 oldRef != null -> {
@@ -167,9 +199,50 @@ internal class SchemaComparison(
 
                 else -> {
                     nullability(old, new)
-                    keywords(old, new)
+                    keywords(old, new, at)
                 }
             }
+        }
+
+        /**
+         * Whether an `allOf` member that only [old] or only [new] is, the other one accepting everything, does more than
+         * restrict values, so that the change breaks a client although it accepts more in a request or less in a
+         * response. It is compared as what stands in its place is, so it counts like its keywords would beside the `allOf`.
+         */
+        private fun isHarmful(
+            old: SchemaShape,
+            new: SchemaShape,
+        ): Boolean {
+            // Any change is breaking there, so nothing depends on this one.
+            if (strict) return false
+            if (judgement != null) {
+                Comparison(verdict, direction, was, now, depth + 1, open, judgement = judgement).compare(old, new)
+                return verdict.breaks
+            }
+            val own = Verdict()
+            val looking = Judgement()
+            val reported = changes.size
+            Comparison(own, direction, was, now, depth + 1, judgement = looking).compare(old, new)
+            changes.subList(reported, changes.size).clear()
+            if (!own.breaks) {
+                harmless.addAll(looking.seen)
+            } else if (old.isBareReference || new.isBareReference) {
+                looking.seen.firstOrNull()?.let(harmful::add)
+            }
+            return own.breaks
+        }
+
+        /** Whether the target of [ref], which [shape] is and the [inline] other side lacks, needs no other look. */
+        private fun isJudged(
+            ref: String,
+            shape: SchemaShape,
+            inline: SchemaShape,
+            nulls: NullAcceptance,
+        ): Boolean {
+            if (judgement == null || inline != SchemaShape.ANY || !shape.isBareReference) return false
+            val target = Target(ref, nulls.of(shape), direction, strict)
+            if (target in harmful) verdict.broken()
+            return target in harmful || target in harmless || !judgement.seen.add(target)
         }
 
         /** Whether a change of one keyword can mean something else than it does by itself. */
@@ -185,7 +258,7 @@ internal class SchemaComparison(
             resolver: RefResolver,
         ): Boolean = ref != null && !resolver.isLocal(ref)
 
-        private fun changedReference() = breaking(pointer, "the reference changed and cannot be classified")
+        private fun changedReference(at: String) = breaking(at, "the reference changed and cannot be classified")
 
         /**
          * Whether [ref], which only one side has, would be expanded for ever: the [inline] other side has nothing left to
@@ -203,7 +276,7 @@ internal class SchemaComparison(
         ): Comparison {
             // While the inline side still says something it bounds the expansion itself, and every level counts.
             val expanded = if (inline == SchemaShape.ANY) open + ref else open
-            return Comparison(verdict, direction, pointer, depth + 1, expanded, strict)
+            return Comparison(verdict, direction, was, now, depth + 1, expanded, strict, judgement)
         }
 
         private fun nullability(
@@ -211,19 +284,19 @@ internal class SchemaComparison(
             new: SchemaShape,
         ) {
             if (old.never || new.never) return
-            val was = nullBefore.of(old)
-            val now = nullAfter.of(new)
-            if (was == now && was == NullAcceptance.Rule.UNREAD) {
-                if (!saysSameOfNull(old, new)) breaking(pointer, "what is said of null changed and cannot be classified")
-            } else if (was.level == now.level) {
+            val before = nullBefore.of(old)
+            val after = nullAfter.of(new)
+            if (before == after && before == NullAcceptance.Rule.UNREAD) {
+                if (!saysSameOfNull(old, new)) breaking(now, "what is said of null changed and cannot be classified")
+            } else if (before.level == after.level) {
                 if (old.values != null && !old.written.unlistedNull && new.written.unlistedNull) {
-                    narrowing(pointer, "null is no longer listed in the enum")
+                    narrowing(now, "null is no longer listed in the enum")
                 }
-            } else if (isRepeated(was, now) || !(isUnrestricted(was, now) || saysSameOfNull(old, new))) {
-                if (now.level > was.level) {
-                    widening(pointer, "null is now allowed")
+            } else if (isRepeated(before, after) || !(isUnrestricted(before, after) || saysSameOfNull(old, new))) {
+                if (after.level > before.level) {
+                    widening(now, "null is now allowed")
                 } else {
-                    narrowing(pointer, "null is no longer allowed")
+                    narrowing(now, "null is no longer allowed")
                 }
             }
         }
@@ -256,56 +329,61 @@ internal class SchemaComparison(
         private fun keywords(
             old: SchemaShape,
             new: SchemaShape,
+            at: SchemaPlaces,
         ) {
             if (old.never || new.never) {
-                if (!new.never) widening(pointer, "values are now allowed")
-                if (!old.never) narrowing(pointer, "no value is allowed any more")
+                if (!new.never) widening(at.now.inner, "values are now allowed")
+                if (!old.never) narrowing(at.now.inner, "no value is allowed any more")
                 return
             }
             // A union on one side only leaves nothing to match the other side's keywords with.
             if ((old.oneOf == null) != (new.oneOf == null) || (old.anyOf == null) != (new.anyOf == null)) {
-                breaking(pointer, "'oneOf' or 'anyOf' changed and cannot be classified")
+                breaking(at.now.inner, "'oneOf' or 'anyOf' changed and cannot be classified")
                 return
             }
-            types(old.types, new.types)
-            format(old.format, new.format)
-            values(old.values, new.values)
-            bound(old.lower, new.lower, 1, "lower bound")
-            bound(old.upper, new.upper, -1, "upper bound")
-            counts(old, new)
-            properties(old, new)
-            child(old.items, new.items, "items", old.written.anyItems == new.written.anyItems)
+            types(old.types, new.types, at.keyword("type"))
+            format(old.format, new.format, at.keyword("format"))
+            values(old.values, new.values, at)
+            bound(old.lower, new.lower, 1, "lower bound", at)
+            bound(old.upper, new.upper, -1, "upper bound", at)
+            counts(old, new, at)
+            properties(old, new, at)
+            child(old.items, new.items, "items", old.written.anyItems == new.written.anyItems, at)
             child(
                 old.additionalProperties,
                 new.additionalProperties,
                 "additionalProperties",
                 old.written.anyProperties == new.written.anyProperties,
+                at,
             )
-            oneOf(old, new)
-            branches(old.anyOf.orEmpty(), new.anyOf.orEmpty(), "anyOf", ::narrowing, ::widening)
+            oneOf(old, new, at)
+            branches(old.anyOf.orEmpty(), new.anyOf.orEmpty(), "anyOf", at, ::narrowing, ::widening)
             branches(
                 old.allOf,
                 new.allOf,
                 "allOf",
+                at,
                 ::widening,
                 ::narrowing,
-                // Fewer rules, but a property that the client sends is not known any more.
-                removedBreaks = { partsBefore.mayDeclareProperties(old.allOf[it]) },
+                // Fewer or more rules, unless the member does something else than to restrict values.
+                removedBreaks = { direction == Direction.REQUEST && isHarmful(old.allOf[it], SchemaShape.ANY) },
+                addedBreaks = { direction == Direction.RESPONSE && isHarmful(SchemaShape.ANY, new.allOf[it]) },
                 pairsInline = true,
             )
-            discriminator(old.discriminator, new.discriminator)
-            other(old.other, new.other)
-            conflicts(old.conflicts, new.conflicts)
+            discriminator(old.discriminator, new.discriminator, at)
+            other(old.other, new.other, at)
+            conflicts(old.conflicts, new.conflicts, at)
         }
 
         private fun conflicts(
             old: Map<String, List<Any?>>,
             new: Map<String, List<Any?>>,
+            at: SchemaPlaces,
         ) {
             for (keyword in old.keys + new.keys) {
                 if (old[keyword] != new[keyword]) {
                     breaking(
-                        "$pointer/${escaped(keyword)}",
+                        at.keyword(keyword),
                         "'$keyword' next to a reference conflicts with its target and cannot be classified",
                     )
                 }
@@ -315,10 +393,10 @@ internal class SchemaComparison(
         private fun types(
             old: Set<String>?,
             new: Set<String>?,
+            at: String,
         ) {
             val narrowed = new != null && (old == null || !old.all { accepts(new, it) })
             val widened = old != null && (new == null || !new.all { accepts(old, it) })
-            val at = "$pointer/type"
             when {
                 narrowed && widened -> breaking(at, "the type changed from $old to $new")
                 narrowed -> narrowing(at, "the type was narrowed to $new")
@@ -334,9 +412,9 @@ internal class SchemaComparison(
         private fun format(
             old: String?,
             new: String?,
+            at: String,
         ) {
             if (old == new) return
-            val at = "$pointer/format"
             when {
                 old == null -> narrowing(at, "the format '$new' was added")
                 new == null -> widening(at, "the format '$old' was removed")
@@ -349,24 +427,26 @@ internal class SchemaComparison(
         private fun values(
             old: Set<String>?,
             new: Set<String>?,
+            at: SchemaPlaces,
         ) {
-            val at = "$pointer/enum"
             when {
                 old == null && new == null -> {
                     return
                 }
 
                 old == null -> {
-                    narrowing(at, "the value is now restricted to an enum")
+                    narrowing(at.keyword("enum"), "the value is now restricted to an enum")
                 }
 
                 new == null -> {
-                    widening(at, "the enum restriction was removed")
+                    widening(at.keyword("enum"), "the enum restriction was removed")
                 }
 
                 else -> {
-                    for (value in old) if (value !in new) breaking(at, "the enum value $value was removed")
-                    for (value in new) if (value !in old) widening(at, "the enum value $value was added")
+                    val removed = at.before("enum")
+                    val added = at.keyword("enum")
+                    for (value in old) if (value !in new) breaking(removed, "the enum value $value was removed")
+                    for (value in new) if (value !in old) widening(added, "the enum value $value was added")
                 }
             }
         }
@@ -376,13 +456,15 @@ internal class SchemaComparison(
             new: SchemaShape.Bound?,
             tighter: Int,
             name: String,
+            at: SchemaPlaces,
         ) {
             if (old == new) return
+            val holder = if (new == null) at.was.inner else at.now.inner
             val order = tightness(old, new, tighter)
             if (order > 0) {
-                narrowing(pointer, "the $name was tightened")
+                narrowing(holder, "the $name was tightened")
             } else if (order < 0) {
-                widening(pointer, "the $name was loosened")
+                widening(holder, "the $name was loosened")
             }
         }
 
@@ -401,6 +483,7 @@ internal class SchemaComparison(
         private fun counts(
             old: SchemaShape,
             new: SchemaShape,
+            at: SchemaPlaces,
         ) {
             for (keyword in old.counts.keys + new.counts.keys) {
                 val tighter = if (keyword.startsWith("min")) 1 else -1
@@ -409,6 +492,7 @@ internal class SchemaComparison(
                     new.counts[keyword]?.let { SchemaShape.Bound(it, false) },
                     tighter,
                     "'$keyword' limit",
+                    at,
                 )
             }
         }
@@ -416,41 +500,60 @@ internal class SchemaComparison(
         private fun properties(
             old: SchemaShape,
             new: SchemaShape,
+            at: SchemaPlaces,
         ) {
             val names = LinkedHashSet<String>(old.properties.keys)
             names.addAll(new.properties.keys)
             names.addAll(old.required)
             names.addAll(new.required)
             for (name in names) {
-                val at = "$pointer/properties/${escaped(name)}"
-                val was = old.properties[name]
-                val now = new.properties[name]
+                val before = old.properties[name]
+                val after = new.properties[name]
+                val oldPlace = at.was.property(name)
+                val newPlace = at.now.property(name)
                 val wasRequired = name in old.required
                 val isRequired = name in new.required
                 when {
-                    was != null && now == null -> {
-                        breaking(at, "the property was removed")
+                    before != null && oldPlace != null && after != null && newPlace != null -> {
+                        required(newPlace, "the property", wasRequired, isRequired)
+                        descend(oldPlace, newPlace).compare(before, after)
                     }
 
-                    was == null && now != null -> {
+                    oldPlace != null -> {
+                        breaking(oldPlace, "the property was removed")
+                    }
+
+                    after != null && newPlace != null -> {
                         val others = old.additionalProperties ?: SchemaShape.ANY.takeIf { old.written.anyProperties }
-                        declared(at, others, now, wasRequired, isRequired)
+                        declared(at.was.keyword("additionalProperties") ?: newPlace, newPlace, others, after, wasRequired, isRequired)
                     }
 
+                    // Only the list of required ones names it.
                     else -> {
-                        if (!wasRequired && isRequired) narrowing(at, "the property became required")
-                        if (wasRequired && !isRequired) widening(at, "the property became optional")
-                        if (was != null && now != null) descend(at).compare(was, now)
+                        val list = if (isRequired) at.keyword("required") else at.before("required")
+                        required(list, "the property '$name'", wasRequired, isRequired)
                     }
                 }
             }
         }
 
+        private fun required(
+            at: String,
+            subject: String,
+            wasRequired: Boolean,
+            isRequired: Boolean,
+        ) {
+            if (!wasRequired && isRequired) narrowing(at, "$subject became required")
+            if (wasRequired && !isRequired) widening(at, "$subject became optional")
+        }
+
         /**
-         * A property without a schema of its own had the one of `additionalProperties`, given here as [others]. Without
-         * that a client only knows of the property when it was required, and could then send or receive any value.
+         * A property without a schema of its own had the one of `additionalProperties`, given here as [others], which was
+         * at [othersAt]. Without that a client only knows of the property when it was required, and could then send or
+         * receive any value.
          */
         private fun declared(
+            othersAt: String,
             at: String,
             others: SchemaShape?,
             now: SchemaShape,
@@ -472,7 +575,7 @@ internal class SchemaComparison(
                 }
             }
             val was = others ?: SchemaShape.ANY.takeIf { wasRequired } ?: return
-            descend(at).compare(was, now)
+            descend(othersAt, at).compare(was, now)
         }
 
         private fun added(
@@ -484,6 +587,7 @@ internal class SchemaComparison(
         private fun oneOf(
             old: SchemaShape,
             new: SchemaShape,
+            at: SchemaPlaces,
         ) {
             val was = old.oneOf.orEmpty()
             val now = new.oneOf.orEmpty()
@@ -494,8 +598,9 @@ internal class SchemaComparison(
                 was,
                 now,
                 "oneOf",
-                removed = { at, message -> narrowing(at, message) },
-                added = { at, message -> widening(at, message) },
+                at,
+                removed = ::narrowing,
+                added = ::widening,
                 removedBreaks = { !removable.isApart(it) },
                 addedBreaks = { !addable.isApart(it) },
             )
@@ -506,13 +611,14 @@ internal class SchemaComparison(
             new: SchemaShape?,
             keyword: String,
             sameWhenAbsent: Boolean,
+            at: SchemaPlaces,
         ) {
             if (old == null && new == null) {
                 // To `unevaluatedProperties` and the like it is not the same whether nothing or `true` stands here.
-                if (strict && !sameWhenAbsent) breaking("$pointer/$keyword", "'$keyword' changed and cannot be classified")
+                if (strict && !sameWhenAbsent) breaking(at.keyword(keyword), "'$keyword' changed and cannot be classified")
                 return
             }
-            descend("$pointer/$keyword").compare(old ?: SchemaShape.ANY, new ?: SchemaShape.ANY)
+            descend(at.before(keyword), at.keyword(keyword)).compare(old ?: SchemaShape.ANY, new ?: SchemaShape.ANY)
         }
 
         /** [removedBreaks] and [addedBreaks] tell of a branch whether [removed] and [added] are too lenient for it. */
@@ -520,6 +626,7 @@ internal class SchemaComparison(
             old: List<SchemaShape>,
             new: List<SchemaShape>,
             keyword: String,
+            at: SchemaPlaces,
             removed: (String, String) -> Unit,
             added: (String, String) -> Unit,
             removedBreaks: (Int) -> Boolean = { false },
@@ -528,17 +635,17 @@ internal class SchemaComparison(
         ) {
             val matches = BranchMatches(old, new, pairsInline)
             matches.origins.forEachIndexed { index, origin ->
-                val at = "$pointer/$keyword/$index"
+                val place = at.now.branch(keyword, index)
                 if (origin != null) {
-                    descend(at).compare(old[origin], new[index])
+                    descend(at.was.branch(keyword, origin), place).compare(old[origin], new[index])
                 } else {
                     val report: (String, String) -> Unit = if (addedBreaks(index)) ::breaking else added
-                    report(at, "a '$keyword' branch was added")
+                    report(place, "a '$keyword' branch was added")
                 }
             }
             for (index in matches.removed) {
                 val report: (String, String) -> Unit = if (removedBreaks(index)) ::breaking else removed
-                report("$pointer/$keyword/$index", "a '$keyword' branch was removed")
+                report(at.was.branch(keyword, index), "a '$keyword' branch was removed")
             }
         }
 
@@ -546,40 +653,42 @@ internal class SchemaComparison(
         private fun discriminator(
             old: JsonObject?,
             new: JsonObject?,
+            at: SchemaPlaces,
         ) {
             if (old == new) return
-            val at = "$pointer/discriminator"
             val oldMapping = old?.get("mapping") as? JsonObject
             val newMapping = new?.get("mapping") as? JsonObject
             val others = (old.orEmpty().keys + new.orEmpty().keys).filterNot { it == "mapping" || it.startsWith("x-") }
             if (oldMapping == null || newMapping == null || others.any { old[it] != new[it] }) {
-                breaking(at, "the discriminator changed and cannot be classified")
+                breaking(at.keyword("discriminator"), "the discriminator changed and cannot be classified")
                 return
             }
+            val oldPlace = "${at.before("discriminator")}/mapping"
+            val newPlace = "${at.keyword("discriminator")}/mapping"
             for ((name, target) in oldMapping) {
-                val mapped = "$at/mapping/${escaped(name)}"
-                val now = newMapping[name]
-                if (now == null) {
-                    narrowing(mapped, "the discriminator value was removed")
-                } else if (now != target) {
-                    breaking(mapped, "the discriminator value refers to another schema")
+                val mapped = newMapping[name]
+                if (mapped == null) {
+                    narrowing("$oldPlace/${SchemaPlace.escaped(name)}", "the discriminator value was removed")
+                } else if (mapped != target) {
+                    breaking("$newPlace/${SchemaPlace.escaped(name)}", "the discriminator value refers to another schema")
                 }
             }
             for (name in newMapping.keys) {
-                if (name !in oldMapping) widening("$at/mapping/${escaped(name)}", "a discriminator value was added")
+                if (name !in oldMapping) widening("$newPlace/${SchemaPlace.escaped(name)}", "a discriminator value was added")
             }
         }
 
         private fun other(
             old: Map<String, JsonElement>,
             new: Map<String, JsonElement>,
+            at: SchemaPlaces,
         ) {
             for (keyword in old.keys + new.keys) {
                 val value = old[keyword]
                 if (value != new[keyword]) {
-                    breaking("$pointer/${escaped(keyword)}", "'$keyword' changed and cannot be classified")
+                    breaking(at.keyword(keyword), "'$keyword' changed and cannot be classified")
                 } else if (value != null && DocumentMember.OBJECT.holds(keyword)) {
-                    referenced(value, DocumentMember.OBJECT.member(keyword))
+                    referenced(value, DocumentMember.OBJECT.member(keyword), at)
                 }
             }
         }
@@ -588,23 +697,27 @@ internal class SchemaComparison(
         private fun referenced(
             value: JsonElement,
             holder: DocumentMember,
+            at: SchemaPlaces,
         ) {
-            if (value is JsonArray) value.forEach { referenced(it, holder.element()) }
+            if (value is JsonArray) value.forEach { referenced(it, holder.element(), at) }
             if (value !is JsonObject) return
             for ((name, child) in value) {
                 if (!holder.holds(name)) continue
                 val ref = (child as? JsonPrimitive)?.takeIf { name == "\$ref" && it.isString }?.content
                 if (ref == null) {
-                    referenced(child, holder.member(name))
+                    referenced(child, holder.member(name), at)
                 } else if (before.isLocal(ref) != after.isLocal(ref)) {
-                    changedReference()
+                    changedReference(at.now.inner)
                 } else if (before.isLocal(ref)) {
                     enqueue(Refs(ref, ref, direction, strict = true), verdict)
                 }
             }
         }
 
-        private fun descend(at: String): Comparison = Comparison(verdict, direction, at, depth + 1, open, strict)
+        private fun descend(
+            was: String,
+            now: String,
+        ): Comparison = Comparison(verdict, direction, was, now, depth + 1, open, strict, judgement)
 
         /** Fewer values are accepted than before: a client may now send one that is rejected. */
         private fun narrowing(
@@ -644,7 +757,5 @@ internal class SchemaComparison(
         private const val ENTANGLED =
             "cannot be classified, as another keyword of a schema around it can apply to the same values"
         private val WIDER_FORMAT = mapOf("int32" to "int64", "float" to "double")
-
-        private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
     }
 }

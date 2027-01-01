@@ -244,20 +244,31 @@ internal class OperationComparison(
         requiredness(
             before.flag(old.node, "required", old.pointer) == true,
             after.flag(new.node, "required", pointer) == true,
-            "$pointer/required",
+            member(old, new, "required"),
         )
-        if (style(before, old) != style(after, new)) collector.breaking("$pointer/style", "serialization style changed")
-        if (explode(before, old) != explode(after, new)) collector.breaking("$pointer/explode", "explode changed")
+        if (style(before, old) != style(after, new)) collector.breaking(member(old, new, "style"), "serialization style changed")
+        if (explode(before, old) != explode(after, new)) {
+            // Written in neither document it follows from the style.
+            val keyword = if ("explode" in old.node || "explode" in new.node) "explode" else "style"
+            collector.breaking(member(old, new, keyword), "explode changed")
+        }
         allowance(old, new, "allowEmptyValue", "an empty value is")
         allowance(old, new, "allowReserved", "unencoded reserved characters are")
-        collector.otherMembers(old.node, new.node, PARAMETER_MEMBERS, pointer)
+        collector.otherMembers(old.node, new.node, PARAMETER_MEMBERS, pointer, old.pointer)
         if (("content" in old.node) != ("content" in new.node)) {
             collector.breaking(pointer, "changed between 'schema' and 'content'")
             return
         }
-        schema(old.node, new.node, "schema", Direction.REQUEST, pointer)
-        content(old.node, new.node, Direction.REQUEST, pointer)
+        schema(old.node, new.node, "schema", Direction.REQUEST, pointer, old.pointer)
+        content(old.node, new.node, Direction.REQUEST, pointer, old.pointer)
     }
+
+    /** Where the [keyword] of a parameter is, or where it was; the two documents can list it at different places. */
+    private fun member(
+        old: Parameter,
+        new: Parameter,
+        keyword: String,
+    ): String = "${if (keyword in new.node) new.pointer else old.pointer}/$keyword"
 
     private fun allowance(
         old: Parameter,
@@ -267,8 +278,8 @@ internal class OperationComparison(
     ) {
         val was = before.flag(old.node, keyword, old.pointer) == true
         val now = after.flag(new.node, keyword, new.pointer) == true
-        if (was && !now) collector.breaking("${new.pointer}/$keyword", "$subject no longer allowed")
-        if (now && !was) collector.compatible("${new.pointer}/$keyword", "$subject now allowed")
+        if (was && !now) collector.breaking(member(old, new, keyword), "$subject no longer allowed")
+        if (now && !was) collector.compatible(member(old, new, keyword), "$subject now allowed")
     }
 
     private fun style(
@@ -398,15 +409,17 @@ internal class OperationComparison(
         newHolder: JsonObject,
         direction: Direction,
         pointer: String,
+        baselinePointer: String = pointer,
     ) {
         val old = before.child(oldHolder, "content", pointer)
         val new = after.child(newHolder, "content", pointer)
         for (type in (old.keys + new.keys).sorted()) {
             val at = "$pointer/content/${escaped(type)}"
+            val baselineAt = "$baselinePointer/content/${escaped(type)}"
             val oldMedia = old[type]
             val newMedia = new[type]
             if (newMedia == null) {
-                collector.breaking(at, "media type removed")
+                collector.breaking(baselineAt, "media type removed")
             } else if (oldMedia == null) {
                 // The most specific entry of the baseline that covered it: without its parameters, else a range.
                 val wider = listOf(type.substringBefore(';').trim(), "${type.substringBefore('/')}/*", "*/*")
@@ -419,7 +432,7 @@ internal class OperationComparison(
                 if (!breaks) collector.compatible(at, "media type added")
             } else {
                 val (was, now) = collector.dereferenced(oldMedia, newMedia, at)
-                mediaType(was, now, direction, at)
+                mediaType(was, now, direction, at, baselineAt)
             }
         }
     }
@@ -429,19 +442,21 @@ internal class OperationComparison(
         new: JsonObject,
         direction: Direction,
         pointer: String,
+        baselinePointer: String = pointer,
     ) {
         if (external(old, new, pointer)) return
-        schema(old, new, "schema", direction, pointer)
+        schema(old, new, "schema", direction, pointer, baselinePointer)
         // OpenAPI 3.2: the schema of each item of a sequential media type.
-        schema(old, new, "itemSchema", direction, pointer)
+        schema(old, new, "itemSchema", direction, pointer, baselinePointer)
         for (keyword in ENCODINGS) {
+            val at = "${if (keyword in new) pointer else baselinePointer}/$keyword"
             if (old[keyword] != new[keyword]) {
-                collector.breaking("$pointer/$keyword", "'$keyword' changed and cannot be classified")
+                collector.breaking(at, "'$keyword' changed and cannot be classified")
             } else {
-                collector.uncompared(old[keyword], new[keyword], "$pointer/$keyword", ChangeSeverity.BREAKING)
+                collector.uncompared(old[keyword], new[keyword], at, ChangeSeverity.BREAKING)
             }
         }
-        collector.otherMembers(old, new, MEDIA_TYPE_MEMBERS, pointer)
+        collector.otherMembers(old, new, MEDIA_TYPE_MEMBERS, pointer, baselinePointer)
     }
 
     private fun schema(
@@ -450,9 +465,10 @@ internal class OperationComparison(
         keyword: String,
         direction: Direction,
         pointer: String,
+        baselinePointer: String,
     ) {
         if (keyword !in old && keyword !in new) return
-        collector.add(schemas.compare(old[keyword], new[keyword], direction, "$pointer/$keyword"))
+        collector.add(schemas.compare(old[keyword], new[keyword], direction, "$pointer/$keyword", "$baselinePointer/$keyword"))
     }
 
     /** A part that another document defines is never opened, so any difference around it counts as breaking. */

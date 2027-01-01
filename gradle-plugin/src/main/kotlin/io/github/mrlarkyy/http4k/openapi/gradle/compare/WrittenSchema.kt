@@ -25,7 +25,34 @@ internal data class WrittenSchema(
     val anyProperties: Boolean = false,
     /** The `allOf` of one member that the schema stands for; `null` when it was not written as one. */
     val onlyMemberOf: SchemaShape? = null,
+    /** Whether the schema has no `allOf` and is itself the only member of the one that the shape has. */
+    val isOnlyMember: Boolean = false,
+    /** The JSON pointer from the schema to the only branch that it stands for, such as `/anyOf/0`; empty for none. */
+    val way: String = "",
+    /** For each branch of the `oneOf` in the shape the index that it is written at. */
+    val oneOfAt: List<Int> = emptyList(),
+    /** For each branch of the `anyOf` in the shape the index that it is written at. */
+    val anyOfAt: List<Int> = emptyList(),
+    /** Whether the values are written as a `const` and not as an `enum`. */
+    val isConstant: Boolean = false,
+    /** Whether something else than an object or a boolean is written, which the shape keeps as a keyword. */
+    val isNoSchema: Boolean = false,
+    /** The schemas that were joined into this one, the outermost first; empty when all it says is written at one place. */
+    val parts: List<Part> = emptyList(),
 ) {
+    /** One of several schemas joined into one: the target of [ref], or without that the schema the first one is beside. */
+    class Part(
+        val shape: SchemaShape,
+        val ref: String?,
+    )
+
+    /** This schema when what it was written as is at [outer] in the one that stands for it. */
+    fun within(outer: String): WrittenSchema =
+        copy(
+            way = outer + way,
+            onlyMemberOf = onlyMemberOf?.let { it.copy(written = it.written.copy(way = outer + it.written.way)) },
+        )
+
     /**
      * This schema as the only other branch of a union with null: of an `anyOf` when [orNull], of a `oneOf` around that
      * or alone when [eitherNull]. A `oneOf` of null and a `oneOf` of null accepts null exactly when the schema inside

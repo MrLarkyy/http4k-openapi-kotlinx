@@ -138,16 +138,21 @@ internal class ChangeCollector(
         }
     }
 
-    /** [uncompared] for every member of two objects that is not in [handled] and is no extension. */
+    /**
+     * [uncompared] for every member of two objects that is not in [handled] and is no extension. The [new] one is at
+     * [pointer], the [old] one at [baselinePointer].
+     */
     fun otherMembers(
         old: JsonObject,
         new: JsonObject,
         handled: Set<String>,
         pointer: String,
+        baselinePointer: String = pointer,
     ) {
         for (name in (old.keys + new.keys).sorted()) {
             if (name in handled || name.startsWith("x-")) continue
-            uncompared(old[name], new[name], "$pointer/${name.replace("~", "~0").replace("/", "~1")}")
+            val holder = if (name in new) pointer else baselinePointer
+            uncompared(old[name], new[name], "$holder/${name.replace("~", "~0").replace("/", "~1")}")
         }
     }
 

@@ -93,7 +93,7 @@ class OpenApiComparisonTest {
                 "another style",
                 parameter(query),
                 parameter("""$query,"style":"spaceDelimited""""),
-                listOf("B $at/parameters/0/explode", "B $at/parameters/0/style"),
+                listOf("B $at/parameters/0/style", "B $at/parameters/0/style"),
             ),
             Row(
                 "a parameter moved to the path",
@@ -803,10 +803,10 @@ class OpenApiComparisonTest {
                 body(json("""{"anyOf":[{"prefixItems":[{"description":"a"}]},{"type":"null"}]}""")),
                 body(json("""{"anyOf":[{"prefixItems":[{"description":"b"}]},{"type":"null"}]}""")),
                 listOf(
-                    "Breaking (1)",
-                    "$requested/prefixItems: 'prefixItems' changed and cannot be classified",
-                    "Not compared (1)",
-                    "$requested/anyOf/0/prefixItems/0/description: $unjudged",
+                    "Breaking (2)",
+                    "$requested/anyOf/0/prefixItems: 'prefixItems' changed and cannot be classified",
+                    "$requested/anyOf/0/prefixItems/0/description: part of the change at $requested/anyOf/0/prefixItems",
+                    "Not compared (0)",
                     "Compatible (0)",
                 ),
             ),
@@ -853,11 +853,10 @@ class OpenApiComparisonTest {
                 item("x-schemas", """"x-schemas":{"I":{"const":"b"}}"""),
                 listOf(
                     "Breaking (1)",
-                    """#/x-schemas/I/enum: the enum value "a" was removed""",
-                    "Not compared (1)",
-                    "/x-schemas/I/const: $unjudged",
+                    """#/x-schemas/I/const: the enum value "a" was removed""",
+                    "Not compared (0)",
                     "Compatible (1)",
-                    """#/x-schemas/I/enum: the enum value "b" was added""",
+                    """#/x-schemas/I/const: the enum value "b" was added""",
                 ),
             ),
             Row(
