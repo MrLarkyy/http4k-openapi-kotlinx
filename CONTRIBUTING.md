@@ -19,13 +19,14 @@ Formatting is enforced by ktlint (`ktlint_official`). Run `./gradlew ktlintForma
 
 All versions live in `gradle/libs.versions.toml`. Raising a `-lowest` entry is a breaking change for
 consumers and needs a changelog entry. Library code may only use http4k and kotlinx.serialization API that is
-present across the whole supported range; `Http4kLinkageTest` fails for a member that is missing or inaccessible.
-It scans the main classes of `http4k`; the check lives in the unpublished `linkage-check` module.
+present across the whole supported range; `Http4kLinkageTest` and `FiltersLinkageTest` fail for a member that is
+missing or inaccessible. They scan the main classes of `http4k` and, for http4k members, of `filters`; the check lives
+in the unpublished `linkage-check` module.
 
 ## Public API
 
-The Kotlin Gradle plugin ABI validation guards the public API of `http4k`; its dump lives in
-`http4k/api`. `apiCheck` (alias of `checkKotlinAbi`) must stay green and runs as part of `check`. Run
+The Kotlin Gradle plugin ABI validation guards the public API of `http4k`, `filters` and `gradle-plugin`; the dumps
+live in `<module>/api`. `apiCheck` (alias of `checkKotlinAbi`) must stay green and runs as part of `check`. Run
 `./gradlew apiDump` (alias of `updateKotlinAbi`) only for a deliberate API change and commit the updated dump
 together with a changelog entry.
 

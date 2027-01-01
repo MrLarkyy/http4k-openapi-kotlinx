@@ -1,9 +1,8 @@
 # Releasing
 
-A release publishes `http4k-openapi-kotlinx` (module `http4k`) to Maven Central, and nothing else.
-`http4k-api-extras` (module `filters`) joins once its publishing is enabled, and `linkage-check` is never published.
-The steps use `0.1.0` as the version and a Unix shell (Git Bash on Windows) with `gpg` and the `jar` tool of JDK 21 on
-the path.
+A release publishes `http4k-openapi-kotlinx` (module `http4k`) and `http4k-api-extras` (module `filters`) to Maven
+Central, and nothing else. `linkage-check` is never published. The steps use `0.1.0` as the version and a Unix shell
+(Git Bash on Windows) with `gpg` and the `jar` tool of JDK 21 on the path.
 
 ## Prerequisites
 
@@ -17,9 +16,9 @@ the path.
    release, afterwards the version of the last `v*` tag. Find these places with
    `git grep -nF <previous version> -- README.md samples release-check` and set them to `0.1.0` too. For the first
    release, also remove from the README that no artifact is on Maven Central and the paragraph about
-   `publishToMavenLocal`.
+   `publishToMavenLocal`, also the sentence under Filters that points to it.
 2. In the same pull request, turn Unreleased in `CHANGELOG.md` into `## [0.1.0] - <date of publishing>` and add a new
-   Unreleased section above it. Entries about modules that are not published (`filters` and the Gradle plugin, marked
+   Unreleased section above it. Entries about modules that are not published (the Gradle plugin, marked
    "not published yet") stay in the new Unreleased section. Update the links at the end:
 
    ```markdown
@@ -27,8 +26,9 @@ the path.
    [0.1.0]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/releases/tag/v0.1.0
    ```
 
-3. Check the API baseline: `./gradlew apiCheck` must be green. The files in `http4k/api` of the tagged commit
-   are the baseline of this version. For later releases, choose the version from `git diff v<previous> -- http4k/api`.
+3. Check the API baseline: `./gradlew apiCheck` must be green. The files in `http4k/api` and `filters/api` of the
+   tagged commit are the baseline of this version. For later releases, choose the version from
+   `git diff v<previous> -- http4k/api filters/api`.
 4. Merge the pull request. Build the merged commit from a clean checkout:
 
    ```bash
@@ -43,13 +43,14 @@ the path.
    read -rs SIGNING_PASSWORD && export SIGNING_PASSWORD
    ```
 
-6. Publish the library to `build/release-repository`. Name the module, so that no other module is published;
+6. Publish the libraries to `build/release-repository`. Name their modules, so that no other module is published;
    `--no-daemon` keeps the key out of a Gradle process that outlives the command:
 
    ```bash
    rm -rf build/release-repository
    ./gradlew --no-daemon --no-configuration-cache \
-       :http4k:publishAllPublicationsToReleaseRepository
+       :http4k:publishAllPublicationsToReleaseRepository \
+       :filters:publishAllPublicationsToReleaseRepository
    unset SIGNING_KEY SIGNING_PASSWORD
    ```
 

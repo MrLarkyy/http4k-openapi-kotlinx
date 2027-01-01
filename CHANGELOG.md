@@ -11,19 +11,20 @@ and Security. Entries are written for users of the library and name every breaki
 
 ### Added
 
-- Module `filters` (artifact `http4k-api-extras`) for http4k server filters, independent of the OpenAPI modules; not
-  published yet.
-- In `filters` (not published yet): RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
+- Module `filters`, published as `io.github.mrlarkyy:http4k-api-extras`, for http4k server and client filters, independent of the
+  OpenAPI modules.
+- In `filters`: RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
   `application/problem+json` without internal messages (lens failures on the request into 400 or 415 naming the parameter), with
   custom `ProblemMapper`s and an `onUnhandled` hook; `ProblemErrorResponseRenderer` renders the errors and unknown
   paths of an http4k contract the same way.
-- In `filters` (not published yet): `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
+- In `filters`: `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
   and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
-  details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
+  details. A failed request, by default also one answered with 5xx, 408, 425 or 429, frees its key, so a retry runs it
+  again. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
   bytes.
-- In `filters` (not published yet): `RequestIdPropagation` keeps the valid `X-Request-Id` of an incoming request or
+- In `filters`: `RequestIdPropagation` keeps the valid `X-Request-Id` of an incoming request or
   generates one, echoes it in the response and, with its client filter, forwards it on outgoing requests.
-- In `filters` (not published yet): `ConditionalRequestFilter` answers `If-None-Match` and `If-Match` preconditions
+- In `filters`: `ConditionalRequestFilter` answers `If-None-Match` and `If-Match` preconditions
   (RFC 9110) with 304 or 412; a write with a precondition that does not hold does not reach the handler.
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
 - `http4k-openapi-kotlinx` comes with a sources jar and a Javadoc jar. The Javadoc jar holds the README; the KDoc is
