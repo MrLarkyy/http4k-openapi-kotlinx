@@ -25,6 +25,8 @@ services:
         condition: service_healthy
       lgtm:
         condition: service_healthy
+    # The image gives the heap three quarters of this.
+    mem_limit: 1g
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
