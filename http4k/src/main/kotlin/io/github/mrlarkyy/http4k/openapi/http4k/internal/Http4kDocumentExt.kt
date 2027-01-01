@@ -4,21 +4,29 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import org.http4k.contract.openapi.v3.ApiPath
+import org.http4k.contract.openapi.v3.BodyContent
 
 private const val DESCRIPTION = "description"
 
 private val OPERATIONS = setOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
 
 /**
- * This document, as http4k assembled it, without what makes it invalid: `description` members without a value and empty
- * `required` lists in schemas, which http4k 6.0.0.0 writes, and the `oneOf` of several examples of one body, which the
- * examples themselves can fail. Only the places where http4k puts them are visited, so examples and extensions stay as
- * they are.
+ * This document, as http4k assembled it from [paths] and [webhooks], without what makes it invalid: `description`
+ * members without a value and empty `required` lists in schemas, which http4k 6.0.0.0 writes, and the `oneOf` of several
+ * examples of one body, which the examples themselves can fail. Only the places where http4k puts them are visited, so
+ * examples and extensions stay as they are.
+ *
+ * The JSON of a body does not tell whether its `oneOf` joins several examples or is the schema of its only one, so that
+ * is read from [paths] and [webhooks], which have the same keys as the document.
  */
-internal fun JsonObject.repaired(): JsonObject =
+internal fun JsonObject.repaired(
+    paths: Map<String, Map<String, ApiPath<JsonElement>>>,
+    webhooks: Map<String, Map<String, ApiPath<JsonElement>>>,
+): JsonObject =
     updated("tags") { tags -> tags.eachElement { it.withoutNullDescription() } }
-        .updated("paths") { paths -> paths.eachValue { it.repairedPathItem() } }
-        .updated("webhooks") { webhooks -> webhooks.eachValue { it.repairedPathItem() } }
+        .updated("paths") { items -> items.eachEntry { path, item -> item.repairedPathItem(paths[path]) } }
+        .updated("webhooks") { items -> items.eachEntry { name, item -> item.repairedPathItem(webhooks[name]) } }
         .updated("components") { components ->
             (components as? JsonObject)?.updated("schemas") { schemas -> schemas.eachValue { it.withoutEmptyRequired() } }
                 ?: components
@@ -42,19 +50,23 @@ internal fun JsonElement.withoutEmptyRequired(): JsonElement {
         .updated("oneOf") { branches -> branches.eachElement { it.withoutEmptyRequired() } }
 }
 
-private fun JsonElement.repairedPathItem(): JsonElement {
+private fun JsonElement.repairedPathItem(operations: Map<String, ApiPath<JsonElement>>?): JsonElement {
     val item = withoutNullDescription() as? JsonObject ?: return this
-    return JsonObject(item.mapValues { (key, value) -> if (key in OPERATIONS) value.repairedOperation() else value })
+    return item.eachEntry { key, value -> if (key in OPERATIONS) value.repairedOperation(operations?.get(key)) else value }
 }
 
-private fun JsonElement.repairedOperation(): JsonElement {
+private fun JsonElement.repairedOperation(source: ApiPath<JsonElement>?): JsonElement {
     val operation = withoutNullDescription() as? JsonObject ?: return this
     return operation
         .updated("parameters") { parameters -> parameters.eachElement { it.repairedParameter() } }
-        .updated("requestBody") { it.repairedBody() }
-        .updated("responses") { responses -> responses.eachValue { it.repairedBody() } }
-        .updated("callbacks") { callbacks ->
-            callbacks.eachValue { callback -> callback.eachValue { it.repairedPathItem() } }
+        .updated("requestBody") { it.repairedBody((source as? ApiPath.WithBody)?.requestBody?.content) }
+        .updated("responses") { responses ->
+            responses.eachEntry { status, response -> response.repairedBody(source?.responses?.get(status)?.content) }
+        }.updated("callbacks") { callbacks ->
+            callbacks.eachEntry { name, callback ->
+                val items = source?.callbacks?.get(name)?.mapKeys { (uri, _) -> uri.toString() }
+                callback.eachEntry { uri, item -> item.repairedPathItem(items?.get(uri)) }
+            }
         }
 }
 
@@ -63,25 +75,23 @@ private fun JsonElement.repairedParameter(): JsonElement {
     return parameter.updated("schema") { it.withoutEmptyRequired() }
 }
 
-/** A request body or a response. */
-private fun JsonElement.repairedBody(): JsonElement {
+/** A request body or a response, whose media types http4k wrote from [contents]. */
+private fun JsonElement.repairedBody(contents: Map<String, BodyContent>?): JsonElement {
     val body = withoutNullDescription() as? JsonObject ?: return this
-    return body.updated("content") { content -> content.eachValue { it.repairedMediaType() } }
+    return body.updated("content") { content -> content.eachEntry { type, media -> media.repairedMediaType(contents?.get(type)) } }
 }
 
-private fun JsonElement.repairedMediaType(): JsonElement {
+private fun JsonElement.repairedMediaType(source: BodyContent?): JsonElement {
     val mediaType = this as? JsonObject ?: return this
-    return mediaType.updated("schema") { it.withoutExampleUnion().withoutNullPropertyDescriptions().withoutEmptyRequired() }
+    return mediaType.updated("schema") { schema ->
+        val joined = if (source is BodyContent.OneOfSchemaContent<*>) schema.withoutExampleUnion() else schema
+        joined.withoutNullPropertyDescriptions().withoutEmptyRequired()
+    }
 }
 
-/**
- * http4k joins the schemas of the examples of one body with `oneOf`, which a value matching two of them fails. A
- * `oneOf` with a `discriminator` has a second member and is not touched.
- */
+/** http4k joins the schemas of the examples of one body with `oneOf`, which a value matching two of them fails. */
 private fun JsonElement.withoutExampleUnion(): JsonElement {
-    val schema = this as? JsonObject ?: return this
-    val branches = schema["oneOf"] as? JsonArray
-    if (schema.size != 1 || branches == null) return this
+    val branches = (this as? JsonObject)?.get("oneOf") as? JsonArray ?: return this
     val distinct = branches.distinct()
     return distinct.singleOrNull() ?: JsonObject(mapOf("anyOf" to JsonArray(distinct)))
 }
@@ -104,8 +114,10 @@ private fun JsonObject.updated(
     return JsonObject(this + (key to update(value)))
 }
 
-private fun JsonElement.eachValue(update: (JsonElement) -> JsonElement): JsonElement =
-    if (this is JsonObject) JsonObject(mapValues { (_, value) -> update(value) }) else this
+private fun JsonElement.eachValue(update: (JsonElement) -> JsonElement): JsonElement = eachEntry { _, value -> update(value) }
+
+private fun JsonElement.eachEntry(update: (String, JsonElement) -> JsonElement): JsonElement =
+    if (this is JsonObject) JsonObject(mapValues { (key, value) -> update(key, value) }) else this
 
 private fun JsonElement.eachElement(update: (JsonElement) -> JsonElement): JsonElement =
     if (this is JsonArray) JsonArray(map(update)) else this

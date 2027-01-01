@@ -237,7 +237,8 @@ public class KotlinxApiRenderer
          */
         override fun api(api: Api<JsonElement>): JsonElement {
             val assembled = openApi3.api(api)
-            return inForm((assembled as? JsonObject)?.repaired() ?: assembled, SchemaForm.of(api.openapi))
+            val repaired = (assembled as? JsonObject)?.repaired(api.paths, api.webhooks.orEmpty()) ?: assembled
+            return inForm(repaired, SchemaForm.of(api.openapi))
         }
 
         /**

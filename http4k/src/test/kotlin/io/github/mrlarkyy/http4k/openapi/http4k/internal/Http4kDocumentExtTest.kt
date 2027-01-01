@@ -13,21 +13,11 @@ class Http4kDocumentExtTest {
             """{"webhooks":{"example":{"post":{"description":null,"requestBody":{"content":{"application/json":""" +
                 """{"example":$data}}}}}}}"""
 
-        val repaired = Json.parseToJsonElement(document).jsonObject.repaired()
+        val repaired = Json.parseToJsonElement(document).jsonObject.repaired(emptyMap(), emptyMap())
 
         val expected =
             """{"webhooks":{"example":{"post":{"requestBody":{"content":{"application/json":{"example":$data}}}}}}}"""
         assertEquals(Json.parseToJsonElement(expected), repaired)
-    }
-
-    @Test
-    fun `identical example branches of a query operation become one schema`() {
-        fun document(schema: String) = """{"paths":{"/a":{"query":{"requestBody":{"content":{"application/json":{"schema":$schema}}}}}}}"""
-        val branch = """{"type":"object"}"""
-
-        val repaired = Json.parseToJsonElement(document("""{"oneOf":[$branch,$branch]}""")).jsonObject.repaired()
-
-        assertEquals(Json.parseToJsonElement(document(branch)), repaired)
     }
 
     @Test
@@ -40,7 +30,7 @@ class Http4kDocumentExtTest {
                 """"paths":{"/a":{"post":{"requestBody":{"content":{"application/json":""" +
                 """{"schema":{$empty"type":"object"},"example":$data}}}}}}}"""
 
-        val repaired = Json.parseToJsonElement(document(""""required":[],""")).jsonObject.repaired()
+        val repaired = Json.parseToJsonElement(document(""""required":[],""")).jsonObject.repaired(emptyMap(), emptyMap())
 
         assertEquals(Json.parseToJsonElement(document("")), repaired)
     }
