@@ -175,27 +175,40 @@ internal class ConstantDefaults(
             val reach = search.reachOf(leaf)
             val fills = if (reach == FillSearch.Reach.FILLED) leaf.fills.orEmpty() else emptyList()
             val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObjects>()
+            // Several changes may make the same input, which is decoded once.
+            val decoded = HashMap<JsonArray, DecodedObjects?>()
             for (variant in leaf.changes + fills.flatten()) {
                 if (isDecided(supplied)) break
                 val input = leaf.changed(base, variant)
-                if (input != base) run(input, supplied)?.let { accepted[variant] = it }
+                if (input == base) continue
+                if (input !in decoded) decoded[input] = run(input, supplied)
+                decoded[input]?.let { accepted[variant] = it }
             }
             // A variant may change only some of the items at the place, so all of them together have to reach each value.
             val gone = HashSet<Any?>()
             val moving = accepted.filterValues { leaf.gone(unchanged, it).also(gone::addAll).isNotEmpty() }.keys
             if (shown != null) gone.addAll(leaf.gone(unchanged, shown))
             val seen = leaf.seen(unchanged)
-            gone.addAll(goneAlone(leaf, unchanged, seen - gone, supplied))
+            gone.addAll(goneAlone(leaf, unchanged, seen - gone, supplied, decoded.keys))
             val hasNoOther = leaf.finite && leaf.variants.isEmpty()
-            val isSettled = hasNoOther || (seen.isNotEmpty() && gone.containsAll(seen))
+            val isAllGone = seen.isNotEmpty() && gone.containsAll(seen)
             // No value of a group, which may be the only one with some subclass, was accepted and looked into.
             val isSkipped = fills.any { group -> group.isNotEmpty() && group.none(accepted::containsKey) }
             // Any other default may be computed from a value that never went away, or from one that was never there.
             val isUncertain =
                 when (reach) {
-                    FillSearch.Reach.FILLED -> !isSettled || isSkipped
-                    FillSearch.Reach.LEFT_AS_IT_IS -> false
-                    FillSearch.Reach.TOO_DEEP -> true
+                    FillSearch.Reach.FILLED -> {
+                        val larger = listOfNotNull(shown) + accepted.values
+                        isSkipped || !(hasNoOther || (isAllGone && isGrown(leaf, unchanged, larger, supplied, decoded.keys)))
+                    }
+
+                    FillSearch.Reach.LEFT_AS_IT_IS -> {
+                        false
+                    }
+
+                    FillSearch.Reach.TOO_DEEP -> {
+                        true
+                    }
                 }
             if (isUncertain) kept.keys.retainAll(supplied)
             if (leaf.combines && moving.isNotEmpty()) combined = leaf.changed(combined, moving.first())
@@ -216,21 +229,44 @@ internal class ConstantDefaults(
     ): JsonArray = change(objects, variant) as JsonArray
 
     /**
+     * Whether a larger size than in [unchanged] was accepted at the place of [leaf], where that has to be seen. Unless
+     * one of [accepted] has it, the growths not [tried] yet are run in turn until one does.
+     */
+    private fun isGrown(
+        leaf: ExampleLeaf,
+        unchanged: DecodedObjects,
+        accepted: List<DecodedObjects>,
+        supplied: Set<String>,
+        tried: Set<JsonArray>,
+    ): Boolean {
+        val growths = leaf.growths ?: return true
+        if (accepted.any { leaf.hasGrown(unchanged, it) }) return true
+        return growths.any { growth ->
+            if (isDecided(supplied)) return@any false
+            val input = leaf.changed(unchanged.input, growth)
+            if (input == unchanged.input || input in tried) return@any false
+            val grown = run(input, supplied)
+            grown != null && leaf.hasGrown(unchanged, grown)
+        }
+    }
+
+    /**
      * Those of the values [left] at the place of [leaf] that go away when nothing else at the place changes. The check of
-     * one object may reject what the others accept.
+     * one object may reject what the others accept. The inputs [tried] already are not decoded again.
      */
     private fun goneAlone(
         leaf: ExampleLeaf,
         unchanged: DecodedObjects,
         left: Set<Any?>,
         supplied: Set<String>,
+        tried: Set<JsonArray>,
     ): Set<Any?> {
         val gone = HashSet<Any?>()
         for (value in left.filterIsInstance<JsonElement>().take(MAX_ALONE)) {
             for (change in leaf.changes) {
                 if (isDecided(supplied) || value in gone) break
                 val input = leaf.changed(unchanged.input) { if (it == value) change(it) else it }
-                if (input != unchanged.input) run(input, supplied)?.let { gone.addAll(leaf.gone(unchanged, it)) }
+                if (input != unchanged.input && input !in tried) run(input, supplied)?.let { gone.addAll(leaf.gone(unchanged, it)) }
             }
         }
         return gone

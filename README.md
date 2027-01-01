@@ -168,6 +168,8 @@ defined once. `required` lists the properties in declaration order.
   objects change together. An object that does not come back with the values it was given counts as rejected, such as
   one that a serializer skips, replaces or corrects. When one of several is rejected, or a set drops one for another
   with different values, each of them is decoded without the others, unless there are more than 16 different ones.
+- The size of a collection has to be seen to grow too: when no larger list, set or map is accepted, as with
+  `require(names.size <= 1)` and one name, the other properties have no `default`.
 - The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
   subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
   made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other properties have no `default`.
@@ -181,8 +183,11 @@ defined once. `required` lists the properties in declaration order.
   passes as constant.
 - A required, non-null property of a type with a [schema override](#schema-overrides), such as a contextual one, that
   the example writes as a JSON string, number or boolean is changed as that scalar: a text or number keeps the other
-  defaults only when every letter and digit of it was seen to change in a text of the same length, apart from the `T`
-  and `Z` of an ISO date or time. So a check that allows only one currency still leaves them out.
+  defaults only when every character of it was seen to change in a text of the same length, apart from spaces and
+  `- . : _ / ,`, and from the `T` and `Z` of an ISO date or time. A change of the letter case alone does not count. So a
+  check that allows only one currency still leaves them out, and so does a symbol such as `$` or `@` that no accepted
+  change replaces. A leading minus, the letter case and the `Z` of an ISO time are changed too, so that a default that
+  tells them is left out where the changed value is accepted.
 - Every other value of such a type, and one that does not look like its descriptor, counts as a value that accepts no
   change, whatever the example holds: an optional or nullable property, a list item, a map key or value, a JSON object
   or array, a text without letters or digits or longer than 64 characters. A property that is or contains such a value

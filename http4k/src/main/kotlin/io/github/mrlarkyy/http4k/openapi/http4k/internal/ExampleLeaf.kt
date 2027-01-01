@@ -25,6 +25,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * @property isCollection whether [fills] put a collection there.
  * @property owns whether the leaf answers for a value that [observed] returns; the others belong to another leaf.
  * @property observed the single values that one JSON value at the place shows; none when it has nothing of the kind.
+ * @property growths for the size of a collection, further changes that add an entry, to try in turn until a larger
+ * size is accepted; without one the size is not settled. Null when no larger size has to be seen.
  */
 internal class ExampleLeaf(
     private val path: List<Step>,
@@ -37,6 +39,7 @@ internal class ExampleLeaf(
     val type: SerialDescriptor? = null,
     private val isCollection: Boolean = false,
     private val owns: (Any?) -> Boolean = { true },
+    val growths: List<(JsonElement) -> JsonElement>? = null,
     private val observed: (JsonElement) -> Collection<Any?> = { if (it is JsonNull) emptyList() else listOf(it) },
 ) {
     /** All changes to try at the place. */
@@ -82,6 +85,15 @@ internal class ExampleLeaf(
                 it !== ScalarTextVariants.UNREADABLE &&
                 (it !is ScalarTextVariants.Part || (it.length to it.index) in places)
         }
+    }
+
+    /** Whether [second] has a collection at the place that is larger than every one in [first]. */
+    fun hasGrown(
+        first: DecodedObjects,
+        second: DecodedObjects,
+    ): Boolean {
+        val largest = observe(first).filterIsInstance<Int>().maxOrNull() ?: return false
+        return observe(second).any { it is Int && it > largest }
     }
 
     private fun observe(decoded: DecodedObjects): Set<Any?> {

@@ -20,6 +20,7 @@ import kotlinx.serialization.modules.SerializersModule
 import org.http4k.format.ConfigurableKotlinxSerialization
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -218,6 +219,83 @@ class ContextualDefaultsTest {
         val footer: Footer,
     )
 
+    object DollarOnly : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "\\$") })
+
+    object AnyCase : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { money(it, "[A-Za-z]{3}") })
+
+    object ZonedText : TextSerializer<OffsetDateTime>("probe.Zoned", OffsetDateTime::toString, OffsetDateTime::parse)
+
+    @Serializable
+    data class Symbolic(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val symbol: String = total.currency,
+    )
+
+    @Serializable
+    data class Refunded(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val refund: Boolean = total.amount.startsWith("-"),
+    )
+
+    @Serializable
+    data class Cased(
+        @Contextual val total: Money,
+        val priority: Int = 1,
+        val upper: Boolean = total.currency == total.currency.uppercase(),
+    )
+
+    @Serializable
+    data class Zoned(
+        @Contextual val at: OffsetDateTime,
+        val priority: Int = 1,
+        val zone: String = at.offset.id,
+    )
+
+    @Serializable
+    data class Ordered(
+        val lines: List<Priced>,
+        val bulk: Boolean = lines.size > 1,
+    )
+
+    @Serializable
+    data class Code(
+        val code: String,
+    ) {
+        init {
+            require(code.matches(Regex("[A-Z]{3}"))) { "not a code" }
+        }
+    }
+
+    @Serializable
+    data class Coded(
+        val lines: List<Code>,
+        val bulk: Boolean = lines.size > 1,
+    )
+
+    @Serializable
+    data class Mapped(
+        val lines: Map<String, Priced>,
+        val bulk: Boolean = lines.size > 1,
+    )
+
+    @Serializable
+    data class Distinct(
+        val lines: Set<Priced>,
+        val bulk: Boolean = lines.size > 1,
+    )
+
+    @Serializable
+    data class Single(
+        val names: List<String>,
+        val priority: Int = 1,
+    ) {
+        init {
+            require(names.size <= 1) { "one name" }
+        }
+    }
+
     @Test
     fun `a default beside a required contextual text is written`() {
         assertEquals(parse("""{"priority":1}"""), defaults(Priced(Money("1250", "EUR")), "Priced"))
@@ -248,6 +326,7 @@ class ContextualDefaultsTest {
 
         assertEquals(unrelated, defaults(Dated(date), "Dated"))
         assertEquals(unrelated, defaults(Logged(at), "Logged"))
+        assertEquals(unrelated, defaults(Zoned(OffsetDateTime.parse("2020-01-02T03:04:05+02:00")), "Zoned"))
         assertEquals(unrelated, defaults(Identified(id), "Identified"))
         assertEquals(unrelated, defaults(Counted(Count(42)), "Counted"))
         assertEquals(unrelated, defaults(Flagged(Flag(true)), "Flagged"))
@@ -275,6 +354,51 @@ class ContextualDefaultsTest {
     }
 
     @Test
+    fun `a default copied from a symbol that no change replaces is left out`() {
+        assertEquals(parse("{}"), defaults(Symbolic(Money("12.50", "$")), "Symbolic", renderer(DollarOnly)))
+    }
+
+    @Test
+    fun `a default that tells whether a contextual text starts with a minus is left out`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Refunded(Money("-5", "EUR")), "Refunded"))
+    }
+
+    @Test
+    fun `a default that tells the letter case of a contextual text is left out`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Cased(Money("1250", "EUR")), "Cased", renderer(AnyCase)))
+    }
+
+    @Test
+    fun `a default copied from the zone of a contextual date and time is left out`() {
+        val at = OffsetDateTime.parse("2020-01-02T03:04:05Z")
+
+        assertEquals(parse("""{"priority":1}"""), defaults(Zoned(at), "Zoned"))
+    }
+
+    @Test
+    fun `a default that depends on the size of a list of checked items is left out`() {
+        assertEquals(parse("{}"), defaults(Ordered(listOf(Priced(Money("1250", "EUR")))), "Ordered"))
+        assertEquals(parse("{}"), defaults(Coded(listOf(Code("EUR"))), "Coded"))
+    }
+
+    @Test
+    fun `a default that depends on the size of a map of checked items is left out`() {
+        val lines = mapOf("first" to Priced(Money("1250", "EUR")))
+
+        assertEquals(parse("{}"), defaults(Mapped(lines), "Mapped"))
+    }
+
+    @Test
+    fun `a default that depends on the size of a set of checked items is left out`() {
+        assertEquals(parse("{}"), defaults(Distinct(setOf(Priced(Money("1250", "EUR")))), "Distinct"))
+    }
+
+    @Test
+    fun `a list that accepts no larger size leaves out the other defaults`() {
+        assertEquals(parse("{}"), defaults(Single(listOf("a")), "Single"))
+    }
+
+    @Test
     fun `withoutDefault beside a contextual value also leaves out a copy of the omitted text`() {
         val overrides = overrides("string").withoutDefault("probe.Market", "region").build()
         val renderer = KotlinxApiRenderer(format(AnyCurrency), SchemaLimits(), overrides)
@@ -297,6 +421,7 @@ class ContextualDefaultsTest {
                         contextual(Money::class, money)
                         contextual(LocalDate::class, DateText)
                         contextual(Instant::class, InstantText)
+                        contextual(OffsetDateTime::class, ZonedText)
                         contextual(UUID::class, IdText)
                         contextual(Count::class, CountNumber)
                         contextual(Flag::class, FlagBoolean)
@@ -310,6 +435,7 @@ class ContextualDefaultsTest {
             .type(Money::class.java, schema(money))
             .type(LocalDate::class.java, schema("string"))
             .type(Instant::class.java, schema("string"))
+            .type(OffsetDateTime::class.java, schema("string"))
             .type(UUID::class.java, schema("string"))
             .type(Count::class.java, schema("integer"))
             .type(Flag::class.java, schema("boolean"))

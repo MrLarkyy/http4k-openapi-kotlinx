@@ -7,17 +7,21 @@ import kotlinx.serialization.json.booleanOrNull
 
 /**
  * Changes and reading of one JSON scalar whose meaning the descriptor does not tell. A text, and a number by its
- * content, shows one [Part] for each letter or digit, so that a default that copies a piece of it is noticed unless
- * every piece was seen to change. The number of changes does not grow with the length.
+ * content, shows one [Part] for each character but the plain separators, so that a default that copies a piece of it
+ * is noticed unless every piece was seen to change. The number of changes does not grow with the length.
  */
 internal object ScalarTextVariants {
     private const val MAX_LENGTH = 64
     private const val MAX_GROUPS = 8
+    private const val PLAIN_SEPARATORS = " -.:_/,"
 
     private val ISO =
         Regex("""(\d{4}-\d{2}-\d{2})?(T)?(\d{2}:\d{2}(?::\d{2})?)?(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})?""")
 
-    /** One letter or digit of a text of some length. */
+    /**
+     * One character of a text of some length. Its case is folded, so that a change of the case alone does not count as
+     * the character being gone.
+     */
     data class Part(
         val length: Int,
         val index: Int,
@@ -53,11 +57,18 @@ internal object ScalarTextVariants {
         if (kindOf(value) == Kind.BOOLEAN) return listOf(value)
         val text = value.content
         if (!isFollowed(text)) return listOf(UNREADABLE)
-        val isIso = isoFields(text) != null
+        val iso = isoFields(text)
+        // A numeric offset is the last six characters; its sign tells something, unlike the other separators.
+        val sign = if (iso != null && iso.groupValues[5].length > 1) text.length - 6 else -1
         return text.indices
-            .filter { text[it].isLetterOrDigit() && !(isIso && (text[it] == 'T' || text[it] == 'Z')) }
-            .map { Part(text.length, it, text[it]) }
+            .filter { it == sign || isPart(text[it], iso != null) }
+            .map { Part(text.length, it, text[it].lowercaseChar()) }
     }
+
+    private fun isPart(
+        char: Char,
+        isIso: Boolean,
+    ): Boolean = char !in PLAIN_SEPARATORS && !(isIso && (char == 'T' || char == 'Z'))
 
     private enum class Kind { TEXT, NUMBER, BOOLEAN }
 
@@ -89,15 +100,22 @@ internal object ScalarTextVariants {
             }
         val numbers =
             listOf<(String) -> String>(
-                { text -> if (number(text) == null) text else negated(text) },
                 { text -> if (number(text) == null) text else "0" },
                 { text -> if (number(text) == null) text else "1" },
             )
         val dates = SAMPLES.map { sample -> { text: String -> sampled(text, sample) } }
-        return TextVariants.ALL + TextVariants::rotatedHex + lengths + numbers + dates
+        val signs = listOf<(String) -> String>(::negated, ::caseFlipped, ::offsetInPlaceOfZ)
+        return TextVariants.ALL + TextVariants::rotatedHex + lengths + signs + numbers + dates
     }
 
     private fun negated(text: String): String = if (text.startsWith('-')) text.drop(1) else "-$text"
+
+    private fun caseFlipped(text: String): String =
+        String(CharArray(text.length) { text[it].run { if (isUpperCase()) lowercaseChar() else uppercaseChar() } })
+
+    /** An ISO [text] in UTC with a numeric offset instead of the `Z`, else [text]. */
+    private fun offsetInPlaceOfZ(text: String): String =
+        if (isoFields(text)?.groupValues?.get(5) == "Z") text.dropLast(1) + SAMPLES.first().third else text
 
     /** [text] with the last character of the group [group] replaced; the group [MAX_GROUPS] is the last one. */
     private fun atEndOfGroup(

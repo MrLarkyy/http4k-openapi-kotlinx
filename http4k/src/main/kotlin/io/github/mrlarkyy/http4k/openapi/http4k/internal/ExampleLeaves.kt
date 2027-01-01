@@ -191,20 +191,32 @@ internal class ExampleLeaves(
         val item = type.getElementDescriptor(0)
 
         // The copy of the last item is changed because a set would drop an equal one.
-        fun grown(list: JsonArray): JsonArray {
+        fun grown(
+            list: JsonArray,
+            variant: Int,
+        ): JsonArray {
             val last = list.lastOrNull() ?: return list
-            return JsonArray(list + listOf(changed(item, last, depth + 1)))
+            return JsonArray(list + listOf(changed(item, last, depth + 1, variant)))
         }
+
+        // A check of the item may reject one change of it and accept the copy as it is, or another change.
+        val growths =
+            listOf<(JsonElement) -> JsonElement>(
+                { list -> if (list is JsonArray && list.isNotEmpty()) JsonArray(list + list.last()) else list },
+            ) +
+                (1 until MAX_GROWTHS).map { variant ->
+                    { list: JsonElement -> if (list is JsonArray) grown(list, variant) else list }
+                }
 
         val sizes =
             listOf<(JsonElement) -> JsonElement>(
-                { list -> if (list is JsonArray) grown(list) else list },
+                { list -> if (list is JsonArray) grown(list, 0) else list },
                 { list -> if (list is JsonArray) JsonArray(list.dropLast(1)) else list },
                 { list -> if (list is JsonArray) JsonArray(emptyList()) else list },
             ) + evenSizes(lists) { JsonArray(it.take(1)) }
         val sampled = if (lists.any { it.isEmpty() }) samples.groupsOf(type) else null
         val known = items.lastOrNull { it !is JsonNull } ?: JsonNull
-        return ofSizes(type, path, sizes, sampled, listOf(JsonArray(listOf(known))), known is JsonNull) +
+        return ofSizes(type, path, sizes, sampled, listOf(JsonArray(listOf(known))), known is JsonNull, growths) +
             ofValues(item, items, path + ExampleLeaf.Step.Each, depth + 1)
     }
 
@@ -220,6 +232,7 @@ internal class ExampleLeaves(
         sampled: List<List<JsonElement>>?,
         known: List<JsonElement>,
         ofNull: Boolean,
+        growths: List<(JsonElement) -> JsonElement>?,
     ): List<ExampleLeaf> {
         val groups =
             when {
@@ -234,7 +247,16 @@ internal class ExampleLeaves(
             }
         val filled = groups?.let(::fillsOfEmpty)
         val leaf =
-            ExampleLeaf(path, sizes, combines = false, fills = filled, type = held(type), isCollection = true, observed = ::sizesOf)
+            ExampleLeaf(
+                path,
+                sizes,
+                combines = false,
+                fills = filled,
+                type = held(type),
+                isCollection = true,
+                observed = ::sizesOf,
+                growths = growths,
+            )
         // The other changes of the size would hide that nothing but the known entry was tried in the empty ones.
         return if (sampled?.isEmpty() == true) unreadable(path) + leaf else listOf(leaf)
     }
@@ -322,7 +344,23 @@ internal class ExampleLeaves(
             } else {
                 listOf(ExampleLeaf(path, renames, hasFewKeys) { (it as? JsonObject)?.keys.orEmpty() })
             }
-        return ofSizes(type, path, sizes, sampled, knownMaps, known is JsonNull) +
+        // Where a map has every one of a few keys, none can be larger than the largest.
+        val isFull = hasFewKeys && maps.any { map -> map.isNotEmpty() && keys.all { renamed("", it) in map } }
+
+        fun withKey(
+            map: JsonObject,
+            change: (JsonElement) -> JsonElement,
+        ): JsonObject {
+            val last = map.keys.lastOrNull() ?: return map
+            val other = renamed(last, change)
+            return if (other in map) map else JsonObject(map + (other to map.getValue(last)))
+        }
+
+        val otherKeys =
+            keys.map { change ->
+                { map: JsonElement -> if (map is JsonObject) withKey(map, change) else map }
+            }
+        return ofSizes(type, path, sizes, sampled, knownMaps, known is JsonNull, otherKeys.takeUnless { isFull }) +
             names +
             ofValues(type.getElementDescriptor(1), entries, path + ExampleLeaf.Step.Each, depth + 1)
     }
@@ -361,15 +399,16 @@ internal class ExampleLeaves(
             else -> null
         }
 
-    // Another value of the same size.
+    // Another value of the same size, with the change number [variant] of each leaf that has one.
     private fun changed(
         descriptor: SerialDescriptor,
         value: JsonElement,
         depth: Int,
+        variant: Int = 0,
     ): JsonElement =
         ofValues(descriptor, listOf(value), emptyList(), depth)
-            .filter { it.combines && it.variants.isNotEmpty() }
-            .fold(value) { result, leaf -> leaf.change(result, leaf.variants.first()) }
+            .filter { it.combines }
+            .fold(value) { result, leaf -> leaf.variants.getOrNull(variant)?.let { leaf.change(result, it) } ?: result }
 
     private fun isFinite(type: SerialDescriptor): Boolean = type.kind == PrimitiveKind.BOOLEAN || type.kind == SerialKind.ENUM
 
@@ -424,5 +463,10 @@ internal class ExampleLeaves(
     private fun number(text: String): JsonPrimitive? {
         val number: Number? = text.toLongOrNull() ?: text.toDoubleOrNull()
         return number?.let(::JsonPrimitive)
+    }
+
+    private companion object {
+        // Beyond the changes of [TextVariants.ALL] for one more item, a check is unlikely to accept another.
+        const val MAX_GROWTHS = 24
     }
 }

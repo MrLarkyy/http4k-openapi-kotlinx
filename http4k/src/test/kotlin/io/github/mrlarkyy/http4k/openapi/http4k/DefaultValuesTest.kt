@@ -3337,9 +3337,9 @@ class DefaultValuesTest {
         tests(
             // `to` is constant too, but the given `from` is rejected with it.
             Case("a range", """{"from":0,"fixed":7}""", Interval(20, 30), "Interval"),
-            Case("a limited list", """{"days":[1],"max":1,"step":5,"fixed":7}""", Window(), "Window"),
-            // `max` is constant too, but the given days are accepted only with the given `max`.
-            Case("a limited list that needs its limit", """{"days":[1],"step":5,"fixed":7}""", Window(listOf(1, 2), 3, 6), "Window"),
+            // No longer list is accepted beside the default `max`, so any other default may depend on the size.
+            Case("a limited list", """{"days":[1]}""", Window(), "Window"),
+            Case("a limited list that needs its limit", """{"days":[1]}""", Window(listOf(1, 2), 3, 6), "Window"),
             Case("a map of at most two keys", """{"name":"x","fixed":7}""", TwoQuotas(mapOf(Period.MONTH to Quota())), "TwoQuotas"),
             Case("two objects that may not have it both", """{"n":5,"m":0,"next":null}""", Couple(1, 1, Couple(2, 1)), "Couple"),
         )
