@@ -23,6 +23,7 @@ dependencies {
     implementation(libs.opentelemetry.sdk.autoconfigure)
 
     testImplementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.opentelemetry.sdk.testing)
 }
 
 // The jars of the service in one directory, which the image copies. Two jars of one name would hide each other.

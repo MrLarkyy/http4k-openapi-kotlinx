@@ -113,7 +113,8 @@ started.
 
 - **Traces** of the service `reference-service`: the payment request, its database statements, the publication of each
   event by the relay and its consumption form one trace. An incoming `traceparent` header is continued.
-- **Metrics**: `http.server.request.duration`, from which request rate, error rate and duration follow.
+- **Metrics**: `http.server.request.duration`, from which request rate, error rate and duration follow, and
+  `outbox.events.pending`, the events not yet published (`outbox_events_pending` in Prometheus).
 - **Logs** are JSON lines on standard output, with `trace_id` and `span_id` where there is a span. They are not exported.
 
 The service exports over OTLP and reads the standard `OTEL_*` variables. An OTLP endpoint holds no credentials: one
