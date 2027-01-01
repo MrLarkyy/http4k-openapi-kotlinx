@@ -118,7 +118,8 @@ and Security. Entries are written for users of the library and name every breaki
   response that use one schema or through two references to it (by a pointer, also percent-encoded, an `$id`, an anchor
   or a schema that only refers on), is in the strictest class found for it. A change that is compatible where the
   comparison reads it is listed as not compared when a part that is not compared refers to its place, such as a
-  callback, a response header or the `operationRef` of a link, and while a reference is not followed. The
+  callback, a response header, the `operationRef` of a link or a changed schema keyword that the comparison does not
+  model, and while a reference is not followed. The
   `operationRef` of a link to another document counts as such a reference in the lists but does not fail the task.
 - The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
   for, never as part of `check`. A baseline that is a symbolic link stays one, also when its target does not exist yet.

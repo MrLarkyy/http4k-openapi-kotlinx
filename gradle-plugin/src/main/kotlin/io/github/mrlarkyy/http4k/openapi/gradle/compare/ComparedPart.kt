@@ -3,7 +3,8 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 /**
  * The parts of a document that the comparison opens. Only in these does it skip a member as one without a meaning for a
  * client; what it does not open is [WHOLE], where any difference counts, also one of a description. The same holds for
- * [UNMODELLED], below a schema keyword that it does not model, where it still reads the references.
+ * [UNMODELLED], below a schema keyword that it does not model, where it reads the references only while the keyword is
+ * equal in both documents.
  */
 internal enum class ComparedPart(
     /** The keywords without a meaning for a client, besides the extensions. */

@@ -1553,6 +1553,24 @@ class OpenApiComparisonTest {
                 linked("#$at", responses = ""","404":{}""") + linkBelowNot,
                 listOf("Breaking (0)", "Not compared (1)", "$at/responses/404: response added; $reached", "Compatible (0)"),
             ),
+            changed(
+                "a limit loosened in a component schema that a changed not refers to too",
+                "1" to "2",
+                listOf(
+                    "Breaking (2)",
+                    "#/components/schemas/K/not: 'not' changed and cannot be classified",
+                    "/components/schemas/K/not/minLength: part of the change at #/components/schemas/K/not",
+                    "Not compared (2)",
+                    "#/components/schemas/J: the 'maxLength' limit was loosened; $reached",
+                    "/components/schemas/J/maxLength: part of the change at #/components/schemas/J",
+                    "Compatible (0)",
+                ),
+            ) {
+                val j = ref("#/components/schemas/J")
+                val limit = if (it == "1") 3 else 9
+                body(json("""{"properties":{"j":$j,"k":${ref("#/components/schemas/K")}}}""")) +
+                    ""","components":{"schemas":{"J":{"maxLength":$limit},"K":{"not":{"allOf":[$j],"minLength":$it}}}}"""
+            },
             Row(
                 "a path added beside a link to an operation of another document",
                 linked(elsewhere),

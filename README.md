@@ -578,7 +578,8 @@ http4k's `Jackson` writes null members that OpenAPI does not allow; the
 The report lists every difference from the baseline with its JSON pointer, in the sections `Breaking`, `Not compared`
 and `Compatible`. It is written whether the check passes or fails. Each change is listed once, in the strictest class
 that the comparison finds for it; a change that is compatible where the comparison reads it is under `Not compared` when
-a part that is not compared refers to its place, such as a callback, a response header or the `operationRef` of a link.
+a part that is not compared refers to its place, such as a callback, a response header, the `operationRef` of a link or
+a changed schema keyword that the comparison does not model.
 
 Not every change of the contract is judged. Changes of callbacks, webhooks, response headers and links, server variables,
 security scheme flows, `operationId` and members that the comparison does not know are only listed under `Not compared`:

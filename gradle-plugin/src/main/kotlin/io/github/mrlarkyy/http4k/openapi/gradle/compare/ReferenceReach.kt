@@ -18,14 +18,16 @@ import java.util.TreeMap
  * declares, opens all of the document.
  *
  * Below a schema keyword that the comparison does not model, it reads each `$ref` as one to a schema, so a schema is
- * known as its target there too.
+ * known as its target there too. It does so only when the keyword is equal in both documents, so such a target also
+ * counts as unread.
  *
  * Nothing at, in or around an open target is known to be without a meaning for a client.
  *
- * A target is unread when a reference leads to it through which the comparison does not read it at all: one where the
- * comparison follows none, such as in a callback, a header, a link or a webhook, and the `operationRef` of a link. What
- * a reference at or below an unread target leads to is unread too, to any depth. With a reference whose place is not
- * known, all of the document is unread as soon as the comparison does not follow some reference.
+ * A target is unread when a reference leads to it through which the comparison may not read it at all: one where the
+ * comparison follows none, such as in a callback, a header, a link or a webhook, the `operationRef` of a link, and one
+ * below a keyword that it does not model. What a reference at or below an unread target leads to is unread too, to any
+ * depth. With a reference whose place is not known, all of the document is unread as soon as there is some reference of
+ * these kinds.
  *
  * A change at, in or around an unread target that the comparison calls compatible is that only for what it read.
  */
@@ -145,6 +147,12 @@ internal class ReferenceReach private constructor(
                 }
                 if (target != null) {
                     if (followed) read.add(Held(reference.place, target.names)) else unread.add(target.names)
+                }
+                // Read only while the keyword is equal in both documents. Then every change that the comparison reads
+                // there is breaking, so calling the target unread as well costs nothing.
+                if (part == ComparedPart.UNMODELLED) {
+                    skips = true
+                    target?.let { unread.add(it.names) }
                 }
             }
         }
