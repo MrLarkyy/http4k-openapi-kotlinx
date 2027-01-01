@@ -14,8 +14,8 @@ private val OPERATIONS = setOf("get", "put", "post", "delete", "options", "head"
 /**
  * This document, as http4k assembled it from [paths] and [webhooks], without what makes it invalid: `description`
  * members without a value and empty `required` lists in schemas, which http4k 6.0.0.0 writes, and the `oneOf` of several
- * examples of one body, which the examples themselves can fail. Only the places where http4k puts them are visited, so
- * examples and extensions stay as they are.
+ * examples of one body, which the examples themselves can fail and which has no branches for forms. Only the places
+ * where http4k puts them are visited, so examples and extensions stay as they are.
  *
  * The JSON of a body does not tell whether its `oneOf` joins several examples or is the schema of its only one, so that
  * is read from [paths] and [webhooks], which have the same keys as the document.
@@ -84,16 +84,9 @@ private fun JsonElement.repairedBody(contents: Map<String, BodyContent>?): JsonE
 private fun JsonElement.repairedMediaType(source: BodyContent?): JsonElement {
     val mediaType = this as? JsonObject ?: return this
     return mediaType.updated("schema") { schema ->
-        val joined = if (source is BodyContent.OneOfSchemaContent<*>) schema.withoutExampleUnion() else schema
+        val joined = if (source is BodyContent.OneOfSchemaContent<*>) source.withoutUnion(schema) else schema
         joined.withoutNullPropertyDescriptions().withoutEmptyRequired()
     }
-}
-
-/** http4k joins the schemas of the examples of one body with `oneOf`, which a value matching two of them fails. */
-private fun JsonElement.withoutExampleUnion(): JsonElement {
-    val branches = (this as? JsonObject)?.get("oneOf") as? JsonArray ?: return this
-    val distinct = branches.distinct()
-    return distinct.singleOrNull() ?: JsonObject(mapOf("anyOf" to JsonArray(distinct)))
 }
 
 /** The fields of a form are the properties of its schema. */

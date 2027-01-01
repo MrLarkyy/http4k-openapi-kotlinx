@@ -42,6 +42,11 @@ class OwnUnionSchemaTest {
         val value: String,
     )
 
+    @Serializable
+    data class Blank(
+        val value: String,
+    )
+
     data class Note(
         val text: String,
     )
@@ -54,6 +59,7 @@ class OwnUnionSchemaTest {
 
     private val choice = Body.auto<Choice>().toLens()
     private val twin = Body.auto<Twin>().toLens()
+    private val blank = Body.auto<Blank>().toLens()
     private val entry = Body.auto<Entry>().toLens()
     private val note = Body.string(ContentType.TEXT_PLAIN).map(::Note, Note::text).toLens()
 
@@ -116,6 +122,20 @@ class OwnUnionSchemaTest {
         assertEquals(everywhere(EQUAL), schemas)
     }
 
+    @Test
+    fun `an empty oneOf that a renderer gives a type is kept for one and for several examples`() {
+        fun schemas(vararg values: String) =
+            bodySchemas {
+                values.forEach {
+                    receiving(blank to Blank(it))
+                    returning(OK, blank to Blank(it))
+                }
+            }
+
+        assertEquals(everywhere(EMPTY), schemas("a"))
+        assertEquals(everywhere(EMPTY), schemas("a", "b"))
+    }
+
     /** The request and response schema of [bodies] in a route, in its callback and in a webhook. */
     private fun bodySchemas(bodies: RouteMetaDsl.() -> Unit): Map<String, JsonElement> {
         val handler =
@@ -176,6 +196,7 @@ class OwnUnionSchemaTest {
             when (obj) {
                 is Choice, is Note -> own(DISTINCT)
                 is Twin -> own(EQUAL)
+                is Blank -> own(EMPTY)
                 else -> renderer.toSchema(obj, overrideDefinitionId, refModelNamePrefix)
             }
 
@@ -185,5 +206,6 @@ class OwnUnionSchemaTest {
     private companion object {
         const val DISTINCT = """{"oneOf":[{"type":"string"},{"type":"integer"}]}"""
         const val EQUAL = """{"oneOf":[{"type":"string"},{"type":"string"}]}"""
+        const val EMPTY = """{"oneOf":[]}"""
     }
 }

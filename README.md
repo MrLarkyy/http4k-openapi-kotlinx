@@ -531,7 +531,8 @@ Java has to spell out what Kotlin leaves implicit:
 - Declare a response on every route. Without one, http4k writes `"responses": {}`, which is not valid OpenAPI.
 - Without `KotlinxApiRenderer`, declare one example per status and per request body. Several become a `oneOf` that the
   examples themselves can fail.
-- With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type.
+- With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type,
+  and several examples of a form give the schema of its fields.
   Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them. The
   document says that the status or request body accepts each of these types, but not when which one is sent, and
   client generators may name such a union differently than a `oneOf`. A branch that http4k renders itself, such as one
