@@ -521,6 +521,85 @@ Java has to spell out what Kotlin leaves implicit:
 - There is no `auto`; the body lens is built from the format.
 - From http4k 6.54.0.0 the `ApiInfo` constructor needs two more `null` arguments.
 
+## Gradle plugin
+
+The plugin `io.github.mrlarkyy.http4k-openapi` writes the OpenAPI document of an http4k contract during the build and
+fails `check` on changes that can break a client. It works with any http4k contract, with or without this library.
+
+It is not published yet. Until then, run `./gradlew publishToMavenLocal` in a clone of this repository and add
+`mavenLocal()` and `gradlePluginPortal()` to `pluginManagement.repositories` in your `settings.gradle.kts`. The build
+of [`samples/gradle-plugin`](samples/gradle-plugin):
+
+<!-- snippet: samples/gradle-plugin/build.gradle.kts#plugin -->
+```kotlin
+plugins {
+    kotlin("jvm") version "2.4.21"
+    id("io.github.mrlarkyy.http4k-openapi") version "0.1.0-SNAPSHOT"
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.http4k:http4k-api-openapi:6.61.0.0")
+    implementation("org.http4k:http4k-format-jackson:6.61.0.0")
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+http4kOpenApi {
+    // The public function without parameters that returns the contract's HttpHandler: api() in Api.kt.
+    contractProvider.set("com.example.ApiKt.api")
+}
+```
+
+| `http4kOpenApi` property | Meaning                                              | Default                             |
+|--------------------------|------------------------------------------------------|-------------------------------------|
+| `contractProvider`       | public function without parameters returning the `HttpHandler` | none, required             |
+| `documentPath`           | path the handler serves the document at              | `/openapi.json`                     |
+| `runtimeClasspath`       | classpath of the contract                            | main source set, with `java`        |
+| `outputFile`             | the generated document                               | `build/openapi/openapi.json`        |
+| `baselineFile`           | the approved document, committed                     | `openapi/baseline.json`             |
+| `reportFile`             | the change report                                    | `build/reports/openapi/changes.txt` |
+
+- `generateOpenApi` writes the document. It runs the provider in a separate JVM in the project directory; declare files
+  or environment variables that the provider reads as inputs of the task.
+- `checkOpenApi`, part of `check`, compares the document with the baseline. It fails on changes that can break a client
+  of the baseline, such as a removed operation or response property, and when there is no baseline.
+- `updateOpenApiBaseline` replaces the baseline with the generated document, only when you ask for it. Run it once to
+  create the baseline and again to accept a change, then commit the file.
+
+http4k's `Jackson` writes null members that OpenAPI does not allow; the
+[example contract](samples/gradle-plugin/src/main/kotlin/com/example/Api.kt) configures Jackson to leave them out.
+
+The report lists every difference from the baseline with its JSON pointer, in the sections `Breaking`, `Not compared`
+and `Compatible`. It is written whether the check passes or fails. Each change is listed once, in the strictest class
+that the comparison finds for it; a change that is compatible where the comparison reads it is under `Not compared` when
+a part that is not compared refers to its place, such as a callback, a response header or the `operationRef` of a link.
+
+Not every change of the contract is judged. Changes of callbacks, webhooks, response headers and links, server variables,
+security scheme flows, `operationId` and members that the comparison does not know are only listed under `Not compared`:
+the check passes, although such a change can break a client, for example one generated from the `operationId`s. Look
+through that section when you review a change.
+
+Besides removals, the check fails on changes that only look harmless: a schema that no longer accepts null, 3.0 keywords
+left in a document that moves to 3.1, keywords beside a `$ref` that conflict with its target, a changed `xml` object, a
+property added where `additionalProperties` gives it another meaning, an `allOf` member that declares a property removed
+from a request, an `allOf` member that names an XML element removed from a request or added to a response, a property
+that moves from one part of an `allOf`, `oneOf` or `anyOf` to another, any change in or below a schema that uses
+keywords such as `patternProperties`, `unevaluatedProperties` or `not` or describes one property, the items of a list or the values of a
+map in several parts of an `allOf`, a `oneOf` branch added to a request or removed from a response that may share values
+with another, a status, media type or path that contradicts the range, default, template or media type without parameters
+which covered it, a changed `encoding`, and a changed list that holds a parameter or a server URL twice. See the
+[changelog](CHANGELOG.md) for all of them and for what the comparison does not follow. One limit to know: a change inside
+a branch of a `oneOf` without a `discriminator` keeps its class although it can alter which branch a value matches.
+
+The plugin needs Gradle 9.0 or newer (tested with 9.0.0 and 9.9.2) and JVM 21. The supported http4k and
+kotlinx.serialization versions are those of [Supported versions](#supported-versions).
+
 ## Known limitations
 
 - Only the constructs listed in [What is supported](#what-is-supported) are rendered.
@@ -553,7 +632,7 @@ Java has to spell out what Kotlin leaves implicit:
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
 | `filters` | not published yet                                       | http4k server and client filters, independent of the OpenAPI modules |
-| `gradle-plugin` | not published yet                                 | Gradle plugin, Gradle 9.0 and newer |
+| `gradle-plugin` | `io.github.mrlarkyy:http4k-openapi-gradle-plugin`, not published yet | Gradle plugin, Gradle 9.0 and newer |
 
 The `linkage-check` module holds the checks behind the linkage tests and is not published.
 

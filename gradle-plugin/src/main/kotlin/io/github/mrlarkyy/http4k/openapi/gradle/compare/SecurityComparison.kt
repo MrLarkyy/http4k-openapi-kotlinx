@@ -10,25 +10,38 @@ import java.util.IdentityHashMap
 internal class SecurityComparison(
     private val collector: ChangeCollector,
 ) {
-    /** The `security` of an operation, its own or the one of the document. */
+    /**
+     * The `security` of an operation, its own or the one of the document. The [new] operation is at [pointer], the [old]
+     * one at [baselinePointer]. Inherited by both, a change is one of the document.
+     */
     fun requirements(
         old: JsonObject,
         new: JsonObject,
         pointer: String,
+        baselinePointer: String,
     ) {
-        val before = alternatives(collector.before, old, pointer)
-        val after = alternatives(collector.after, new, pointer)
+        val oldPlace = place(old, baselinePointer)
+        val newPlace = place(new, pointer)
+        val before = alternatives(collector.before, old, oldPlace)
+        val after = alternatives(collector.after, new, newPlace)
+        val at = if ("security" in new) newPlace else oldPlace
         // A client of the baseline still gets in when it sends everything some current alternative asks for.
         val insufficient =
             before.any { sent ->
                 after.none { asked -> asked.all { (scheme, scopes) -> sent[scheme]?.containsAll(scopes) == true } }
             }
         if (insufficient) {
-            collector.breaking("$pointer/security", "security requirements became stricter")
+            collector.breaking(at, "security requirements became stricter")
         } else if (before.toSet() != after.toSet()) {
-            collector.compatible("$pointer/security", "security requirements changed")
+            collector.compatible(at, "security requirements changed")
         }
     }
+
+    /** Where the `security` is that applies to the [operation] at [pointer]. */
+    private fun place(
+        operation: JsonObject,
+        pointer: String,
+    ): String = if ("security" in operation) "$pointer/security" else "/security"
 
     /** The definitions of the schemes of the baseline: changed, or gone from the current document. */
     fun schemes() {
@@ -45,12 +58,12 @@ internal class SecurityComparison(
                 }
                 continue
             }
-            val before = collector.before.dereference(old.getValue(name), pointer)
-            val after = collector.after.dereference(new.getValue(name), pointer)
+            val (before, after) = collector.dereferenced(old.getValue(name), new.getValue(name), pointer)
             for (field in WIRE_FIELDS) {
                 if (before[field] != after[field]) collector.breaking("$pointer/$field", "security scheme changed")
             }
             collector.uncompared(before["flows"], after["flows"], "$pointer/flows")
+            collector.otherMembers(before, after, HANDLED_MEMBERS, pointer)
         }
     }
 
@@ -75,7 +88,7 @@ internal class SecurityComparison(
         val seen = Collections.newSetFromMap(IdentityHashMap<JsonObject, Boolean>())
         while (items.isNotEmpty()) {
             val (element, pointer) = items.removeFirst()
-            for ((method, operation) in side.operations(side.dereference(element, pointer), pointer)) {
+            for ((method, operation) in side.operations(side.pathItem(element, pointer).merged, pointer)) {
                 if (!seen.add(operation)) continue
                 val at = "$pointer/$method"
                 operation["security"]?.let { names += names(side, it, "$at/security") }
@@ -101,13 +114,12 @@ internal class SecurityComparison(
 
     private fun escaped(token: String): String = token.replace("~", "~0").replace("/", "~1")
 
-    /** Scheme names with their scopes; one empty alternative stands for anonymous access. */
+    /** Scheme names with their scopes, declared [at] a place; one empty alternative stands for anonymous access. */
     private fun alternatives(
         side: DocumentSide,
         operation: JsonObject,
-        pointer: String,
+        at: String,
     ): List<Map<String, Set<String>>> {
-        val at = "$pointer/security"
         val declared = operation["security"] ?: side.root["security"]
         val alternatives =
             declared?.let { security ->
@@ -123,5 +135,6 @@ internal class SecurityComparison(
     private companion object {
         private val WIRE_FIELDS = listOf("type", "in", "name", "scheme", "openIdConnectUrl", "oauth2MetadataUrl")
         private val REFERENCE_MEMBERS = setOf("\$ref", "summary", "description")
+        private val HANDLED_MEMBERS = WIRE_FIELDS.toSet() + "flows" + ComparedPart.SECURITY_SCHEME.meaningless
     }
 }

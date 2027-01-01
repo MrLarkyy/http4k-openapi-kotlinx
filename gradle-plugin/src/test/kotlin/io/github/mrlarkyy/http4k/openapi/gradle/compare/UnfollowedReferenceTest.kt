@@ -175,6 +175,96 @@ class UnfollowedReferenceTest {
             ),
         )
 
+    /** Nothing uses `B`, which changes, so only a reference that is not followed makes [path] breaking. */
+    private fun unused(
+        name: String,
+        path: String,
+        reference: String?,
+        others: String = "",
+    ) = Row(name, path, """"schemas":{"B":{$withX}$others}""", """"schemas":{"B":{}$others}""", reference)
+
+    private val external = ref("x.json")
+
+    private val data =
+        listOf(
+            unused("a reference as an example", ok(json("""{"example":$external}""")), null),
+            unused("a reference as a named example", ok("""{"content":{"a/b":{"examples":{"e":{"value":$external}}}}}"""), null),
+            unused("a dynamic reference as a default", ok(json("""{"default":{"${'$'}dynamicRef":"#n"}}""")), null),
+            unused("a reference as an enum value", ok(json("""{"enum":[$external]}""")), null),
+            unused(
+                "a discriminator as a constant",
+                ok(json("""{"const":{"discriminator":{"propertyName":"k"}}}""")),
+                null,
+            ),
+            unused("a reference in an extension", ok(json("""{"x-a":$external}""")), null),
+            unused("a reference in an extension of the responses", """{"get":{"responses":{"x-a":$external}}}""", null),
+            unused(
+                "references as the values of a link",
+                ok("""{"links":{"default":{"parameters":{"p":$external},"requestBody":$external}}}"""),
+                null,
+            ),
+        )
+
+    private val names =
+        listOf("example", "examples", "default", "enum", "const").map {
+            unused(
+                "a reference of a property called $it",
+                ok(json("""{"properties":{"$it":$external}}""")),
+                "$media/schema/properties/$it/${'$'}ref",
+            )
+        } +
+            listOf(
+                unused(
+                    "a reference of a schema called default",
+                    "{}",
+                    "/components/schemas/default/${'$'}ref",
+                    ""","default":$external""",
+                ),
+                Row(
+                    "a reference of a security scheme called default",
+                    "{}",
+                    """"securitySchemes":{"default":$external},"schemas":{"B":{$withX}}""",
+                    """"securitySchemes":{"default":$external},"schemas":{"B":{}}""",
+                    "/components/securitySchemes/default/${'$'}ref",
+                ),
+                unused(
+                    "a reference of the default response",
+                    """{"get":{"responses":{"default":$external}}}""",
+                    "/paths/~1a/get/responses/default/${'$'}ref",
+                ),
+                Row(
+                    "a reference of a response component called like an extension",
+                    "{}",
+                    """"responses":{"x-a":$external},"schemas":{"B":{$withX}}""",
+                    """"responses":{"x-a":$external},"schemas":{"B":{}}""",
+                    "/components/responses/x-a/${'$'}ref",
+                ),
+                unused(
+                    "a reference of a callback expression called default",
+                    """{"get":{"callbacks":{"c":{"default":$external}}}}""",
+                    "/paths/~1a/get/callbacks/c/default/${'$'}ref",
+                ),
+                unused(
+                    "a reference of a link",
+                    ok("""{"links":{"l":$external}}"""),
+                    "/paths/~1a/get/responses/200/links/l/${'$'}ref",
+                ),
+                Row(
+                    "a reference behind a local one into an extension",
+                    ok(json(ref("#/components/x-schemas/A"))),
+                    """"x-schemas":{"A":{"items":$external}},"schemas":{"B":{$withX}}""",
+                    """"x-schemas":{"A":{"items":$external}},"schemas":{"B":{}}""",
+                    "/components/x-schemas/A/items/${'$'}ref",
+                ),
+                unused(
+                    "a reference behind two local ones into a default",
+                    ok(json(ref("#/components/schemas/A/default"))),
+                    "/components/schemas/A/enum/0/items/${'$'}ref",
+                    ""","A":{"default":${ref("#/components/schemas/A/enum/0")},"enum":[{"items":$external}]}""",
+                ),
+                unused("a local reference without a target", "{}", null, ""","A":{"items":${ref("#/nowhere")}}"""),
+            )
+
     /** The [section] of the components loses `N`, which the [path] refers to by the document's own URI at [reference]. */
     private fun removedComponent(
         section: String,
@@ -234,7 +324,7 @@ class UnfollowedReferenceTest {
 
     @TestFactory
     fun `any change is breaking once a document holds a reference that is not followed`(): List<DynamicTest> =
-        (schemas + otherComponents + unaffected).map { row ->
+        (schemas + otherComponents + unaffected + data + names).map { row ->
             dynamicTest(row.name) {
                 val changes = OpenApiComparison(document(row.path, row.baseline), document(row.path, row.current)).compare()
 

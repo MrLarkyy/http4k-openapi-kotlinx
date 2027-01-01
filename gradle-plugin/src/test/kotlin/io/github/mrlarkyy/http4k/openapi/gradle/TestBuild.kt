@@ -11,11 +11,13 @@ import java.nio.file.Files
 
 /**
  * A temporary build that applies the plugin under test; [gradleVersion] null means the Gradle running the tests. The
- * name of its directory starts with [directoryName].
+ * name of its directory starts with [directoryName]. With [pluginFromClasspath] false, the build has to resolve the
+ * plugin from a repository, as a user's build does.
  */
 internal class TestBuild(
     private val gradleVersion: String? = null,
     directoryName: String = "http4k-openapi",
+    private val pluginFromClasspath: Boolean = true,
 ) : AutoCloseable {
     private val directory: File = Files.createTempDirectory(directoryName).toFile()
 
@@ -31,6 +33,13 @@ internal class TestBuild(
         file.parentFile.mkdirs()
         file.writeText(content)
     }
+
+    /** Copies the files of [source] into the build. */
+    fun copy(source: File) {
+        source.copyRecursively(directory, overwrite = true)
+    }
+
+    fun path(path: String): String = directory.resolve(path).absolutePath
 
     /** A build that runs [provider] of the `sample` source set on the [http4k] entry of the supported range. */
     fun sample(
@@ -122,8 +131,8 @@ internal class TestBuild(
             GradleRunner
                 .create()
                 .withProjectDir(directory)
-                .withPluginClasspath()
                 .withArguments(*arguments, "--stacktrace")
+        if (pluginFromClasspath) runner.withPluginClasspath()
         gradleVersion?.let { runner.withGradleVersion(it) }
         return runner
     }

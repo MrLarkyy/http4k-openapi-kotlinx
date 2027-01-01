@@ -1,7 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /** A reference to [target] at the [pointer] of a document that is not followed: what it leads to is not known. */
@@ -9,20 +8,6 @@ internal data class UnfollowedReference(
     val pointer: String,
     val target: String,
 ) {
-    /** An [element] by its [key] in what is at [parent]. Pointers are only written out for the one that is reported. */
-    private class Place(
-        val parent: Place?,
-        val key: String,
-        val element: JsonElement,
-    ) {
-        fun pointer(): String =
-            generateSequence(this, Place::parent)
-                .toList()
-                .dropLast(1)
-                .reversed()
-                .joinToString("") { "/" + it.key.replace("~", "~0").replace("/", "~1") }
-    }
-
     companion object {
         private const val SCHEMAS = "#/components/schemas/"
         private val UNIONS = listOf("oneOf", "anyOf")
@@ -33,30 +18,14 @@ internal data class UnfollowedReference(
         /** Which schema these mean depends on the way that led to them. */
         private val DYNAMIC = listOf("\$dynamicRef", "\$recursiveRef")
 
-        /**
-         * The first one in [document], in the order of its keys. Looks at every member, also at examples and extensions:
-         * a schema can be anywhere that some reference points at.
-         */
-        fun first(document: DocumentSide): UnfollowedReference? {
-            val pending = ArrayDeque<Place>()
-            pending.add(Place(null, "", document.root))
-            while (pending.isNotEmpty()) {
-                val place = pending.removeLast()
-                when (val element = place.element) {
-                    is JsonArray -> {
-                        for (index in element.indices.reversed()) pending.add(Place(place, "$index", element[index]))
-                    }
-
-                    is JsonObject -> {
-                        val found = of(element, document) ?: scheme(place, element, document)
-                        found?.let { (key, target) -> return UnfollowedReference("${place.pointer()}/$key", target) }
-                        for (key in element.keys.sortedDescending()) pending.add(Place(place, key, element.getValue(key)))
-                    }
-
-                    else -> {}
-                }
-            }
-            return null
+        /** The one that the object at [place] in [document] itself holds. */
+        fun at(
+            place: DocumentReferences.Place,
+            document: DocumentSide,
+        ): UnfollowedReference? {
+            val node = place.element as? JsonObject ?: return null
+            val found = of(node, document) ?: scheme(place, node, document)
+            return found?.let { (key, target) -> UnfollowedReference("${place.pointer()}/$key", target) }
         }
 
         /** The keyword and the target of a reference that [node] itself holds. */
@@ -72,12 +41,12 @@ internal data class UnfollowedReference(
 
         /** A security scheme that the document or operation at [place] names by a URI instead of its name (OpenAPI 3.2). */
         private fun scheme(
-            place: Place,
+            place: DocumentReferences.Place,
             node: JsonObject,
             document: DocumentSide,
         ): Pair<String, String>? {
             val inOperation = place.key in DocumentSide.METHODS || place.parent?.key == "additionalOperations"
-            if (place.parent != null && !inOperation) return null
+            if (place.element !== document.root && !inOperation) return null
             val names = (node["security"] as? JsonArray).orEmpty().flatMap { (it as? JsonObject).orEmpty().keys }
             val uri = names.firstOrNull { !COMPONENT_NAME.matches(it) && it !in document.components("securitySchemes") }
             return uri?.let { "security" to it }

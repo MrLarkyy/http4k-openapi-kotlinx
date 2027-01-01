@@ -20,29 +20,46 @@ internal class OpenApiComparison(
 
         val old = collector.before.child(baseline, "paths", "")
         val new = collector.after.child(current, "paths", "")
+        val templates = PathTemplates(old.keys.filter { '{' in it && !it.startsWith("x-") })
         for (path in (old.keys + new.keys).filterNot { it.startsWith("x-") }.sorted()) {
-            val pointer = "/paths/${path.replace("~", "~0").replace("/", "~1")}"
+            val pointer = pointer(path)
             val oldItem = old[path]
             val newItem = new[path]
             if (newItem == null) {
                 collector.breaking(pointer, "path removed")
-            } else if (oldItem == null) {
-                collector.compatible(pointer, "path added")
+                continue
+            }
+            // A more concrete path takes requests from the templates that cover it.
+            val covering =
+                lazy {
+                    templates.covering(path).map {
+                        OperationComparison.Template(old.getValue(it.template), pointer(it.template), it.arguments)
+                    }
+                }
+            if (oldItem == null) {
+                val breaks = collector.breaks { covering.value.forEach { operations.addedPath(newItem, pointer, it) } }
+                if (!breaks) collector.compatible(pointer, "path added")
             } else {
-                operations.pathItem(oldItem, newItem, pointer)
+                operations.pathItem(oldItem, newItem, pointer, covering)
             }
         }
         security.schemes()
-        servers.compare(listOf(baseline), listOf(current), "")
+        servers.compare(listOf("" to baseline), listOf("" to current))
         collector.otherMembers(baseline, current, HANDLED, "")
         unfollowed(collector)
         return collector.changes()
     }
 
-    /** A reference that is not followed can lead to any part of the document, so with one any difference may be breaking. */
+    private fun pointer(path: String): String = "/paths/${path.replace("~", "~0").replace("/", "~1")}"
+
+    /**
+     * A reference that is not followed can lead to any part of the document, so with one any difference may be breaking,
+     * other than one of the [InfoTexts].
+     */
     private fun unfollowed(collector: ChangeCollector) {
-        if (baseline - "info" == current - "info") return
-        val found = UnfollowedReference.first(collector.before) ?: UnfollowedReference.first(collector.after) ?: return
+        if (InfoTexts.without(baseline) == InfoTexts.without(current)) return
+        val found =
+            DocumentReferences.of(collector.before).unfollowed ?: DocumentReferences.of(collector.after).unfollowed ?: return
         collector.breaking(
             found.pointer,
             "the documents differ and hold a reference that is not followed, to '${found.target}', so the change cannot be classified",

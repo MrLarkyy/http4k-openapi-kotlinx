@@ -16,6 +16,9 @@ internal object ComparisonMain {
     /** The [ComparisonReport]. */
     const val REPORT: String = "report.txt"
 
+    /** The [ChangeReport], written before the [REPORT]. */
+    const val CHANGES: String = "changes.txt"
+
     /** Why a document cannot be read or compared; written instead of the [REPORT]. */
     const val FAILURE: String = "failure.txt"
 
@@ -52,7 +55,13 @@ internal object ComparisonMain {
         val approved = OpenApiDocument.read(baseline)
         val generated = OpenApiDocument.read(document)
         return try {
-            ComparisonReport.of(OpenApiComparison(approved.root, generated.root).compare())
+            // Equal documents pass, also ones that the comparison itself would reject.
+            val found =
+                if (approved.root == generated.root) emptyList() else OpenApiComparison(approved.root, generated.root).compare()
+            // Both reports list the same changes.
+            val changes = ReportedChanges.of(found, approved.root, generated.root)
+            ChangeReport.write(File(CHANGES), changes, approved.root, generated.root)
+            ComparisonReport.of(changes)
         } catch (failed: DocumentException) {
             val reason = ComparisonReport.printable(failed.message.orEmpty())
             throw DocumentException("$reason (baseline $baseline, generated $document)", failed)

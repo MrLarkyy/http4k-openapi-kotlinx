@@ -15,10 +15,29 @@ internal class DocumentSide(
     /** Which document this is, for error messages. */
     private val name: String,
 ) {
+    /** A path item with what stands beside its `$ref`s: [merged], the [parts] it came from, and whether two disagree. */
+    class PathItem(
+        val merged: JsonObject,
+        val parts: List<JsonObject>,
+        val conflicting: Boolean,
+    )
+
+    /** The end of a chain of references, with the reference objects after the first one, outermost first. */
+    private class Followed(
+        val target: JsonObject,
+        val references: List<JsonObject>,
+    )
+
     private val resolver = RefResolver(root, name)
-    private val followed = HashMap<String, JsonObject>()
+    private val followed = HashMap<String, Followed>()
 
     fun target(ref: String): JsonElement = resolver.target(ref)
+
+    /** Whether [ref] points into this document. */
+    fun isLocal(ref: String): Boolean = resolver.isLocal(ref)
+
+    /** Where the [pointer] of a change points in this document; `null` when that is not known. */
+    fun place(pointer: String): RefResolver.Reached? = resolver.place(pointer)
 
     /** The components of one kind, such as `responses`, by their names. */
     fun components(section: String): JsonObject = child(child(root, "components", ""), section, "/components")
@@ -27,15 +46,53 @@ internal class DocumentSide(
     fun localRef(node: JsonObject): String? =
         (node["\$ref"] as? JsonPrimitive)?.takeIf { it.isString && resolver.isLocal(it.content) }?.content
 
-    /** The object [element] with local `$ref`s followed; any other `$ref` stays in the result. */
+    /**
+     * The object [element] with local `$ref`s followed; any other `$ref` stays in the result. Beside a `$ref` only the
+     * summary and the description replace those of the target; OpenAPI ignores the other members.
+     */
     fun dereference(
         element: JsonElement,
         pointer: String,
     ): JsonObject {
         val node = obj(element, pointer)
         val ref = localRef(node) ?: return node
-        val target = followed.getOrPut(ref) { follow(ref) }
-        return if (node.size == 1) target else JsonObject(target + (node - "\$ref"))
+        val end = followed.getOrPut(ref) { follow(ref) }
+        val overrides = HashMap<String, JsonElement>()
+        for (reference in end.references.asReversed() + node) {
+            for (key in OVERRIDING) reference[key]?.let { overrides[key] = it }
+        }
+        return if (overrides.isEmpty()) end.target else JsonObject(end.target + overrides)
+    }
+
+    /** The members that OpenAPI ignores beside the local `$ref`s of [element], extensions aside. */
+    fun ignoredBeside(
+        element: JsonElement,
+        pointer: String,
+    ): List<Map<String, JsonElement>> {
+        val node = obj(element, pointer)
+        val ref = localRef(node) ?: return emptyList()
+        return (listOf(node) + followed.getOrPut(ref) { follow(ref) }.references)
+            .map { reference -> reference.filterKeys { it != "\$ref" && it !in OVERRIDING && !it.startsWith("x-") } }
+            .filter { it.isNotEmpty() }
+    }
+
+    fun pathItem(
+        element: JsonElement,
+        pointer: String,
+    ): PathItem {
+        val node = obj(element, pointer)
+        val ref = localRef(node) ?: return PathItem(node, listOf(node), false)
+        val end = followed.getOrPut(ref) { follow(ref) }
+        val merged = LinkedHashMap<String, JsonElement>(end.target)
+        var conflicting = false
+        for (reference in end.references.asReversed() + node) {
+            for ((key, value) in reference) {
+                if (key == "\$ref") continue
+                val replaced = merged.put(key, value)
+                if (replaced != null && replaced != value && key !in OVERRIDING && !key.startsWith("x-")) conflicting = true
+            }
+        }
+        return PathItem(JsonObject(merged), listOf(node) + end.references + end.target, conflicting)
     }
 
     fun obj(
@@ -87,15 +144,15 @@ internal class DocumentSide(
         return operations
     }
 
-    private fun follow(start: String): JsonObject {
+    private fun follow(start: String): Followed {
         val chain = HashSet<String>()
         var ref = start
-        var siblings = JsonObject(emptyMap())
+        val references = ArrayList<JsonObject>()
         while (true) {
             if (!chain.add(ref)) resolver.fail(ref, "leads back to itself")
             val node = obj(resolver.target(ref), ref)
-            val next = localRef(node) ?: return if (siblings.isEmpty()) node else JsonObject(node + siblings)
-            if (node.size > 1) siblings = JsonObject((node - "\$ref") + siblings)
+            val next = localRef(node) ?: return Followed(node, references)
+            if (node.size > 1) references.add(node)
             ref = next
         }
     }
@@ -113,5 +170,7 @@ internal class DocumentSide(
         val METHODS: List<String> = listOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
 
         private const val MAX_QUOTED = 200
+
+        private val OVERRIDING = listOf("summary", "description")
     }
 }

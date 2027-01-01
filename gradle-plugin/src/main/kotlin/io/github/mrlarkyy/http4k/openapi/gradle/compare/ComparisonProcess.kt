@@ -25,7 +25,8 @@ internal class ComparisonProcess(
         val failure = directory.resolve(ComparisonMain.FAILURE)
         val output = directory.resolve("output.txt")
         // Nothing of an earlier run may pass for the result of this one.
-        listOf(report, failure, output).forEach { Files.deleteIfExists(it.toPath()) }
+        val changes = directory.resolve(ComparisonMain.CHANGES)
+        listOf(report, changes, failure, output).forEach { Files.deleteIfExists(it.toPath()) }
         val paths = listOf(baseline, document).joinToString(ComparisonMain.SEPARATOR.toString()) { it.absolutePath }
         directory.resolve(ComparisonMain.DOCUMENTS).writeText(paths)
         copyChecker()

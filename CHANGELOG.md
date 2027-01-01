@@ -70,19 +70,58 @@ and Security. Entries are written for users of the library and name every breaki
   `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx`.
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
   tested against the lowest, current and newest versions.
-- Gradle plugin `io.github.mrlarkyy.http4k-openapi` (Gradle 9.0 and newer, not published yet): the `generateOpenApi`
-  task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
+- Gradle plugin `io.github.mrlarkyy.http4k-openapi` (artifact `http4k-openapi-gradle-plugin`, Gradle 9.0 and newer, not
+  published yet) with a usage guide in the README and an example build under `samples/gradle-plugin`: the
+  `generateOpenApi` task writes the OpenAPI document of the contract that the function named in `http4kOpenApi.contractProvider` returns.
   The function runs in a separate JVM on the project's runtime classpath and in the project directory. The task is
   cacheable; declare files that the function reads as inputs of the task (`inputs.file`).
 - The plugin's `checkOpenApi` task, run by `check`: it compares the generated document with the approved one in
   `openapi/baseline.json` (`http4kOpenApi.baselineFile`), lists the changes (at most 1000 of each kind) and fails on
   those that can break a client of the baseline, such as a removed operation, server URL, request property or response
   property or a new required request property. A removed request property counts because a strict server rejects it and
-  a lenient one drops it; accept it by updating the baseline. Limitation: while either document holds a reference that
+  a lenient one drops it; accept it by updating the baseline. Schemas are read by the document's OpenAPI version, so
+  these fail as well: a schema that no longer accepts null through its `type`, `enum`, `allOf`, union or a reference in
+  them, or whose `oneOf` accepts it in two branches, also nested ones, and so rejects it; `nullable` or a boolean
+  exclusive bound left in when a document moves from 3.0 to 3.1; keywords next to a `$ref` that 3.0 ignores or that
+  conflict with the referenced schema; a changed `xml` object. So do: a property added where `additionalProperties`
+  gave it another schema or, in a response, allowed none; a request property given a schema that restricts it where any
+  value was allowed, because `additionalProperties` was `true` or `{}` or the property was required without a schema; an
+  `allOf` member removed from a request when it, or a schema it refers to, declares a property; an `allOf` member removed
+  from a request or added to a response when it, or a schema it refers to, does something else than declare properties,
+  restrict values or annotate them, such as name an XML element; a property that moves from
+  one `allOf` member or union branch to another part of the schema; a required response property that had no schema
+  declared becoming optional; any change, also an added property, in or
+  below a schema with a keyword that the comparison does not model, such as `patternProperties`,
+  `unevaluatedProperties`, `if` or `not`, or whose own keywords, `$ref`, `allOf` members and unions describe one property,
+  the items of a list or the values of a map twice or restrict each other's properties by `additionalProperties`; and a
+  `oneOf` branch added to a request or removed from a response that may share values with another, unless their JSON
+  types, a required `enum` or `const` property or a discriminator tell them apart. And so do: a status, media type, path
+  or operation of one added with a contract that contradicts the range, default, media type without parameters or less
+  concrete path template which covered it before, such as `application/json;v=2` beside `application/json` or
+  `/u/{id}/p/latest` beside `/u/{id}/p/{pid}`, where what the added one lacks is listed at the one that
+  covered it; a `3XX` or default response removed where the baseline declares no `2XX`; a changed member that OpenAPI ignores beside a `$ref`, or a conflict between a path item and the members beside its `$ref`; a
+  changed `encoding`, also behind a `$ref`; and a changed list that holds a parameter or a server URL twice.
+  Limitation: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it can alter
+  which branch a value matches, so a branch widened until it overlaps another one can be listed as compatible.
+  Limitation: in a union of several schemas, any change of what a branch without a `$ref` accepts or declares fails,
+  also a harmless one such as an added optional property, because it is read as one branch removed and another added.
+  Limitation: while either document holds a reference that
   the check does not follow, such as a `$ref` to another document, a `$dynamicRef` or a `discriminator` without `oneOf`
-  or `anyOf`, any change of the document outside `info` fails until the baseline is updated. The comparison runs in a
-  separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed or oversized baseline, or one that needs
-  more than that, fails the task; nothing is read from the network.
+  or `anyOf`, where OpenAPI gives it a meaning (not in example, default or extension data), any change of the document
+  fails until the baseline is updated, other than one of the texts of `info` (title, summary, description, terms of
+  service, version). The comparison runs in a separate JVM limited to 2 GiB of heap and 2 minutes. A missing, malformed
+  or oversized baseline, or one that needs more than that, fails the task; nothing is read from the network. Every
+  difference from the baseline, with its JSON pointer and whether it is breaking, not compared or compatible, is written
+  to `build/reports/openapi/changes.txt` (`http4kOpenApi.reportFile`); a difference is listed as compatible only where
+  the comparison knows that no reference leads to it that the comparison does not read there as what it is by its place.
+  A change is listed once, in the log and in the report: one that is found in more than one way, for a request and a
+  response that use one schema or through two references to it (by a pointer, also percent-encoded, an `$id`, an anchor
+  or a schema that only refers on), is in the strictest class found for it. A change that is compatible where the
+  comparison reads it is listed as not compared when a part that is not compared refers to its place, such as a
+  callback, a response header or the `operationRef` of a link, and while a reference is not followed. The
+  `operationRef` of a link to another document counts as such a reference in the lists but does not fail the task.
+- The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
+  for, never as part of `check`.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,
   aliases of `checkKotlinAbi` and `updateKotlinAbi`), ktlint and a check that `core` stays free of http4k.
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the
