@@ -8,6 +8,8 @@ val endToEndTest = sourceSets.create("endToEndTest")
 dependencies {
     implementation(libs.jackson.databind)
 
+    testImplementation(libs.junit.jupiter)
+
     "endToEndTestImplementation"(sourceSets.main.get().output)
     "endToEndTestImplementation"(platform(libs.junit.bom))
     "endToEndTestImplementation"(libs.junit.jupiter)

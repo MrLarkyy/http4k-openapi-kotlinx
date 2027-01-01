@@ -61,7 +61,8 @@ flowchart LR
 | `java-client`     | a client of the API written in Java                                         |
 | `container-tests` | tests against a real Postgres and Kafka, and end-to-end tests of the stack  |
 
-The boundaries between them are described in ADR 0001.
+The boundaries between them are described in ADR 0001. `java-client` is outside them: it knows only the HTTP API and
+depends on no other module.
 
 The jOOQ classes are generated from the migrations during the build, without a database.
 
@@ -105,9 +106,10 @@ containers and runs the service against them until stopped. It needs Docker, and
 ./gradlew :reference-service:app:stopLocal   # removes the containers and their data
 ```
 
-The API and Grafana are at the same addresses as above. With the containers up, [`local/verify-trace.sh`](local/verify-trace.sh) runs the service, pays an order and waits
-until its trace is in Grafana; CI runs it on every pull request. It refuses to run while port 8080 is in use, and at the
-end stops only the service it started.
+The API and Grafana are at the same addresses as above. With the containers up,
+[`local/verify-trace.sh`](local/verify-trace.sh) runs the service, pays an order and waits until its trace is in Grafana;
+CI runs it on every pull request. It refuses to run while port 8080 is in use, and at the end stops only the service it
+started.
 
 - **Traces** of the service `reference-service`: the payment request, its database statements, the publication of each
   event by the relay and its consumption form one trace. An incoming `traceparent` header is continued.

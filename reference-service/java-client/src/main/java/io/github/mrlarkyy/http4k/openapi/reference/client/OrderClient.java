@@ -16,8 +16,9 @@ import tools.jackson.databind.json.JsonMapper;
  * Calls the API of the reference order service.
  *
  * <p>Every method throws {@link OrderApiException} when the service answers with an error, and {@link IOException} when
- * it cannot be reached or does not answer in time. Each POST takes an idempotency key of the caller: repeating a request
- * with the same key runs it once.
+ * it cannot be reached, does not answer in time or answers a success with a body that is not the expected JSON. An order
+ * id that is empty, {@code .} or {@code ..} is refused with an {@link IllegalArgumentException}. Each POST takes an
+ * idempotency key of the caller: repeating a request with the same key runs it once.
  */
 public final class OrderClient implements AutoCloseable {
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
@@ -79,7 +80,11 @@ public final class OrderClient implements AutoCloseable {
     }
 
     private static String orderPath(String orderId) {
-        // Encoded, so that an identifier cannot change which resource is called.
+        // Encoding keeps an identifier within one path segment. It leaves dots, so the segments a server or proxy
+        // resolves away are refused.
+        if (orderId.isEmpty() || orderId.equals(".") || orderId.equals("..")) {
+            throw new IllegalArgumentException("Not an order id: \"" + orderId + "\"");
+        }
         return "/orders/" + URLEncoder.encode(orderId, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
@@ -97,10 +102,20 @@ public final class OrderClient implements AutoCloseable {
         var request = builder.build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString());
         int status = response.statusCode();
+        var call = request.method() + " " + request.uri().getPath();
         if (status < 200 || status >= 300) {
-            throw new OrderApiException(request.method() + " " + request.uri().getPath(), status, problem(response));
+            throw new OrderApiException(call, status, problem(response));
         }
-        return json.readValue(response.body(), type);
+        var unreadable = call + " answered " + status + " with a body that is not the expected JSON";
+        try {
+            T result = json.readValue(response.body(), type);
+            if (result == null) {
+                throw new IOException(unreadable);
+            }
+            return result;
+        } catch (JacksonException e) {
+            throw new IOException(unreadable, e);
+        }
     }
 
     // A proxy or a crash can answer with anything, which must not hide the status behind a parse error.
