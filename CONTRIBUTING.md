@@ -72,7 +72,10 @@ The OpenAPI column lists every affected version; only 6.61.0.0 renders 3.2.
 
 `KotlinxApiRenderer` repairs the document http4k assembles: it leaves out a `description` without a value and empty
 `required` lists, and replaces the `oneOf` of several examples of one body with their schema when they share one, and
-with an `anyOf` of their schemas otherwise.
+with an `anyOf` of their schemas otherwise. It rewrites only a union that http4k built from several examples
+(`BodyContent.OneOfSchemaContent`); the `oneOf` in the schema of a single example stays. Several web or multipart form
+examples of one body are an exception: http4k writes an empty `oneOf` and keeps the forms only in a private member, so
+the renderer writes `{"type":"object"}` without fields, which `SeveralFormExamplesTest` pins.
 
 Every golden document is validated, so an invalid rendering cannot be approved. `KotlinxApiRenderer` builds
 schemas only for examples it can read a class or object descriptor from; all other examples are delegated to http4k
