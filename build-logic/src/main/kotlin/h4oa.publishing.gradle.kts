@@ -61,6 +61,10 @@ signing {
     }
 }
 
-tasks.withType<Sign>().configureEach {
-    notCompatibleWithConfigurationCache("The signing key must not be stored in the configuration cache.")
+// Only with a key: the Gradle plugin publishing plugin adds Sign tasks also without one, and a build that has no key
+// has none to store, so it keeps its configuration cache.
+if (providers.environmentVariable("SIGNING_KEY").isPresent) {
+    tasks.withType<Sign>().configureEach {
+        notCompatibleWithConfigurationCache("The signing key must not be stored in the configuration cache.")
+    }
 }

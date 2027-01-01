@@ -6,8 +6,13 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import org.gradle.testkit.runner.TaskOutcome
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.xpath.XPathFactory
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
@@ -49,6 +54,48 @@ class PublishedPluginTest {
             assertEquals(emptyList(), nullMembers(Json.parseToJsonElement(build.text("build/openapi/openapi.json")), ""))
             assertContains(environment.output, "io.github.mrlarkyy:http4k-openapi-gradle-plugin:")
         }
+    }
+
+    @TestFactory
+    fun `a published POM of the plugin carries the metadata of the project`(): List<DynamicTest> =
+        listOf("pluginMaven", "http4kOpenApiPluginMarkerMaven").map { publication ->
+            dynamicTest(publication) {
+                val pom = File(property("h4oa.publications"), "$publication/pom-default.xml")
+
+                assertEquals(
+                    mapOf(
+                        "name" to "http4k OpenAPI",
+                        "description" to "Generates the OpenAPI document of an http4k contract at build time.",
+                        "url" to "https://github.com/MrLarkyy/http4k-openapi-kotlinx",
+                        "licenses/license/name" to "The Apache License, Version 2.0",
+                        "licenses/license/url" to "https://www.apache.org/licenses/LICENSE-2.0.txt",
+                        "scm/url" to "https://github.com/MrLarkyy/http4k-openapi-kotlinx",
+                        "scm/connection" to "scm:git:https://github.com/MrLarkyy/http4k-openapi-kotlinx.git",
+                        "scm/developerConnection" to "scm:git:ssh://git@github.com/MrLarkyy/http4k-openapi-kotlinx.git",
+                    ),
+                    members(
+                        pom,
+                        "name",
+                        "description",
+                        "url",
+                        "licenses/license/name",
+                        "licenses/license/url",
+                        "scm/url",
+                        "scm/connection",
+                        "scm/developerConnection",
+                    ),
+                )
+            }
+        }
+
+    /** The texts of the elements of the project of [pom] at [paths]. */
+    private fun members(
+        pom: File,
+        vararg paths: String,
+    ): Map<String, String> {
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(pom)
+        val xpath = XPathFactory.newInstance().newXPath()
+        return paths.associateWith { xpath.evaluate("/project/$it", document) }
     }
 
     /** The pointers of the null values in [element], which is at [pointer]. */
