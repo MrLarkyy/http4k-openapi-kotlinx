@@ -24,14 +24,26 @@ It scans the main classes of `http4k`; the check lives in the unpublished `linka
 
 ## Public API
 
-The Kotlin Gradle plugin ABI validation guards the public API of `core` and `http4k`; the dumps live in
-`<module>/api`. `apiCheck` (alias of `checkKotlinAbi`) must stay green and runs as part of `check`. Run
+The Kotlin Gradle plugin ABI validation guards the public API of `http4k`; its dump lives in
+`http4k/api`. `apiCheck` (alias of `checkKotlinAbi`) must stay green and runs as part of `check`. Run
 `./gradlew apiDump` (alias of `updateKotlinAbi`) only for a deliberate API change and commit the updated dump
 together with a changelog entry.
 
 ## Tests
 
 Every change needs tests. Run `./gradlew build` before opening a pull request.
+
+## Speed
+
+Generation has budgets for the reference contract in `http4k/src/test`. Neither check runs as part of `build`:
+
+```bash
+./gradlew :http4k:benchmarkTest                 # the time budgets, the tests tagged benchmark
+./gradlew :http4k:jmh                           # throughput and allocation, results in http4k/build/reports/jmh
+./gradlew :http4k:jmh -PjmhIncludes=firstSchema # only the benchmarks matching a regular expression
+```
+
+Compare the JMH results with `http4k/src/jmh/budgets.json`. Numbers from different machines are not comparable.
 
 ## Golden files
 

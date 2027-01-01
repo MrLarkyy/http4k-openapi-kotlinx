@@ -1,0 +1,8 @@
+{
+  "epic": "H4OA-4",
+  "benchmarks": {
+    "GenerationBenchmark.firstSchema": { "task": "H4OA-15", "min": 70, "unit": "ops/s", "maxAlloc": 21000000 },
+    "GenerationBenchmark.repeatedSchema": { "task": "H4OA-15", "min": 30000, "unit": "ops/s", "maxAlloc": 85000 },
+    "GenerationBenchmark.repeatedDocument": { "task": "H4OA-15", "min": 4000, "unit": "ops/s", "maxAlloc": 425000 }
+  }
+}
