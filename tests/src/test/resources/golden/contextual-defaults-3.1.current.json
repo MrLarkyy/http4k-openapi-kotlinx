@@ -1,0 +1,99 @@
+{
+  "components": {
+    "schemas": {
+      "Offer": {
+        "properties": {
+          "channel": {
+            "default": "web",
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "priority": {
+            "default": 1,
+            "format": "int32",
+            "type": "integer"
+          },
+          "total": {
+            "pattern": "^[0-9]+ [A-Z]{3}$",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "type": "string"
+          },
+          "year": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "until"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {}
+  },
+  "info": {
+    "description": "",
+    "title": "golden",
+    "version": "v1"
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "openapi": "3.1.0",
+  "paths": {
+    "/offers": {
+      "post": {
+        "deprecated": false,
+        "description": "Defaults beside contextual values.",
+        "operationId": "postOffers",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "total": "1250 EUR",
+                "until": "2019-03-04"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Offer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "total": "1250 EUR",
+                  "until": "2019-03-04"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Offer"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "",
+      "url": "/"
+    }
+  ],
+  "tags": []
+}

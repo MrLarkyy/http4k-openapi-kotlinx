@@ -148,12 +148,15 @@ defined once. `required` lists the properties in declaration order.
   (default 32, at most 256) and the number of schemas (default 4096). Going beyond fails with the path to the type.
 - `Byte`, `Short` and `Int` are `integer`/`int32`, `Long` is `integer`/`int64`, `Float` is `number`/`float`, `Double`
   is `number`/`double`, `Char` is a `string` of length 1. Enums list their serial names.
+- Values of `x-` extensions are written as given, also when a schema that they mention is renamed.
 - Nullable properties use `nullable: true` in OpenAPI 3.0 and a `null` type from 3.1 on.
 - A property with a default is not `required`, and neither is a nullable one when the `Json` has
   `explicitNulls = false`.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
   without the optional properties and with changed values, whatever `encodeDefaults` says, so the constructors and
-  serializers of your classes run several times, also with values that are not in your example.
+  serializers of your classes run several times, also with values that are not in your example. When one of them calls
+  the same renderer meanwhile, that call does not read the defaults of the class again and shows none that are not
+  known yet.
 - There is no `default` when the class does not occur in any example that can be decoded, when the value is longer
   than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
   property, or different in two objects of an example, two examples or two classes with one serial name. Each object
@@ -167,6 +170,11 @@ defined once. `required` lists the properties in declaration order.
   objects change together. An object that does not come back with the values it was given counts as rejected, such as
   one that a serializer skips, replaces or corrects. When one of several is rejected, or a set drops one for another
   with different values, each of them is decoded without the others, unless there are more than 16 different ones.
+- The size of a collection has to be seen to grow too: when no larger list, set or map is accepted, as with
+  `require(names.size <= 1)` and one name, the other properties have no `default`. The added entry differs from the last
+  one in all of its properties where that is accepted, otherwise in fewer or in none, and the entries are also tried
+  with the last one in front, so that a default that compares them is left out. A collection that has every value of an
+  enum or a `Boolean`, as items or as keys, needs no larger one.
 - The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
   subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
   made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other properties have no `default`.
@@ -178,13 +186,42 @@ defined once. `required` lists the properties in declaration order.
   the places inside that one stay as they are: with `val parent: Person? = null` and no parent in the example,
   `parent?.parent?.name ?: "x"` is seen to change and has no `default`, while `parent?.parent?.parent?.name ?: "x"`
   passes as constant.
-- A value of a type with a [schema override](#schema-overrides), or one that does not look like its descriptor, counts
-  as a value that accepts no change, whatever the example holds. A property that is or contains such a value, required
-  or not, therefore removes the `default` of every other property of its class.
-- What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
-  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
-  inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
-  every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, what one of
+- A required, non-null `@Contextual` property of the class itself, with a serializer in the `serializersModule` and a
+  [schema override](#schema-overrides), that the example writes as a JSON string, number or boolean is changed as that
+  scalar: a text or number keeps the other defaults only when every character of it was seen to change in a text of the
+  same length in the same object, apart from spaces and `- . : _ / ,`, and from the `T` and `Z` of an ISO date or time.
+  A change of the letter case alone does not count. So a check that allows only a few currencies or wants a check digit,
+  as in an IBAN, still leaves them out, and so does a symbol such as `$` or `@` that no accepted change replaces. The
+  minus of the first number, the letter case and the `Z` of an ISO time are changed too, and zero, midnight and
+  1970-01-01 are tried, so that a default that tells them is left out where the changed value is accepted.
+- kotlinx.serialization does not say what a default expression reads. Beside such a contextual value a default is
+  therefore left out when a trial decoding shows that it needs the value: the object is decoded with `null` in place of
+  the value, beside the other values of your example and beside each changed value that is accepted (of a text or of
+  another contextual value only the first three changes), and a default that fails then, such as
+  `total.amount.length`, is left out. Contextual values of one class that are equal are replaced together, for a
+  default such as `if (from == to) from.decimals else 0`. When the class itself reads the value, in an `init` block or
+  for a `@Transient` property, or when it is in a set that reads it for its hash code or in an outer class that reads
+  it, none of the properties have a `default`. Neither have they where a serializer skips or replaces an object that is
+  rejected, because that would hide a default that fails without the value.
+- Such trials cannot prove that a default never reads the value. A default that reads it only under a condition is
+  published as if it were constant unless a decoding with `null` in place of the value meets that condition; that the
+  example itself meets it is not enough. One that reads the value inside `runCatching` or `try` is published too, as is
+  one where a serializer of the object, or of what holds it, replaces a JSON `null` with a value but rejects a missing
+  key. When a default of yours reads a contextual value under a condition, leave it out with `withoutDefault` of
+  [`SchemaOverrides`](#schema-overrides), which is described below.
+- Every other value of a type with a schema override, and one that does not look like its descriptor, counts as a value
+  that accepts no change, whatever the example holds: an optional or nullable property, one of a class inside the
+  property, one in a value class, a list item, a map key or value, a JSON object or array, a text without letters or
+  digits or longer than 64 characters. A property that is or contains such a value therefore removes the `default` of
+  every other property of its class.
+- What no run shows passes as constant: a comparison of a whole value with one that neither an example nor a changed
+  value has, such as `country == "CZ"` without a Czech example or a look into a fixed map, a comparison of two values
+  that no run makes equal, other than contextual ones of the class itself, a condition on a combination of values that
+  was not tried, where the inside of a made-up second item or entry is changed only all at once, a part of a text that a
+  check keeps the same in every accepted value, what all tried texts of a contextual value have in common when a default
+  reads it as a text, such as the length in `"$total".length`, a condition on another default that is computed itself,
+  a size of a collection more than two entries away from the one in the example, a relation of its entries that needs
+  one the class rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of
   more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
   a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
   noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
@@ -421,7 +458,7 @@ The `components/schemas` of its document is:
 ```
 
 - `withoutDefault("shop.Market", "region")` leaves out the `default` of `region`, while `priority` keeps its own. The
-  properties of `Price` itself could not have one next to the overridden `total`.
+  properties of `Price` itself could not have one next to `attributes`, whose overridden JSON is an object.
 - `type(Money::class.java, schema)` applies to the contextual elements of a class and to body examples of it; a
   primitive class and its boxed class are one key. `serialName("shop.Money", schema)` applies to every type with that
   serial name. A contextual element is looked up by its class first and then by the serial name of its descriptor.
@@ -450,13 +487,13 @@ The `components/schemas` of its document is:
 | kotlinx.serialization   | 1.8.0 to 1.13.0                | lowest, current and newest |
 
 The library is compiled against the lowest supported versions and its test suites also run against the current and
-newest ones. The [samples](samples) are the exception: they are compiled and tested against the lowest supported
-versions only.
+newest ones. The Kotlin and Java [samples](samples) are the exception: they are compiled and tested against the lowest
+supported versions only. The filters samples run with the tests of `filters`, on all three.
 
 http4k changed the `ApiInfo` constructor in 6.54.0.0, so code compiled against an earlier version does not link
 against a later one. Construct `ApiInfo` in your own code against the http4k version you use; the library never
-constructs it. A linkage test checks the kotlinx.serialization references of the `core` module and the http4k and
-kotlinx.serialization references of the `http4k` module against the lowest, current and newest versions.
+constructs it. Linkage tests check the http4k and kotlinx.serialization references of the `http4k` module, and the
+http4k references of `filters`, against the lowest, current and newest versions.
 
 http4k 6.54.0.0 and newer pull in kotlin-stdlib 2.4.0 and kotlinx-serialization 1.11.0, so projects that stay on
 Kotlin 2.2 need an older http4k.
@@ -833,7 +870,6 @@ checks the http4k references of the library against each.
 
 | Module  | Artifact                                                  | Contents                          |
 |---------|-----------------------------------------------------------|-----------------------------------|
-| `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
 | `filters` | `io.github.mrlarkyy:http4k-api-extras`                  | http4k server and client filters, independent of the OpenAPI modules |
 | `gradle-plugin` | `io.github.mrlarkyy:http4k-openapi-gradle-plugin`, not published yet | Gradle plugin, Gradle 9.0 and newer |

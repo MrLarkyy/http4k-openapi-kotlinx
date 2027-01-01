@@ -2377,6 +2377,84 @@ class DefaultValuesTest {
         val color: String = "grey",
     )
 
+    @Serializable
+    data class CurrencyCode(
+        val code: String,
+    ) {
+        init {
+            require(code.matches(Regex("[A-Z]{3}"))) { "no currency" }
+        }
+    }
+
+    @Serializable
+    data class CodeList(
+        val codes: List<CurrencyCode>,
+        val fixed: Int = 7,
+        val mixed: Boolean = codes.distinct().size > 1,
+        val sorted: Boolean = codes == codes.sortedBy { it.code },
+        val repeated: Boolean = codes.distinct().size < codes.size,
+        val closed: Boolean = codes.firstOrNull() == codes.lastOrNull(),
+    )
+
+    @Serializable
+    data class CodeMap(
+        val codes: Map<String, CurrencyCode>,
+        val fixed: Int = 7,
+        val mixed: Boolean = codes.values.distinct().size > 1,
+        val sorted: Boolean = codes.keys.toList() == codes.keys.sorted(),
+    )
+
+    @Serializable
+    data class TextList(
+        val texts: List<String>,
+        val fixed: Int = 7,
+        val sorted: Boolean = texts == texts.sorted(),
+        val repeated: Boolean = texts.distinct().size < texts.size,
+    )
+
+    @Serializable
+    data class RequiredCodes(
+        val codes: List<CurrencyCode>,
+        val fixed: Int = 7,
+        val mixed: Boolean = codes.distinct().size > 1,
+    ) {
+        init {
+            require(codes.isNotEmpty()) { "no codes" }
+        }
+    }
+
+    @Serializable
+    data class Priceable(
+        val sku: String,
+        val size: Size,
+        val amount: Int,
+    )
+
+    @Serializable
+    data class OneSizeOrder(
+        val lines: List<Priceable>,
+        val fixed: Int = 7,
+        val mixed: Boolean = lines.distinctBy { it.sku }.size > 1,
+    ) {
+        init {
+            require(lines.distinctBy { it.size }.size <= 1) { "more than one size" }
+        }
+    }
+
+    @Serializable
+    data class SizeSet(
+        val sizes: Set<Size>,
+        val fixed: Int = 7,
+        val sorted: Boolean = sizes.toList() == sizes.sorted(),
+    )
+
+    @Serializable
+    data class CodeBySize(
+        val codes: Map<Size, CurrencyCode>,
+        val fixed: Int = 7,
+        val mixed: Boolean = codes.values.distinct().size > 1,
+    )
+
     private class Case(
         val name: String,
         val expected: String,
@@ -3337,12 +3415,31 @@ class DefaultValuesTest {
         tests(
             // `to` is constant too, but the given `from` is rejected with it.
             Case("a range", """{"from":0,"fixed":7}""", Interval(20, 30), "Interval"),
-            Case("a limited list", """{"days":[1],"max":1,"step":5,"fixed":7}""", Window(), "Window"),
-            // `max` is constant too, but the given days are accepted only with the given `max`.
-            Case("a limited list that needs its limit", """{"days":[1],"step":5,"fixed":7}""", Window(listOf(1, 2), 3, 6), "Window"),
+            // No longer list is accepted beside the default `max`, so any other default may depend on the size.
+            Case("a limited list", """{"days":[1]}""", Window(), "Window"),
+            Case("a limited list that needs its limit", """{"days":[1]}""", Window(listOf(1, 2), 3, 6), "Window"),
             Case("a map of at most two keys", """{"name":"x","fixed":7}""", TwoQuotas(mapOf(Period.MONTH to Quota())), "TwoQuotas"),
             Case("two objects that may not have it both", """{"n":5,"m":0,"next":null}""", Couple(1, 1, Couple(2, 1)), "Couple"),
         )
+
+    @TestFactory
+    fun `a default that compares the entries of a collection is left out`(): List<DynamicTest> {
+        val euro = CurrencyCode("EUR")
+        val dollar = CurrencyCode("USD")
+        val pound = CurrencyCode("GBP")
+        val sizes = mapOf(Size.SMALL to euro, Size.LARGE to euro)
+
+        return tests(
+            Case("one checked item", FIXED, CodeList(listOf(euro)), "CodeList"),
+            Case("two checked items", FIXED, CodeList(listOf(euro, dollar)), "CodeList"),
+            Case("a checked map value", FIXED, CodeMap(mapOf("a" to euro)), "CodeMap"),
+            Case("free texts", FIXED, TextList(listOf("a", "b")), "TextList"),
+            Case("three items of a list that may not be empty", FIXED, RequiredCodes(listOf(euro, dollar, pound)), "RequiredCodes"),
+            Case("items that have to share a value", FIXED, OneSizeOrder(listOf(Priceable("a", Size.SMALL, 5))), "OneSizeOrder"),
+            Case("a set of every enum value", FIXED, SizeSet(linkedSetOf(Size.SMALL, Size.LARGE)), "SizeSet"),
+            Case("a map with every enum key", FIXED, CodeBySize(sizes), "CodeBySize"),
+        )
+    }
 
     @TestFactory
     fun `withoutDefault leaves out the omitted text also when its class needs an optional value`(): List<DynamicTest> =

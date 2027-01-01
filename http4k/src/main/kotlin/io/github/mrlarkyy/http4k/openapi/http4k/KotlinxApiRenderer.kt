@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ClassCache
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefaultValues
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
@@ -11,7 +12,6 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.OmittedDefaults
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.ProbedExamples
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
@@ -38,7 +38,6 @@ import org.http4k.contract.openapi.v3.Api
 import org.http4k.contract.openapi.v3.OpenApi3ApiRenderer
 import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * An http4k [ApiRenderer] that builds the schemas of `@Serializable` request and response examples from their
@@ -105,6 +104,12 @@ import java.util.concurrent.ConcurrentHashMap
  * one for another with different values, each of them is decoded without the others, unless there are more than 16
  * different ones.
  *
+ * The size of a collection has to be seen to grow too: when no larger list, set or map is accepted, the other
+ * properties have no `default`. The added entry differs from the last one in all of its properties where that is
+ * accepted, otherwise in fewer or in none, and the entries are also tried with the last one in front, so that a default
+ * that compares them is left out. A collection that has every value of an enum or a `Boolean`, as items or as keys,
+ * needs no larger one.
+ *
  * The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
  * subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
  * made-up one. Each subclass that such a value may hold is tried, and in a map each key of an enum or a `Boolean`. With
@@ -118,20 +123,52 @@ import java.util.concurrent.ConcurrentHashMap
  * `parent?.parent?.name ?: "x"` is seen to change and has no `default`, while `parent?.parent?.parent?.name ?: "x"`
  * passes as constant.
  *
- * A value of a type with an entry in [SchemaOverrides], or one that does not look like its descriptor, counts as a
- * value that accepts no change, whatever the example holds. A property that is or contains such a value, required or
- * not, therefore removes the `default` of every other property of its class.
+ * A required, non-null `@Contextual` property of the class itself, with a serializer in the module of the format and an
+ * entry in [SchemaOverrides], that the example writes as a JSON string, number or boolean is changed as that scalar: a
+ * text or number keeps the other defaults only when every character of it was seen to change in a text of the same
+ * length in the same object, apart from spaces and `- . : _ / ,`, and from the `T` and `Z` of an ISO date or time. A
+ * change of the letter case alone does not count. So a check that allows only a few currencies or wants a check digit,
+ * as in an IBAN, still leaves them out, and so does a symbol such as `$` or `@` that no accepted change replaces. The
+ * minus of the first number, the letter case and the `Z` of an ISO time are changed too, and zero, midnight and
+ * 1970-01-01 are tried, so that a default that tells them is left out where the changed value is accepted.
  *
- * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
- * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
- * inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
- * every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, what one of
- * more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
- * a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
- * noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
- * because the differing property is never encoded with its default, so a `default` may be written that the original
- * object would have contradicted. The document then shows the value of that moment, so keep secrets out of default
- * arguments, or leave their `default` out with [SchemaOverrides.Builder.withoutDefault] or
+ * kotlinx.serialization does not say what a default expression reads. Beside such a contextual value a default is
+ * therefore left out when a trial decoding shows that it needs the value: the object is decoded with `null` in place of
+ * the value, beside the other values of your example and beside each changed value that is accepted (of a text or of
+ * another contextual value only the first three changes), and a default that fails then, such as
+ * `total.amount.length`, is left out. Contextual values of one class that are equal are replaced together, for a
+ * default such as `if (from == to) from.decimals else 0`. When the class itself reads the value, in an `init` block or
+ * for a `@Transient` property, or when it is in a set that reads it for its hash code or in an outer class that reads
+ * it, none of the properties have a `default`. Neither have they where a serializer skips or replaces an object that is
+ * rejected, because that would hide a default that fails without the value.
+ *
+ * Such trials cannot prove that a default never reads the value. A default that reads it only under a condition is
+ * published as if it were constant unless a decoding with `null` in place of the value meets that condition; that the
+ * example itself meets it is not enough. One that reads the value inside `runCatching` or `try` is published too, as is
+ * one where a serializer of the object, or of what holds it, replaces a JSON `null` with a value but rejects a missing
+ * key. When a default of yours reads a contextual value under a condition, leave it out with
+ * [SchemaOverrides.Builder.withoutDefault], which is described below.
+ *
+ * Every other value of a type with an entry in [SchemaOverrides], and one that does not look like its descriptor, counts
+ * as a value that accepts no change, whatever the example holds: an optional or nullable property, one of a class
+ * inside the property, one in a value class, a list item, a map key or value, a JSON object or array, a text without
+ * letters or digits or longer than 64 characters. A property that is or contains such a value therefore removes the
+ * `default` of every other property of its class.
+ *
+ * What no run shows passes as constant: a comparison of a whole value with one that neither an example nor a changed
+ * value has, such as `country == "CZ"` without a Czech example or a look into a fixed map, a comparison of two values
+ * that no run makes equal, other than contextual ones of the class itself, a condition on a combination of values that
+ * was not tried, where the inside of a made-up second item or entry is changed only all at once, a part of a text that
+ * a check keeps the same in every accepted value, what all tried texts of a contextual value have in common when a
+ * default reads it as a text, such as the length in `"$total".length`, a condition on another default that is computed
+ * itself, a size of a collection more than two entries away from the one in the example, a relation of its
+ * entries that needs one the class rejects, a fallback behind a place that stays as it is inside a type that contains
+ * itself, what one of more than 16 different objects shows only with a value that another of them rejects, random
+ * values with few outcomes, a coarse clock such as the current date, and anything from outside the object, such as the
+ * environment. Nor is it noticed when a serializer or a set replaces an object by one whose JSON does not show the
+ * difference, for example because the differing property is never encoded with its default, so a `default` may be
+ * written that the original object would have contradicted. The document then shows the value of that moment, so keep
+ * secrets out of default arguments, or leave their `default` out with [SchemaOverrides.Builder.withoutDefault] or
  * [SchemaOverrides.Builder.withoutDefaults].
  *
  * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
@@ -174,8 +211,12 @@ import java.util.concurrent.ConcurrentHashMap
  * renderer, which also covers the probe that http4k renders first. The example of a subtype of a sealed or open
  * hierarchy is rendered as that concrete class, without a discriminator.
  *
- * Use one instance per contract: an instance owns its name registry and descriptor cache (bounded by
- * [SchemaLimits]), which are what detect name collisions, and it is safe for concurrent use.
+ * Use one instance per contract: an instance owns its name registry, which is what detects name collisions, and its
+ * class cache, and it is safe for concurrent use. The cache lives as long as the instance and keeps, for at most
+ * [SchemaLimits] `maxDefinitions` classes, what the descriptor said and what the examples told about defaults, so a
+ * descriptor is read once: callers that ask for the same class at the same time wait for the first. A class beyond
+ * that bound is read again on every rendering. When a constructor or serializer of your classes calls the renderer
+ * while it is reading a class, that call does not wait, and what it reads about a new class is not kept.
  *
  * @param json the http4k kotlinx.serialization format of the contract; its serializers module finds the serializers.
  * @param limits how large the schemas may get; the constructor without it uses the default [SchemaLimits].
@@ -210,10 +251,9 @@ public class KotlinxApiRenderer
         private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json), resolver)
         private val exampleCheck = ExampleCheck(limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
-        private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
-        // Every class is asked, because classes with one schema name may have different defaults.
-        private val probed = ConcurrentHashMap<Class<*>, ProbedExamples>()
+        // Every class is asked for its defaults, because classes with one schema name may have different ones.
+        private val classes = ClassCache(limits.maxDefinitions)
 
         init {
             require(json.json.configuration.namingStrategy == null) {
@@ -359,8 +399,8 @@ public class KotlinxApiRenderer
         ): JsonSchema<JsonElement>? {
             val type = examples.first().javaClass
             val serializer = objectSerializerOf(examples.first()) ?: return null
-            val cached = walked[type]
-            val schema = cached ?: walker.walk(serializer.descriptor, type)
+            val known = classes.entryOf(type)
+            val schema = known.walk { walker.walk(serializer.descriptor, type) }
             // Checked before any name is registered, so a rejected example leaves nothing behind.
             val encoded =
                 examples.map { example ->
@@ -370,7 +410,7 @@ public class KotlinxApiRenderer
             val clockChecked = HashSet<String>()
             encoded.forEach { (example, written) ->
                 if (written is JsonObject) {
-                    resolveDefaults(example.javaClass, serializer, written, schema, clockChecked, names::getValue)
+                    resolveDefaults(known, serializer, written, schema, clockChecked, names::getValue)
                 }
             }
             val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
@@ -379,16 +419,15 @@ public class KotlinxApiRenderer
                 val model = definition.model.renamed(names::getValue)
                 definitions[name] = model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD, registry.defaultsOf(name).orEmpty())
             }
-            if (cached == null) walked.putIfAbsent(type, schema)
             return factory.create(node(schemaRef(names.getValue(schema.root))), definitions)
         }
 
         /**
-         * Registers the defaults that the [encoded] example of class [type] tells about the definitions of [schema]
-         * under their [documentName], without those that the overrides leave out.
+         * Registers the defaults that the [encoded] example of the class of [known] tells about the definitions of
+         * [schema] under their [documentName], without those that the overrides leave out.
          */
         private fun resolveDefaults(
-            type: Class<*>,
+            known: ClassCache.Entry,
             serializer: KSerializer<Any>,
             encoded: JsonObject,
             schema: WalkedSchema,
@@ -397,12 +436,12 @@ public class KotlinxApiRenderer
         ) {
             // Without any default to write, the constructors need not run again.
             if (overrides.omitsAllDefaults || schema.definitions.values.all { it.optionalElements.isEmpty() }) return
-            val known = probed.computeIfAbsent(type) { ProbedExamples() }
             val defaults =
                 known.defaultsOf(encoded) { budget ->
                     defaultValues.probe(serializer, encoded, schema, clockChecked, budget)
                 }
-                    // A class over its limits has no defaults at all, so it does not matter which example came first.
+                    // A class over its limits has no defaults at all, so it does not matter which example came first. One
+                    // that is being read has an empty map instead and registers nothing, as its defaults are still to come.
                     ?: schema.definitions.keys.associateWith { emptyMap() }
             defaults.forEach { (name, values) ->
                 registry.registerDefaults(documentName(name), omittedDefaults.without(schema.definitions.getValue(name), values))

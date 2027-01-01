@@ -37,8 +37,10 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // An excluded tag wins over an included one, so the speed tests' own task must not get the blanket exclusion.
+    val benchmarks = name == "benchmarkTest"
     useJUnitPlatform {
-        excludeTags("integration", "benchmark")
+        if (benchmarks) includeTags("benchmark") else excludeTags("integration", "benchmark")
     }
 }
 

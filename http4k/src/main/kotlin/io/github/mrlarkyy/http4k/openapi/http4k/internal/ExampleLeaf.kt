@@ -25,6 +25,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * @property isCollection whether [fills] put a collection there.
  * @property owns whether the leaf answers for a value that [observed] returns; the others belong to another leaf.
  * @property observed the single values that one JSON value at the place shows; none when it has nothing of the kind.
+ * @property growth for the size of a collection, further changes that add an entry, to try in turn until a larger size is
+ * accepted; without one the size is not settled. Null when no larger size has to be seen.
  */
 internal class ExampleLeaf(
     private val path: List<Step>,
@@ -37,6 +39,7 @@ internal class ExampleLeaf(
     val type: SerialDescriptor? = null,
     private val isCollection: Boolean = false,
     private val owns: (Any?) -> Boolean = { true },
+    val growth: CollectionGrowth? = null,
     private val observed: (JsonElement) -> Collection<Any?> = { if (it is JsonNull) emptyList() else listOf(it) },
 ) {
     /** All changes to try at the place. */
@@ -66,7 +69,9 @@ internal class ExampleLeaf(
 
     /**
      * Those of the values [seen] in [first] that are nowhere at the place in [second]. None when the place is not
-     * [readable] or has nothing in [second], because what replaces a missing value may equal it.
+     * [readable] or has nothing in [second], because what replaces a missing value may equal it. A part of a text is
+     * only gone when a text of the same length in the same object has another character there, as in a longer one it may
+     * just have moved.
      */
     fun gone(
         first: DecodedObjects,
@@ -75,24 +80,42 @@ internal class ExampleLeaf(
         if (!readable) return emptySet()
         val left = observe(second)
         if (left.all { it === OMITTED }) return emptySet()
-        return seen(first).filterTo(HashSet()) { it !in left }
+        val places = left.filterIsInstance<ScalarTextVariants.Part>().mapTo(HashSet()) { it.place }
+        return seen(first).filterTo(HashSet()) {
+            it !in left &&
+                it !== ScalarTextVariants.UNREADABLE &&
+                (it !is ScalarTextVariants.Part || it.place in places)
+        }
+    }
+
+    /** Whether [second] has a collection at the place that is larger than every one in [first]. */
+    fun hasGrown(
+        first: DecodedObjects,
+        second: DecodedObjects,
+    ): Boolean {
+        val largest = observe(first).filterIsInstance<Int>().maxOrNull() ?: return false
+        return observe(second).any { it is Int && it > largest }
     }
 
     private fun observe(decoded: DecodedObjects): Set<Any?> {
         val found = HashSet<Any?>()
-        collect(decoded.output, decoded.input, 0, found)
+        collect(decoded.output, decoded.input, 0, 0, found)
         return found
     }
 
-    /** Adds what [value], which was decoded from [input] where that is known, shows at the place. */
+    /**
+     * Adds what [value], which was decoded from [input] where that is known, shows at the place. It belongs to the object
+     * number [holder].
+     */
     private fun collect(
         value: JsonElement,
         input: JsonElement?,
         depth: Int,
+        holder: Int,
         found: MutableSet<Any?>,
     ) {
         if (depth == path.size) {
-            found.addAll(observed(value))
+            observed(value).mapTo(found) { if (it is ScalarTextVariants.Part) it.copy(holder = holder) else it }
             return
         }
         when (val step = path[depth]) {
@@ -101,19 +124,22 @@ internal class ExampleLeaf(
                 val written = (value as? JsonObject ?: return)[step.name]
                 // A property that is never encoded with its default is left out when the input gave it that default.
                 if (written == null && given != null) found.add(OMITTED)
-                collect(written ?: given ?: return, given, depth + 1, found)
+                collect(written ?: given ?: return, given, depth + 1, holder, found)
             }
 
             is Step.Subclass -> {
-                if (step.matches(value)) collect(value, input, depth + 1, found)
+                if (step.matches(value)) collect(value, input, depth + 1, holder, found)
             }
 
             Step.Each -> {
                 if (value is JsonArray) {
                     val items = (input as? JsonArray)?.takeIf { it.size == value.size }
-                    value.forEachIndexed { index, item -> collect(item, items?.get(index), depth + 1, found) }
+                    // The array of the judged objects comes first.
+                    value.forEachIndexed { index, item ->
+                        collect(item, items?.get(index), depth + 1, if (depth == 0) index else holder, found)
+                    }
                 } else if (value is JsonObject) {
-                    value.forEach { (key, entry) -> collect(entry, (input as? JsonObject)?.get(key), depth + 1, found) }
+                    value.forEach { (key, entry) -> collect(entry, (input as? JsonObject)?.get(key), depth + 1, holder, found) }
                 }
             }
         }

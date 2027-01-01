@@ -7,22 +7,27 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.descriptors.capturedKClass
 import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.reflect.KClass
 
 /**
  * Finds the [ExampleLeaf]s of a value and what to change them to. Their number follows the type and the depth of the
  * value, not its size. A place that cannot be read or is deeper than [maxDepth] is a leaf without variants.
+ *
+ * @param contextuals the classes that have a contextual serializer.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class ExampleLeaves(
     private val maxDepth: Int,
     private val polymorphic: PolymorphicDescriptors,
-    overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
+    overrides: SchemaOverrides,
+    private val contextuals: Set<KClass<*>>,
 ) {
     private val resolver = ElementResolver(maxDepth, overrides)
     private val samples = ExampleSamples(polymorphic, resolver)
@@ -45,7 +50,9 @@ internal class ExampleLeaves(
         val element = type.getElementDescriptor(index)
         val given = objects.mapNotNull { it[name] }
         val inProperty = path + ExampleLeaf.Step.Property(name)
-        val leaves = ofValues(element, given, inProperty, depth + 1)
+        val isFollowed = depth == 0 && given.size == objects.size && contextualClass(type, index) != null
+        val scalar = if (isFollowed) ofContextual(given, inProperty) else null
+        val leaves = scalar?.let(::listOf) ?: ofValues(element, given, inProperty, depth + 1)
         if (given.size == objects.size) return leaves
         // The property is left out of the JSON while it has its default.
         val added =
@@ -64,6 +71,54 @@ internal class ExampleLeaves(
             ) { if (it is JsonObject) listOf(it[name]) else emptyList() }
         return leaves + absent
     }
+
+    /**
+     * The classes of the contextual properties of [type], by property, whose values are followed although their
+     * descriptor does not say what they look like: the required, non-null ones of a class in [contextuals]. Only those of
+     * the objects that are judged, as a default can read a value further inside behind a `?.`, which accepts that it is
+     * missing.
+     */
+    fun contextualsOf(type: SerialDescriptor): Map<String, KClass<*>> =
+        (0 until type.elementsCount)
+            .mapNotNull { index -> contextualClass(type, index)?.let { type.getElementName(index) to it } }
+            .toMap()
+
+    /**
+     * The groups of the contextual properties [classes], which [contextualsOf] gave, to put null in place of, each group
+     * at once: every property alone, and those of one class that have the same value in one of the [objects]. A default
+     * may read a value only when it equals another one, which a single null never meets, as it makes them differ.
+     */
+    fun missingTogether(
+        classes: Map<String, KClass<*>>,
+        objects: List<JsonObject>,
+    ): List<Set<String>> {
+        val alone = classes.keys.map(::setOf)
+        val ofOneClass = classes.keys.groupBy(classes::getValue).values
+        if (ofOneClass.size == classes.size) return alone
+        val alike =
+            objects.flatMapTo(LinkedHashSet()) { value ->
+                ofOneClass.flatMap { names -> names.groupBy(value::get).values }.filter { it.size > 1 }.map { it.toSet() }
+            }
+        return alone + alike
+    }
+
+    private fun contextualClass(
+        type: SerialDescriptor,
+        index: Int,
+    ): KClass<*>? {
+        val element = type.getElementDescriptor(index)
+        if (type.isElementOptional(index) || element.isNullable || element.kind != SerialKind.CONTEXTUAL) return null
+        return element.capturedKClass?.takeIf { it in contextuals && resolver.overrideOf(element) != null }
+    }
+
+    /** The leaf of the [values] of a contextual property when all of them are written as scalars, else null. */
+    private fun ofContextual(
+        values: List<JsonElement>,
+        path: List<ExampleLeaf.Step>,
+    ): ExampleLeaf? =
+        ScalarTextVariants.changesOf(values)?.let { changes ->
+            ExampleLeaf(path, changes, observed = ScalarTextVariants::observed)
+        }
 
     /** The leaves of [values], which are all at [path] and described by [descriptor]. */
     private fun ofValues(
@@ -173,28 +228,64 @@ internal class ExampleLeaves(
         if (items.isEmpty()) return listOf(emptyCollection(type, path))
         val item = type.getElementDescriptor(0)
 
-        // The copy of the last item is changed because a set would drop an equal one.
-        fun grown(list: JsonArray): JsonArray {
-            val last = list.lastOrNull() ?: return list
-            return JsonArray(list + listOf(changed(item, last, depth + 1)))
-        }
+        fun grown(
+            list: JsonElement,
+            change: (JsonElement) -> JsonElement,
+        ): JsonElement = if (list is JsonArray && list.isNotEmpty()) JsonArray(list + listOf(change(list.last()))) else list
 
+        // The copy of the last item is changed because a set would drop an equal one.
+        val entries = entryChanges(item, depth + 1)
+        val growth =
+            CollectionGrowth(
+                ways = listOf(::grown),
+                entries = entries,
+                inFront =
+                    listOf(
+                        { list -> if (list is JsonArray) JsonArray(list.takeLast(1) + list) else list },
+                        // Where no item may occur twice.
+                        { list -> if (list is JsonArray) JsonArray(list.takeLast(1) + list.dropLast(1)) else list },
+                    ),
+                isFull = lists.any { holdsEvery(item, it) },
+            )
         val sizes =
             listOf<(JsonElement) -> JsonElement>(
-                { list -> if (list is JsonArray) grown(list) else list },
+                { list -> grown(list, entries.first()) },
                 { list -> if (list is JsonArray) JsonArray(list.dropLast(1)) else list },
                 { list -> if (list is JsonArray) JsonArray(emptyList()) else list },
             ) + evenSizes(lists) { JsonArray(it.take(1)) }
         val sampled = if (lists.any { it.isEmpty() }) samples.groupsOf(type) else null
         val known = items.lastOrNull { it !is JsonNull } ?: JsonNull
-        return ofSizes(type, path, sizes, sampled, listOf(JsonArray(listOf(known))), known is JsonNull) +
+        return ofSizes(type, path, sizes, sampled, listOf(JsonArray(listOf(known))), known is JsonNull, growth) +
             ofValues(item, items, path + ExampleLeaf.Step.Each, depth + 1)
     }
+
+    /** Whether [list] has every value that there is of the type [item], an enum or a `Boolean`, so that a set of them cannot grow. */
+    private fun holdsEvery(
+        item: SerialDescriptor,
+        list: JsonArray,
+    ): Boolean {
+        val resolved = resolver.resolve(item)
+        if (list.isEmpty() || resolved.override != null || !isFinite(resolved.descriptor)) return false
+        val others = scalars(resolved.descriptor, list).map { it(JsonPrimitive("")) }
+        return list.containsAll(others) && (!resolved.nullable || JsonNull in list)
+    }
+
+    /**
+     * The changes of the copy of an entry of the type [descriptor] to try in turn for one more entry. All of its
+     * properties change first, as a default may compare the entries by any of them, and then only those that have as many
+     * changes, as some may have to stay the same.
+     */
+    private fun entryChanges(
+        descriptor: SerialDescriptor,
+        depth: Int,
+    ): List<(JsonElement) -> JsonElement> =
+        (0 until MAX_GROWTHS).map { variant -> { value: JsonElement -> changed(descriptor, value, depth, variant, isRepeated = true) } } +
+            (1 until MAX_GROWTHS).map { variant -> { value: JsonElement -> changed(descriptor, value, depth, variant) } }
 
     /**
      * The leaves for the size of collections of [type] of which some have an entry, by the changes [sizes]. When others
      * are empty, there are [sampled] groups for these, and the [known] ones with an entry of the example, which may be
-     * [ofNull].
+     * [ofNull]. What [growth] tells is tried when none of [sizes] is larger and accepted, and for the order.
      */
     private fun ofSizes(
         type: SerialDescriptor,
@@ -203,6 +294,7 @@ internal class ExampleLeaves(
         sampled: List<List<JsonElement>>?,
         known: List<JsonElement>,
         ofNull: Boolean,
+        growth: CollectionGrowth,
     ): List<ExampleLeaf> {
         val groups =
             when {
@@ -217,21 +309,31 @@ internal class ExampleLeaves(
             }
         val filled = groups?.let(::fillsOfEmpty)
         val leaf =
-            ExampleLeaf(path, sizes, combines = false, fills = filled, type = held(type), isCollection = true, observed = ::sizesOf)
+            ExampleLeaf(
+                path,
+                sizes,
+                combines = false,
+                fills = filled,
+                type = held(type),
+                isCollection = true,
+                observed = ::sizesOf,
+                growth = growth,
+            )
         // The other changes of the size would hide that nothing but the known entry was tried in the empty ones.
         return if (sampled?.isEmpty() == true) unreadable(path) + leaf else listOf(leaf)
     }
 
     /**
-     * One more change of the size of [collections] when they have different ones, which cuts them to one entry with
-     * [cut]; the empty ones are filled by [ofSizes]. The usual changes move all sizes alike, so a size may stay in
-     * sight when one of them is rejected.
+     * One more change of the size of [collections], which cuts them to one entry with [cut]; the empty ones are filled by
+     * [ofSizes]. The usual changes move all sizes alike, so a size may stay in sight when one of them is rejected, and
+     * the entries that are left may still differ. None when the usual ones already leave one entry.
      */
     private inline fun <reified T : JsonElement> evenSizes(
         collections: List<T>,
         crossinline cut: (T) -> T,
     ): List<(JsonElement) -> JsonElement> {
-        if (collections.distinctBy { sizeOf(it) }.size == 1) return emptyList()
+        val sizes = collections.mapTo(HashSet()) { sizeOf(it) ?: 0 }
+        if (sizes.size == 1 && sizes.single() <= 2) return emptyList()
         return listOf({ value -> if (value is T) cut(value) else value })
     }
 
@@ -305,12 +407,36 @@ internal class ExampleLeaves(
             } else {
                 listOf(ExampleLeaf(path, renames, hasFewKeys) { (it as? JsonObject)?.keys.orEmpty() })
             }
-        return ofSizes(type, path, sizes, sampled, knownMaps, known is JsonNull) +
+        // Where a map has every one of a few keys, none can be larger than the largest.
+        val isFull = hasFewKeys && maps.any { map -> map.isNotEmpty() && keys.all { renamed("", it) in map } }
+
+        // With the key that [rename] makes of the last one, which a full map has already: there the last entry changes alone.
+        fun withKey(
+            map: JsonElement,
+            rename: (JsonElement) -> JsonElement,
+            change: (JsonElement) -> JsonElement,
+        ): JsonElement {
+            val last = (map as? JsonObject)?.keys?.lastOrNull() ?: return map
+            val other = renamed(last, rename)
+            return if (other in map && !isFull) map else JsonObject(map + (other to change(map.getValue(last))))
+        }
+
+        val renamings = if (isFull) listOf({ key: JsonElement -> key }) else keys
+        val growth =
+            CollectionGrowth(
+                ways = renamings.map { rename -> { map, change -> withKey(map, rename, change) } },
+                entries = entryChanges(type.getElementDescriptor(1), depth + 1),
+                inFront = listOf({ map -> if (map is JsonObject) lastInFront(map) else map }),
+                isFull = isFull,
+            )
+        return ofSizes(type, path, sizes, sampled, knownMaps, known is JsonNull, growth) +
             names +
             ofValues(type.getElementDescriptor(1), entries, path + ExampleLeaf.Step.Each, depth + 1)
     }
 
     private fun firstEntry(map: JsonObject): JsonObject = JsonObject(map.entries.take(1).associate { it.toPair() })
+
+    private fun lastInFront(map: JsonObject): JsonObject = JsonObject(map.toList().takeLast(1).toMap() + map)
 
     private fun renamed(
         key: String,
@@ -344,15 +470,21 @@ internal class ExampleLeaves(
             else -> null
         }
 
-    // Another value of the same size.
+    // Another value of the same size, with the change number [variant] of each leaf that has one. Those with fewer changes
+    // stay, unless these are repeated.
     private fun changed(
         descriptor: SerialDescriptor,
         value: JsonElement,
         depth: Int,
+        variant: Int = 0,
+        isRepeated: Boolean = false,
     ): JsonElement =
         ofValues(descriptor, listOf(value), emptyList(), depth)
             .filter { it.combines && it.variants.isNotEmpty() }
-            .fold(value) { result, leaf -> leaf.change(result, leaf.variants.first()) }
+            .fold(value) { result, leaf ->
+                val index = if (isRepeated) variant % leaf.variants.size else variant
+                leaf.variants.getOrNull(index)?.let { leaf.change(result, it) } ?: result
+            }
 
     private fun isFinite(type: SerialDescriptor): Boolean = type.kind == PrimitiveKind.BOOLEAN || type.kind == SerialKind.ENUM
 
@@ -407,5 +539,10 @@ internal class ExampleLeaves(
     private fun number(text: String): JsonPrimitive? {
         val number: Number? = text.toLongOrNull() ?: text.toDoubleOrNull()
         return number?.let(::JsonPrimitive)
+    }
+
+    private companion object {
+        // Beyond the changes of [TextVariants.ALL] for one more item, a check is unlikely to accept another.
+        const val MAX_GROWTHS = 24
     }
 }

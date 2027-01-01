@@ -53,6 +53,47 @@ class SchemaModelExtTest {
         assertEquals(listOf("Box-2", "Box-2"), names)
     }
 
+    @Test
+    fun `a ref inside an extension value is neither renamed nor collected`() {
+        val data = """{"schema":{"${'$'}ref":"#/components/schemas/Box-2"},"${'$'}ref":"#/components/schemas/Box-2"}"""
+        val operation =
+            """{"x-a":$data,"requestBody":{"content":{"application/json":{"schema":""" +
+                """{"${'$'}ref":"#/components/schemas/Pong","x-a":$data}}}},""" +
+                """"callbacks":{"done":{"x-a":$data,"{${'$'}url}":{"x-a":$data}}}}"""
+        val source = """{"paths":{"x-a":$data,"/a":{"x-a":$data,"post":$operation}}}"""
+        val document = Json.parseToJsonElement(source).jsonObject
+        val names = ArrayList<String>()
+
+        val renamed =
+            document.withRenamedOperationRefs(mapOf("#/components/schemas/Box-2" to "#/components/schemas/Box_Int"))
+        document.collectOperationSchemaNames(names)
+
+        assertEquals(document, renamed)
+        assertEquals(listOf("Pong"), names)
+    }
+
+    @Test
+    fun `a ref under a user name that starts like an extension is renamed and collected`() {
+        fun document(ref: String): String {
+            val target = """{"${'$'}ref":"#/components/schemas/$ref"}"""
+            val schema =
+                """{"properties":{"x-item":$target},"patternProperties":{"x-a":$target},""" +
+                    """"${'$'}defs":{"x-a":$target}}"""
+            val content = """{"application/json":{"schema":$schema}}"""
+            val response = """{"headers":{"x-request-id":{"schema":$target}},"content":$content}"""
+            val operation = """{"post":{"responses":{"200":$response}}}"""
+            return """{"paths":{"/a":$operation},"webhooks":{"x-hook":$operation}}"""
+        }
+        val source = Json.parseToJsonElement(document("Box-2")).jsonObject
+        val names = ArrayList<String>()
+
+        val renamed = source.withRenamedOperationRefs(mapOf("#/components/schemas/Box-2" to "#/components/schemas/Box_Int"))
+        source.collectOperationSchemaNames(names)
+
+        assertEquals(Json.parseToJsonElement(document("Box_Int")), renamed)
+        assertEquals(List(8) { "Box-2" }, names)
+    }
+
     // A webhook may have any name, also one that means something else inside an operation.
     private fun document(ref: String): String {
         val operation = """{"post":{"requestBody":{"content":{"application/json":{"schema":{"${'$'}ref":"$ref"}}}}}}"""

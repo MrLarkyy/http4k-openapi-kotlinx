@@ -31,46 +31,91 @@ internal fun SchemaModel.renamed(refName: (String) -> String): SchemaModel =
 private fun SchemaModel.Property.renamed(refName: (String) -> String): SchemaModel.Property = copy(schema = schema.renamed(refName))
 
 /** This document with every `$ref` of the schemas in its paths and webhooks replaced as [refs] says. */
-internal fun JsonObject.withRenamedOperationRefs(refs: Map<String, String>): JsonObject {
-    val renamed =
+internal fun JsonObject.withRenamedOperationRefs(refs: Map<String, String>): JsonObject = mapOperationRefs(refs::get)
+
+/** Adds to [names] the component names that the schemas in the paths and webhooks of this document refer to. */
+internal fun JsonObject.collectOperationSchemaNames(names: MutableList<String>) {
+    mapOperationRefs { names.addSchemaName(it) }
+}
+
+/**
+ * Adds to [names] the component names that this node refers to under a `schema` key, or anywhere when it is a schema
+ * itself ([inSchema]). Examples and extension values are data, but a property may be called like one of their keys.
+ */
+internal fun JsonElement.collectSchemaNames(
+    names: MutableList<String>,
+    inSchema: Boolean = false,
+) {
+    mapSchemaRefs(inSchema) { names.addSchemaName(it) }
+}
+
+// Returns no replacement, so that a walk which only collects changes nothing.
+private fun MutableList<String>.addSchemaName(ref: String): String? {
+    if (ref.startsWith(SCHEMA_REF_PREFIX)) add(ref.removePrefix(SCHEMA_REF_PREFIX))
+    return null
+}
+
+// Renaming and collecting share these walks, so that both see the same references. [replacement] is asked for every
+// `$ref` of a schema and gives what to write instead, or null to keep it.
+private fun JsonObject.mapOperationRefs(replacement: (String) -> String?): JsonObject {
+    val mapped =
         listOf("paths", "webhooks").mapNotNull { section ->
             val items = this[section] as? JsonObject ?: return@mapNotNull null
             // By entry, as a webhook may be called like one of the keys that are treated specially below.
-            section to JsonObject(items.mapValues { (_, item) -> item.withRenamedRefs(refs) })
+            section to
+                if (section == "paths") {
+                    items.mapPathItemRefs(replacement)
+                } else {
+                    items.mapEntries { it.mapSchemaRefs(false, replacement) }
+                }
         }
-    return JsonObject(this + renamed)
+    return JsonObject(this + mapped)
 }
+
+// `paths` and a callback map paths or expressions to path items, beside which they may hold extensions.
+private fun JsonElement.mapPathItemRefs(replacement: (String) -> String?): JsonElement =
+    if (this is JsonObject) {
+        JsonObject(mapValues { (key, item) -> if (isExtension(key)) item else item.mapSchemaRefs(false, replacement) })
+    } else {
+        this
+    }
+
+// The keys of these objects are names the user chose, so no entry of them is data because of what it is called.
+private val SCHEMA_NAMED_MAPS = setOf("properties", "patternProperties", "\$defs", "definitions", "dependentSchemas")
+private val DOCUMENT_NAMED_MAPS = setOf("headers", "content", "links", "encoding")
 
 // The values of these schema keywords are data, in which a `$ref` key refers to nothing.
 private val SCHEMA_DATA_KEYWORDS = setOf("default", "enum", "const")
 
-// Examples are data wherever they are, the other keywords only in a schema: `default` is also a response.
+private fun isExtension(key: String): Boolean = key.startsWith("x-")
+
+// Examples and extensions are data wherever they are, the other keywords only in a schema: `default` is also a response.
 private fun isData(
     key: String,
     inSchema: Boolean,
-): Boolean = key == "example" || key == "examples" || (inSchema && key in SCHEMA_DATA_KEYWORDS)
+): Boolean = key == "example" || key == "examples" || isExtension(key) || (inSchema && key in SCHEMA_DATA_KEYWORDS)
 
-/**
- * This document node with every `$ref` of a schema under a `schema` key replaced as [refs] says. Examples, defaults
- * and enum values are data and stay as they are.
- */
-internal fun JsonElement.withRenamedRefs(
-    refs: Map<String, String>,
-    inSchema: Boolean = false,
+private fun JsonObject.mapEntries(transform: (JsonElement) -> JsonElement): JsonObject = JsonObject(mapValues { transform(it.value) })
+
+private fun JsonElement.mapSchemaRefs(
+    inSchema: Boolean,
+    replacement: (String) -> String?,
 ): JsonElement =
     when (this) {
         is JsonObject -> {
             JsonObject(
                 mapValues { (key, value) ->
                     when {
-                        // A property may be called like a keyword.
-                        inSchema && key == "properties" && value is JsonObject -> {
-                            JsonObject(value.mapValues { (_, property) -> property.withRenamedRefs(refs, true) })
+                        inSchema && key in SCHEMA_NAMED_MAPS && value is JsonObject -> {
+                            value.mapEntries { it.mapSchemaRefs(true, replacement) }
+                        }
+
+                        !inSchema && key in DOCUMENT_NAMED_MAPS && value is JsonObject -> {
+                            value.mapEntries { it.mapSchemaRefs(false, replacement) }
                         }
 
                         !inSchema && key == "callbacks" && value is JsonObject -> {
-                            // By entry, as the names are the user's.
-                            JsonObject(value.mapValues { (_, callback) -> callback.withRenamedCallbackRefs(refs) })
+                            value.mapEntries { it.mapPathItemRefs(replacement) }
                         }
 
                         isData(key, inSchema) -> {
@@ -78,11 +123,11 @@ internal fun JsonElement.withRenamedRefs(
                         }
 
                         inSchema && key == "\$ref" && value is JsonPrimitive -> {
-                            refs[value.content]?.let(::JsonPrimitive) ?: value
+                            replacement(value.content)?.let(::JsonPrimitive) ?: value
                         }
 
                         else -> {
-                            value.withRenamedRefs(refs, inSchema || key == "schema")
+                            value.mapSchemaRefs(inSchema || key == "schema", replacement)
                         }
                     }
                 },
@@ -90,67 +135,13 @@ internal fun JsonElement.withRenamedRefs(
         }
 
         is JsonArray -> {
-            JsonArray(map { it.withRenamedRefs(refs, inSchema) })
+            JsonArray(map { it.mapSchemaRefs(inSchema, replacement) })
         }
 
         else -> {
             this
         }
     }
-
-// A callback maps expressions to path items, which are walked like those of the document.
-private fun JsonElement.withRenamedCallbackRefs(refs: Map<String, String>): JsonElement =
-    if (this is JsonObject) JsonObject(mapValues { (_, item) -> item.withRenamedRefs(refs) }) else this
-
-/** Adds to [names] the component names that the schemas in the paths and webhooks of this document refer to. */
-internal fun JsonObject.collectOperationSchemaNames(names: MutableList<String>) {
-    for (section in listOf("paths", "webhooks")) {
-        (this[section] as? JsonObject)?.values?.forEach { it.collectSchemaNames(names) }
-    }
-}
-
-/**
- * Adds to [names] the component names that this node refers to under a `schema` key, or anywhere when it is a schema
- * itself ([inSchema]). Examples are data, but a property may be called like the keyword.
- */
-internal fun JsonElement.collectSchemaNames(
-    names: MutableList<String>,
-    inSchema: Boolean = false,
-) {
-    when (this) {
-        is JsonObject -> {
-            forEach { (key, value) ->
-                when {
-                    inSchema && key == "properties" && value is JsonObject -> {
-                        value.values.forEach { it.collectSchemaNames(names, true) }
-                    }
-
-                    !inSchema && key == "callbacks" && value is JsonObject -> {
-                        value.values.forEach { callback ->
-                            (callback as? JsonObject)?.values?.forEach { it.collectSchemaNames(names) }
-                        }
-                    }
-
-                    isData(key, inSchema) -> {}
-
-                    inSchema && key == "\$ref" && value is JsonPrimitive -> {
-                        if (value.content.startsWith(SCHEMA_REF_PREFIX)) names.add(value.content.removePrefix(SCHEMA_REF_PREFIX))
-                    }
-
-                    else -> {
-                        value.collectSchemaNames(names, inSchema || key == "schema")
-                    }
-                }
-            }
-        }
-
-        is JsonArray -> {
-            forEach { it.collectSchemaNames(names, inSchema) }
-        }
-
-        else -> {}
-    }
-}
 
 /**
  * Renders this model as a JSON schema node of [form]. [refName] maps the model's definition names to the names used in

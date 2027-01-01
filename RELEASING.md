@@ -1,15 +1,13 @@
 # Releasing
 
-A release publishes `http4k-openapi-kotlinx` (module `http4k`), `http4k-openapi-kotlinx-core` (module `core`) and
-`http4k-api-extras` (module `filters`) to Maven Central, and nothing else. `linkage-check` is never published. The steps
-use `0.1.0` as the version and a Unix shell (Git Bash on Windows) with `gpg` and the `jar` tool of JDK 21 on the path.
+A release publishes `http4k-openapi-kotlinx` (module `http4k`) and `http4k-api-extras` (module `filters`) to Maven
+Central, and nothing else. `linkage-check` is never published. The steps use `0.1.0` as the version and a Unix shell
+(Git Bash on Windows) with `gpg` and the `jar` tool of JDK 21 on the path.
 
 ## Prerequisites
 
 - The `io.github.mrlarkyy` namespace is verified in the [Central Portal](https://central.sonatype.com/).
 - A PGP key whose public part is on a key server that Central reads, such as `keyserver.ubuntu.com`.
-- Before the first publish, the content of the `core` artifact is settled. The module has no classes yet, so it would
-  ship as an empty jar, and a published version cannot be replaced.
 
 ## Steps
 
@@ -28,9 +26,9 @@ use `0.1.0` as the version and a Unix shell (Git Bash on Windows) with `gpg` and
    [0.1.0]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/releases/tag/v0.1.0
    ```
 
-3. Check the API baseline: `./gradlew apiCheck` must be green. The files in `core/api`, `http4k/api` and `filters/api`
-   of the tagged commit are the baseline of this version. For later releases, choose the version from
-   `git diff v<previous> -- core/api http4k/api filters/api`.
+3. Check the API baseline: `./gradlew apiCheck` must be green. The files in `http4k/api` and `filters/api` of the
+   tagged commit are the baseline of this version. For later releases, choose the version from
+   `git diff v<previous> -- http4k/api filters/api`.
 4. Merge the pull request. Build the merged commit from a clean checkout:
 
    ```bash
@@ -51,7 +49,6 @@ use `0.1.0` as the version and a Unix shell (Git Bash on Windows) with `gpg` and
    ```bash
    rm -rf build/release-repository
    ./gradlew --no-daemon --no-configuration-cache \
-       :core:publishAllPublicationsToReleaseRepository \
        :http4k:publishAllPublicationsToReleaseRepository \
        :filters:publishAllPublicationsToReleaseRepository
    unset SIGNING_KEY SIGNING_PASSWORD
