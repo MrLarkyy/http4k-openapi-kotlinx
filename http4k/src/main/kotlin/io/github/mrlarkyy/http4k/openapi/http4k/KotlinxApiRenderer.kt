@@ -233,7 +233,7 @@ public class KotlinxApiRenderer
          *
          * A `description` without a value and an empty `required` list are left out. Several examples of one request body or response become the
          * schema itself when they have the same one, and otherwise an `anyOf` of their schemas instead of http4k's
-         * `oneOf`. Several examples of a form give the schema of its fields, which http4k leaves out.
+         * `oneOf`. Several examples of a form give an object without its fields, which http4k leaves out.
          */
         override fun api(api: Api<JsonElement>): JsonElement {
             val assembled = openApi3.api(api)

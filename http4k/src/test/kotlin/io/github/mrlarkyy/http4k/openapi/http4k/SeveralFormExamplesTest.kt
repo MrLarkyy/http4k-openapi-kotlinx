@@ -33,7 +33,7 @@ import org.http4k.lens.webForm
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** http4k leaves forms out of the union that it writes for several examples of one body. */
+/** http4k leaves forms out of the union that it writes for several examples of one body, and does not expose them. */
 class SeveralFormExamplesTest {
     private val name = FormField.required("name", "Full name")
     private val age = FormField.int().optional("age")
@@ -53,37 +53,23 @@ class SeveralFormExamplesTest {
         )
 
     @Test
-    fun `several examples of a web form give the schema of its fields`() {
-        val schema =
+    fun `several examples of a web form give an object without its fields`() {
+        val fields =
             """{"type":"object","properties":{"name":{"type":"string","description":"Full name"},""" +
                 """"age":{"type":"integer"},"tags":{"type":"array","items":{"type":"string"}}},"required":["name","tags"]}"""
 
-        assertEquals(everywhere(ContentType.APPLICATION_FORM_URLENCODED, schema), requestBodies { webForms("a", "b") })
+        assertEquals(everywhere(ContentType.APPLICATION_FORM_URLENCODED, fields), requestBodies { webForms("a") })
+        assertEquals(everywhere(ContentType.APPLICATION_FORM_URLENCODED, ANY_OBJECT), requestBodies { webForms("a", "b") })
     }
 
     @Test
-    fun `several examples of a web form give the body of one example`() {
-        assertEquals(requestBodies { webForms("a") }, requestBodies { webForms("a", "b") })
-    }
-
-    @Test
-    fun `several examples of a multipart form give the body of one example`() {
-        val one = requestBodies { multipartForms("a") }
-        val schema =
+    fun `several examples of a multipart form give an object without its fields`() {
+        val fields =
             """{"type":"object","properties":{"title":{"type":"string"},"file":{"type":"string","format":"binary"}},""" +
                 """"required":["title","file"]}"""
 
-        assertEquals(everywhere(ContentType.MULTIPART_FORM_DATA, schema), one)
-        assertEquals(one, requestBodies { multipartForms("a", "b") })
-    }
-
-    @Test
-    fun `several examples of a form without required fields give the body of one example`() {
-        val optional = Body.webForm(Validator.Strict, age).toLens()
-
-        fun bodies(vararg ages: Int) = requestBodies { ages.forEach { receiving(optional to WebForm().with(age of it)) } }
-
-        assertEquals(bodies(1), bodies(1, 2))
+        assertEquals(everywhere(ContentType.MULTIPART_FORM_DATA, fields), requestBodies { multipartForms("a") })
+        assertEquals(everywhere(ContentType.MULTIPART_FORM_DATA, ANY_OBJECT), requestBodies { multipartForms("a", "b") })
     }
 
     private fun RouteMetaDsl.webForms(vararg names: String) =
@@ -129,4 +115,8 @@ class SeveralFormExamplesTest {
         }
 
     private fun JsonElement.at(vararg path: String): JsonElement = path.fold(this) { node, key -> node.jsonObject.getValue(key) }
+
+    private companion object {
+        const val ANY_OBJECT = """{"type":"object"}"""
+    }
 }

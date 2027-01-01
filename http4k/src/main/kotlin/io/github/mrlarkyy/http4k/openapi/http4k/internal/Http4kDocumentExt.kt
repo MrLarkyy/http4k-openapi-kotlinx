@@ -4,12 +4,15 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.http4k.contract.openapi.v3.ApiPath
 import org.http4k.contract.openapi.v3.BodyContent
 
 private const val DESCRIPTION = "description"
 
 private val OPERATIONS = setOf("get", "put", "post", "delete", "options", "head", "patch", "trace", "query")
+
+private val ANY_OBJECT = JsonObject(mapOf("type" to JsonPrimitive("object")))
 
 /**
  * This document, as http4k assembled it from [paths] and [webhooks], without what makes it invalid: `description`
@@ -84,8 +87,22 @@ private fun JsonElement.repairedBody(contents: Map<String, BodyContent>?): JsonE
 private fun JsonElement.repairedMediaType(source: BodyContent?): JsonElement {
     val mediaType = this as? JsonObject ?: return this
     return mediaType.updated("schema") { schema ->
-        val joined = if (source is BodyContent.OneOfSchemaContent<*>) source.withoutUnion(schema) else schema
+        val joined = if (source is BodyContent.OneOfSchemaContent<*>) schema.withoutExampleUnion() else schema
         joined.withoutNullPropertyDescriptions().withoutEmptyRequired()
+    }
+}
+
+/**
+ * http4k joins the schemas of the examples of one body with `oneOf`, which a value matching two of them fails. It leaves
+ * forms out and does not expose their fields, so a union without branches becomes a schema that accepts any object.
+ */
+private fun JsonElement.withoutExampleUnion(): JsonElement {
+    val branches = (this as? JsonObject)?.get("oneOf") as? JsonArray ?: return this
+    val distinct = branches.distinct()
+    return when (distinct.size) {
+        0 -> ANY_OBJECT
+        1 -> distinct.single()
+        else -> JsonObject(mapOf("anyOf" to JsonArray(distinct)))
     }
 }
 

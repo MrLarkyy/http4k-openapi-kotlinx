@@ -531,12 +531,13 @@ Java has to spell out what Kotlin leaves implicit:
 - Declare a response on every route. Without one, http4k writes `"responses": {}`, which is not valid OpenAPI.
 - Without `KotlinxApiRenderer`, declare one example per status and per request body. Several become a `oneOf` that the
   examples themselves can fail.
-- With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type,
-  and several examples of a form give the schema of its fields.
+- With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type.
   Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them. The
   document says that the status or request body accepts each of these types, but not when which one is sent, and
   client generators may name such a union differently than a `oneOf`. A branch that http4k renders itself, such as one
   of a JSON element, requires no property. Use a sealed type when clients have to tell the types apart.
+- Give a form body one example. With several, `KotlinxApiRenderer` writes `"type": "object"` without the fields of the
+  form, because http4k leaves them out. Without the renderer, http4k writes an empty `oneOf`, which is not valid.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
 - Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
   with it) have these defects: an empty list in one makes rendering the document fail; a decimal such as `1.5` gives

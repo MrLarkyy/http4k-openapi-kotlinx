@@ -47,7 +47,7 @@ and Security. Entries are written for users of the library and name every breaki
   - The `"description": null` that http4k 6.0.0.0 writes, for instance for a route without a description, is left out.
   - Several examples of one request body or response give the schema of their type when they have the same one, and
     otherwise an `anyOf` of their schemas, where http4k writes a `oneOf` that the examples can fail. Several examples of
-    a form give the schema of its fields, where http4k writes an empty `oneOf`.
+    a form give `"type": "object"` without its fields, where http4k writes an empty `oneOf`.
   - Value classes are rendered as what they wrap, keeping nullability and defaults; `UByte`, `UShort`, `UInt` and
     `ULong` are integers with a `minimum` of 0.
   - Custom serializers that keep one serial name for a nullable and a non-null type give two schemas.
