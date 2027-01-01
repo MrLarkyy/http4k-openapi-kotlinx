@@ -216,8 +216,8 @@ internal class DefaultValues(
         private val rootSize = sizeOf(root)
         private val isAcceptedAsGiven by lazy { recode(root) != null }
 
-        // What [isRejectionSeen] told, by the paths of the objects.
-        private val rejectionSeen = HashMap<List<List<String>>, Boolean>()
+        // What [isRejectionSeen] found for each object, by its path.
+        private val rejectionSeen = HashMap<List<String>, Boolean>()
 
         /** The [occurrences] of one definition without their optional properties, in layers by how many of them are around. */
         fun decodeStripped(occurrences: List<Occurrence>): Stripped {
@@ -395,21 +395,21 @@ internal class DefaultValues(
         ): Boolean = isRejectionSeen(occurrences) && isDecodedWithNulls(input)
 
         /**
-         * Whether the example is rejected when the objects at the [occurrences] lack their contextual values, which they
-         * require. A serializer that skips or replaces what it cannot decode accepts it, and would hide in the same way
-         * that a default failed to read a value that is null. The objects of each place, such as the items of one list,
-         * are asked without the others, which stay as they are: a place that rejects would answer for one that skips.
+         * Whether the example is rejected when any one of the objects at the [occurrences] lacks its contextual values,
+         * which it requires. A serializer that skips or replaces what it cannot decode accepts it, and would hide in the
+         * same way that a default failed to read a value that is null. Each object is asked alone while the others stay as
+         * they are: one that is rejected, or a list that may not be empty, would answer for one that is skipped.
          */
-        private fun isRejectionSeen(occurrences: List<Occurrence>): Boolean =
-            rejectionSeen.getOrPut(occurrences.map { it.path }) {
-                val required = leaves.contextualsOf(occurrences.first().definition.descriptor).keys
-                val places = occurrences.groupBy { withoutIndices(it.path, root) }.values
-                required.isEmpty() ||
-                    places.all { place ->
-                        val lacking = changedAll(root, place.map { it.path to { value: JsonObject -> JsonObject(value - required) } }, 0)
+        private fun isRejectionSeen(occurrences: List<Occurrence>): Boolean {
+            val required = leaves.contextualsOf(occurrences.first().definition.descriptor).keys
+            return required.isEmpty() ||
+                occurrences.all { occurrence ->
+                    rejectionSeen.getOrPut(occurrence.path) {
+                        val lacking = changedAll(root, listOf(occurrence.path to { value: JsonObject -> JsonObject(value - required) }), 0)
                         !isDecodedWithNulls(lacking as JsonObject)
                     }
-            }
+                }
+        }
 
         private fun isDecodedWithNulls(input: JsonObject): Boolean {
             if (!budget.spend(rootSize)) return false

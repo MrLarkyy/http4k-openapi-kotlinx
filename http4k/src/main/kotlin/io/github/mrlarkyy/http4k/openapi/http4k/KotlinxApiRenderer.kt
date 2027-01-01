@@ -142,9 +142,10 @@ import org.http4k.format.KotlinxSerialization
  * it, none of the properties have a `default`. Neither have they where a serializer skips or replaces an object that is
  * rejected, because that would hide a default that fails without the value.
  *
- * Such trials cannot prove that a default never reads the value. A default that reads it only under a condition that no
- * trial decoding meets is published as if it were constant, and so is one that reads it inside `runCatching` or `try`,
- * or where a serializer of the object, or of what holds it, replaces a JSON `null` with a value but rejects a missing
+ * Such trials cannot prove that a default never reads the value. A default that reads it only under a condition is
+ * published as if it were constant unless a decoding with `null` in place of the value meets that condition; that the
+ * example itself meets it is not enough. One that reads the value inside `runCatching` or `try` is published too, as is
+ * one where a serializer of the object, or of what holds it, replaces a JSON `null` with a value but rejects a missing
  * key. When a default of yours reads a contextual value under a condition, leave it out with
  * [SchemaOverrides.Builder.withoutDefault], which is described below.
  *

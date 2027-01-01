@@ -654,6 +654,15 @@ class ContextualDefaultsTest {
     )
 
     @Serializable
+    data class Manifest(
+        @Serializable(with = SkippingRushed::class) val items: List<Rushed>,
+    ) {
+        init {
+            require(items.isNotEmpty()) { "a manifest needs an item" }
+        }
+    }
+
+    @Serializable
     data class Printed(
         @Contextual val total: Money,
         val priority: Int = 1,
@@ -997,6 +1006,14 @@ class ContextualDefaultsTest {
         val item = Rushed(Money("1250", "EUR"), rush = true, level = 7)
 
         assertEquals(parse("{}"), defaults(Crate(main, listOf(item)), "Rushed"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value is left out in a list that skips items but may not be empty`() {
+        val kept = Rushed(Money("1250", "EUR"), rush = false, level = 1)
+        val skipped = Rushed(Money("1250", "EUR"), rush = true, level = 7)
+
+        assertEquals(parse("{}"), defaults(Manifest(listOf(kept, skipped)), "Rushed"))
     }
 
     @Test
