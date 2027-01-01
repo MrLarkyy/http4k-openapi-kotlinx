@@ -355,10 +355,10 @@ through that section when you review a change.
 
 Besides removals, the check fails on changes that only look harmless: a schema that no longer accepts null, 3.0 keywords
 left in a document that moves to 3.1, keywords beside a `$ref` that conflict with its target, a changed `xml` object, a
-property added where `additionalProperties` gives it another meaning, an `allOf` member that does more than restrict
-values, such as declare a property, removed from a request or added to a response, a property that moves from one part of
-an `allOf`, `oneOf` or `anyOf` to another, any change in or below a schema that uses keywords such as
-`patternProperties`, `unevaluatedProperties` or `not` or describes one property, the items of a list or the values of a
+property added where `additionalProperties` gives it another meaning, an `allOf` member that declares a property removed
+from a request, an `allOf` member that names an XML element removed from a request or added to a response, a property
+that moves from one part of an `allOf`, `oneOf` or `anyOf` to another, any change in or below a schema that uses
+keywords such as `patternProperties`, `unevaluatedProperties` or `not` or describes one property, the items of a list or the values of a
 map in several parts of an `allOf`, a `oneOf` branch added to a request or removed from a response that may share values
 with another, a status, media type or path that contradicts the range, default, template or media type without parameters
 which covered it, a changed `encoding`, and a changed list that holds a parameter or a server URL twice. See the

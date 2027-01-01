@@ -40,12 +40,13 @@ import java.nio.file.Files
  * `additionalProperties` gives it another meaning; any change in or below a schema with a keyword that the comparison
  * does not model, such as `patternProperties`, `unevaluatedProperties` or `not`, or whose own keywords, `$ref`, `allOf`
  * members and unions name one property twice or restrict each other's by `additionalProperties`; an `allOf` member
- * removed from a request or added to a response when it, or a schema it refers to, does more than restrict values or
- * annotate them, such as declare a property; a property that moves from one of these parts to another; a required
+ * removed from a request when it, or a schema it refers to, declares a property; an `allOf` member removed from a request
+ * or added to a response when it, or a schema it refers to, does something else than declare properties, restrict values
+ * or annotate them, such as name an XML element; a property that moves from one of these parts to another; a required
  * response property without a schema becoming optional; a `oneOf` branch added to a request or removed from a response
- * that may share values with another; a status, media type or path that contradicts the range,
- * default or path template which covered it; a `3XX` or default response removed where the baseline declares no `2XX`;
- * a changed `encoding`; and a changed list that holds a parameter or a server URL twice.
+ * that may share values with another; a status, media type or path that contradicts the range, default or path template
+ * which covered it, where what it lacks of that one is listed at that one; a `3XX` or default response removed where the
+ * baseline declares no `2XX`; a changed `encoding`; and a changed list that holds a parameter or a server URL twice.
  *
  * A change that cannot be classified counts as breaking. Callbacks, webhooks, response headers and links, server
  * variables, security scheme flows, `operationId` and other members the comparison does not know are only listed as not

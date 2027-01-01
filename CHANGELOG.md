@@ -67,8 +67,9 @@ and Security. Entries are written for users of the library and name every breaki
   conflict with the referenced schema; a changed `xml` object. So do: a property added where `additionalProperties`
   gave it another schema or, in a response, allowed none; a request property given a schema that restricts it where any
   value was allowed, because `additionalProperties` was `true` or `{}` or the property was required without a schema; an
-  `allOf` member removed from a request or added to a response when it, or a schema it refers to, does more than restrict
-  values or annotate them, such as declare a property or name an XML element; a property that moves from
+  `allOf` member removed from a request when it, or a schema it refers to, declares a property; an `allOf` member removed
+  from a request or added to a response when it, or a schema it refers to, does something else than declare properties,
+  restrict values or annotate them, such as name an XML element; a property that moves from
   one `allOf` member or union branch to another part of the schema; a required response property that had no schema
   declared becoming optional; any change, also an added property, in or
   below a schema with a keyword that the comparison does not model, such as `patternProperties`,
@@ -78,8 +79,8 @@ and Security. Entries are written for users of the library and name every breaki
   types, a required `enum` or `const` property or a discriminator tell them apart. And so do: a status, media type, path
   or operation of one added with a contract that contradicts the range, default, media type without parameters or less
   concrete path template which covered it before, such as `application/json;v=2` beside `application/json` or
-  `/u/{id}/p/latest` beside `/u/{id}/p/{pid}`; a `3XX` or default response removed where the baseline declares no `2XX`;
-  a changed member that OpenAPI ignores beside a `$ref`, or a conflict between a path item and the members beside its `$ref`; a
+  `/u/{id}/p/latest` beside `/u/{id}/p/{pid}`, where what the added one lacks is listed at the one that
+  covered it; a `3XX` or default response removed where the baseline declares no `2XX`; a changed member that OpenAPI ignores beside a `$ref`, or a conflict between a path item and the members beside its `$ref`; a
   changed `encoding`, also behind a `$ref`; and a changed list that holds a parameter or a server URL twice.
   Limitation: a change inside a branch of a `oneOf` without a `discriminator` keeps its class although it can alter
   which branch a value matches, so a branch widened until it overlaps another one can be listed as compatible.
