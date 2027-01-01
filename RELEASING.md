@@ -54,7 +54,7 @@ Central, and nothing else. `linkage-check` is never published. The steps use `0.
    unset SIGNING_KEY SIGNING_PASSWORD
    ```
 
-7. Test the published artifact as a user gets it:
+7. Test the published artifacts as a user gets them:
 
    ```bash
    ./gradlew -p release-check test
