@@ -1,16 +1,14 @@
 # Releasing
 
-A release publishes `http4k-openapi-kotlinx` (module `http4k`) and `http4k-openapi-kotlinx-core` (module `core`) to
-Maven Central, and nothing else. `http4k-api-extras` (module `filters`) joins once its publishing is enabled, and
-`linkage-check` is never published. The steps use `0.1.0` as the version and a Unix shell (Git Bash on Windows) with
-`gpg` and the `jar` tool of JDK 21 on the path.
+A release publishes `http4k-openapi-kotlinx` (module `http4k`) to Maven Central, and nothing else.
+`http4k-api-extras` (module `filters`) joins once its publishing is enabled, and `linkage-check` is never published.
+The steps use `0.1.0` as the version and a Unix shell (Git Bash on Windows) with `gpg` and the `jar` tool of JDK 21 on
+the path.
 
 ## Prerequisites
 
 - The `io.github.mrlarkyy` namespace is verified in the [Central Portal](https://central.sonatype.com/).
 - A PGP key whose public part is on a key server that Central reads, such as `keyserver.ubuntu.com`.
-- Before the first publish, the content of the `core` artifact is settled. The module has no classes yet, so it would
-  ship as an empty jar, and a published version cannot be replaced.
 
 ## Steps
 
@@ -29,9 +27,8 @@ Maven Central, and nothing else. `http4k-api-extras` (module `filters`) joins on
    [0.1.0]: https://github.com/MrLarkyy/http4k-openapi-kotlinx/releases/tag/v0.1.0
    ```
 
-3. Check the API baseline: `./gradlew apiCheck` must be green. The files in `core/api` and `http4k/api` of the tagged
-   commit are the baseline of this version. For later releases, choose the version from
-   `git diff v<previous> -- core/api http4k/api`.
+3. Check the API baseline: `./gradlew apiCheck` must be green. The files in `http4k/api` of the tagged commit
+   are the baseline of this version. For later releases, choose the version from `git diff v<previous> -- http4k/api`.
 4. Merge the pull request. Build the merged commit from a clean checkout:
 
    ```bash
@@ -46,18 +43,17 @@ Maven Central, and nothing else. `http4k-api-extras` (module `filters`) joins on
    read -rs SIGNING_PASSWORD && export SIGNING_PASSWORD
    ```
 
-6. Publish both libraries to `build/release-repository`. Name the two modules, so that no other module is published;
+6. Publish the library to `build/release-repository`. Name the module, so that no other module is published;
    `--no-daemon` keeps the key out of a Gradle process that outlives the command:
 
    ```bash
    rm -rf build/release-repository
    ./gradlew --no-daemon --no-configuration-cache \
-       :core:publishAllPublicationsToReleaseRepository \
        :http4k:publishAllPublicationsToReleaseRepository
    unset SIGNING_KEY SIGNING_PASSWORD
    ```
 
-7. Test the published artifacts as a user gets them:
+7. Test the published artifact as a user gets it:
 
    ```bash
    ./gradlew -p release-check test

@@ -5,7 +5,6 @@ plugins {
 }
 
 dependencies {
-    testImplementation(project(":core"))
     testImplementation(project(":http4k"))
     testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.json.schema.validator)

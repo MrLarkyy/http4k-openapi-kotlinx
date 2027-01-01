@@ -26,8 +26,8 @@ and Security. Entries are written for users of the library and name every breaki
 - In `filters` (not published yet): `ConditionalRequestFilter` answers `If-None-Match` and `If-Match` preconditions
   (RFC 9110) with 304 or 412; a write with a precondition that does not hold does not reach the handler.
 - A usage guide in the README with tested code examples, and a Kotlin and a Java sample under `samples/`.
-- `http4k-openapi-kotlinx` and `http4k-openapi-kotlinx-core` come with a sources jar and a Javadoc jar. The Javadoc
-  jar holds the README; the KDoc is in the sources jar.
+- `http4k-openapi-kotlinx` comes with a sources jar and a Javadoc jar. The Javadoc jar holds the README; the KDoc is
+  in the sources jar.
 - `KotlinxApiRenderer`, an http4k `ApiRenderer` that builds the `components/schemas` of `@Serializable` request and
   response examples from their kotlinx.serialization descriptors. Use one renderer per contract.
   - Classes and objects with primitive (with `format`), enum, nested class (as `$ref`) and sealed or open polymorphic
@@ -66,8 +66,8 @@ and Security. Entries are written for users of the library and name every breaki
     `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.
   - Two different schemas with one name fail with an `IllegalStateException` when at least one of them comes from this
     renderer. Examples without a class or object descriptor, such as JSON elements, are rendered by http4k.
-- Gradle build skeleton with the `core` and `http4k` library modules and a `tests` module, published as
-  `io.github.mrlarkyy:http4k-openapi-kotlinx-core` and `io.github.mrlarkyy:http4k-openapi-kotlinx`.
+- Gradle build skeleton with the `http4k` library module and a `tests` module, published as
+  `io.github.mrlarkyy:http4k-openapi-kotlinx`.
 - Supported ranges: Kotlin 2.2+, JVM 21, http4k 6.0.0.0 to 6.61.0.0, kotlinx.serialization 1.8.0 to 1.13.0,
   tested against the lowest, current and newest versions.
 - Gradle plugin `io.github.mrlarkyy.http4k-openapi` (artifact `http4k-openapi-gradle-plugin`, Gradle 9.0 and newer, not
@@ -123,11 +123,11 @@ and Security. Entries are written for users of the library and name every breaki
 - The plugin's `updateOpenApiBaseline` task replaces the baseline with the generated document. It runs only when asked
   for, never as part of `check`.
 - Public API validation with the built-in ABI validation of the Kotlin Gradle plugin (`apiCheck` and `apiDump`,
-  aliases of `checkKotlinAbi` and `updateKotlinAbi`), ktlint and a check that `core` stays free of http4k.
+  aliases of `checkKotlinAbi` and `updateKotlinAbi`) and ktlint.
 - Supported http4k range confirmed as 6.0.0.0 to 6.61.0.0 (the `ApiInfo` constructor changed in 6.54.0.0; the
   library never constructs it); a linkage test checks the http4k and kotlinx.serialization references of the
   `http4k` module against every tested version.
-- The linkage test also covers the `core` module and reports members that are no longer accessible.
+- The linkage test reports members that are no longer accessible.
 - Continuous integration on Linux and Windows.
 - Golden-file tests that render real http4k contracts, validate them against the OpenAPI 3.0 / 3.1 schemas and
   compare them with approved documents.
