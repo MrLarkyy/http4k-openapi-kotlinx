@@ -78,6 +78,31 @@ class KotlinxApiRendererTest {
         @Contextual val at: java.time.Instant,
     )
 
+    @Serializable
+    data class Note(
+        val title: String,
+        val body: String?,
+    )
+
+    @Serializable
+    data class Coded(
+        @Serializable(with = NumberWhenBad::class)
+        val code: String,
+        val size: Int = 1,
+    )
+
+    // Writes a number for "bad", which its descriptor does not say.
+    object NumberWhenBad : KSerializer<String> {
+        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("NumberWhenBad", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: String,
+        ) = if (value == "bad") encoder.encodeInt(1) else encoder.encodeString(value)
+
+        override fun deserialize(decoder: Decoder): String = decoder.decodeString()
+    }
+
     object InstantText : KSerializer<java.time.Instant> {
         override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("probe.Instant", PrimitiveKind.STRING)
 
@@ -566,6 +591,28 @@ class KotlinxApiRendererTest {
     }
 
     @Test
+    fun `two renderers of one class each follow their own json`() {
+        val lenient = ConfigurableKotlinxSerialization(json = { explicitNulls = false })
+        val note = Note("a", null)
+
+        val strict = KotlinxApiRenderer().toSchema(note, null, null)
+        val relaxed = KotlinxApiRenderer(lenient).toSchema(note, null, null)
+
+        assertEquals(parse("""["title","body"]"""), required(strict, "Note"))
+        assertEquals(parse("""["title"]"""), required(relaxed, "Note"))
+    }
+
+    @Test
+    fun `a rejected example does not change what the next one of its class renders`() {
+        val used = KotlinxApiRenderer()
+        assertFailsWith<IllegalArgumentException> { used.toSchema(Coded("bad"), null, null) }
+
+        val after = used.toSchema(Coded("ok"), null, null)
+
+        assertEquals(snapshot(KotlinxApiRenderer().toSchema(Coded("ok"), null, null)), snapshot(after))
+    }
+
+    @Test
     fun `eight threads rendering at once produce the same output as one`() {
         val wrapper = SchemaFixtures.Wrapper(SchemaFixtures.Inner("y"), "l")
         val priced = Priced(Sku("a"), java.time.Instant.EPOCH)
@@ -977,6 +1024,16 @@ class KotlinxApiRendererTest {
             .getValue("application/json")
             .jsonObject
             .getValue("schema")
+
+    private fun required(
+        schema: JsonSchema<JsonElement>,
+        name: String,
+    ): JsonElement =
+        JsonSchemaAccess
+            .definitions(schema)
+            .getValue(name)
+            .jsonObject
+            .getValue("required")
 
     private fun ref(name: String): JsonElement = parse("""{"${'$'}ref":"#/components/schemas/$name"}""")
 

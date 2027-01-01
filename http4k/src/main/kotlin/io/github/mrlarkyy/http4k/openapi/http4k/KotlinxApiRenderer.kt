@@ -1,5 +1,6 @@
 package io.github.mrlarkyy.http4k.openapi.http4k
 
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ClassCache
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefaultValues
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
@@ -11,7 +12,6 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.OmittedDefaults
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
-import io.github.mrlarkyy.http4k.openapi.http4k.internal.ProbedExamples
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaForm
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SchemaNames
@@ -38,7 +38,6 @@ import org.http4k.contract.openapi.v3.Api
 import org.http4k.contract.openapi.v3.OpenApi3ApiRenderer
 import org.http4k.format.ConfigurableKotlinxSerialization
 import org.http4k.format.KotlinxSerialization
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * An http4k [ApiRenderer] that builds the schemas of `@Serializable` request and response examples from their
@@ -178,8 +177,12 @@ import java.util.concurrent.ConcurrentHashMap
  * renderer, which also covers the probe that http4k renders first. The example of a subtype of a sealed or open
  * hierarchy is rendered as that concrete class, without a discriminator.
  *
- * Use one instance per contract: an instance owns its name registry and descriptor cache (bounded by
- * [SchemaLimits]), which are what detect name collisions, and it is safe for concurrent use.
+ * Use one instance per contract: an instance owns its name registry, which is what detects name collisions, and its
+ * class cache, and it is safe for concurrent use. The cache lives as long as the instance and keeps, for at most
+ * [SchemaLimits] `maxDefinitions` classes, what the descriptor said and what the examples told about defaults, so a
+ * descriptor is read once: callers that ask for the same class at the same time wait for the first. A class beyond
+ * that bound is read again on every rendering. When a constructor or serializer of your classes calls the renderer
+ * while it is reading a class, that call does not wait, and what it reads about a new class is not kept.
  *
  * @param json the http4k kotlinx.serialization format of the contract; its serializers module finds the serializers.
  * @param limits how large the schemas may get; the constructor without it uses the default [SchemaLimits].
@@ -214,10 +217,9 @@ public class KotlinxApiRenderer
         private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json), resolver)
         private val exampleCheck = ExampleCheck(limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
-        private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
-        // Every class is asked, because classes with one schema name may have different defaults.
-        private val probed = ConcurrentHashMap<Class<*>, ProbedExamples>()
+        // Every class is asked for its defaults, because classes with one schema name may have different ones.
+        private val classes = ClassCache(limits.maxDefinitions)
 
         init {
             require(json.json.configuration.namingStrategy == null) {
@@ -363,8 +365,8 @@ public class KotlinxApiRenderer
         ): JsonSchema<JsonElement>? {
             val type = examples.first().javaClass
             val serializer = objectSerializerOf(examples.first()) ?: return null
-            val cached = walked[type]
-            val schema = cached ?: walker.walk(serializer.descriptor, type)
+            val known = classes.entryOf(type)
+            val schema = known.walk { walker.walk(serializer.descriptor, type) }
             // Checked before any name is registered, so a rejected example leaves nothing behind.
             val encoded =
                 examples.map { example ->
@@ -374,7 +376,7 @@ public class KotlinxApiRenderer
             val clockChecked = HashSet<String>()
             encoded.forEach { (example, written) ->
                 if (written is JsonObject) {
-                    resolveDefaults(example.javaClass, serializer, written, schema, clockChecked, names::getValue)
+                    resolveDefaults(known, serializer, written, schema, clockChecked, names::getValue)
                 }
             }
             val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
@@ -383,16 +385,15 @@ public class KotlinxApiRenderer
                 val model = definition.model.renamed(names::getValue)
                 definitions[name] = model.toJson({ it }, SchemaForm.NULLABLE_KEYWORD, registry.defaultsOf(name).orEmpty())
             }
-            if (cached == null) walked.putIfAbsent(type, schema)
             return factory.create(node(schemaRef(names.getValue(schema.root))), definitions)
         }
 
         /**
-         * Registers the defaults that the [encoded] example of class [type] tells about the definitions of [schema]
-         * under their [documentName], without those that the overrides leave out.
+         * Registers the defaults that the [encoded] example of the class of [known] tells about the definitions of
+         * [schema] under their [documentName], without those that the overrides leave out.
          */
         private fun resolveDefaults(
-            type: Class<*>,
+            known: ClassCache.Entry,
             serializer: KSerializer<Any>,
             encoded: JsonObject,
             schema: WalkedSchema,
@@ -401,7 +402,6 @@ public class KotlinxApiRenderer
         ) {
             // Without any default to write, the constructors need not run again.
             if (overrides.omitsAllDefaults || schema.definitions.values.all { it.optionalElements.isEmpty() }) return
-            val known = probed.computeIfAbsent(type) { ProbedExamples() }
             val defaults =
                 known.defaultsOf(encoded) { budget ->
                     defaultValues.probe(serializer, encoded, schema, clockChecked, budget)
