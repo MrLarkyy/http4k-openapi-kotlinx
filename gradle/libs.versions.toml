@@ -30,6 +30,9 @@ junit = "6.1.3"
 asm = "9.11.1"
 json-schema-validator = "3.0.9"
 java-diff-utils = "4.18"
+# Benchmarks only, no published module depends on these.
+jmh = "1.37"
+jmh-gradle = "0.7.4"
 # Reference service only, no published module depends on these.
 jooq = "3.21.10"
 flyway = "13.15.0"
@@ -87,5 +90,6 @@ logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "lo
 hikaricp = { module = "com.zaxxer:HikariCP", version.ref = "hikaricp" }
 
 [plugins]
+jmh = { id = "me.champeau.jmh", version.ref = "jmh-gradle" }
 plugin-publish = { id = "com.gradle.plugin-publish", version.ref = "gradle-plugin-publish" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint-gradle" }
