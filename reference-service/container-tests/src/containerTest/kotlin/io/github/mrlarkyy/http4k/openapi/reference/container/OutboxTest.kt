@@ -40,6 +40,18 @@ class OutboxTest {
     }
 
     @Test
+    fun `the pending count drops by the events that were published`() {
+        val store = OutboxStore(database)
+        payOrder(placeOrder(CUSTOMER, LINES).id)
+
+        val before = store.countPending()
+        store.publishPending(2) { events -> events.map { it.id } }
+
+        assertEquals(3, before)
+        assertEquals(1, store.countPending())
+    }
+
+    @Test
     fun `a payment that is rolled back leaves no event`() {
         payOrder(placeOrder(CUSTOMER, LINES).id)
         val second = placeOrder(CUSTOMER, LINES).id
