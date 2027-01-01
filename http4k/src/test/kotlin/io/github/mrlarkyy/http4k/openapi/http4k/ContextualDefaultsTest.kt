@@ -600,6 +600,60 @@ class ContextualDefaultsTest {
     )
 
     @Serializable
+    data class Waived(
+        @Contextual val from: Money,
+        @Contextual val to: Money,
+        val express: Boolean,
+        val priority: Int = 1,
+        val fee: Int = if (express && from == to) from.decimals else 0,
+    )
+
+    @Serializable
+    data class Surcharged(
+        @Contextual val from: Money,
+        @Contextual val to: Money,
+        val express: Boolean = false,
+        val priority: Int = 1,
+        val fee: Int = if (express && from == to) from.decimals else 0,
+    )
+
+    @Serializable
+    data class Settled(
+        @Contextual val from: Money,
+        @Contextual val to: Money,
+        val strict: Boolean,
+        val priority: Int = 1,
+        val fee: Int = if (from == to) from.decimals else 0,
+    ) {
+        init {
+            require(!(strict && from == to)) { "a strict one needs two different values" }
+        }
+    }
+
+    @Serializable
+    data class Ledger(
+        val entries: List<Settled>,
+    )
+
+    @Serializable
+    data class Rushed(
+        @Contextual val total: Money,
+        val rush: Boolean,
+        val level: Int,
+        val priority: Int = 1,
+        val decimals: Int = if (rush && level == 7) total.decimals else 0,
+    )
+
+    /** Leaves out each item that is rejected. */
+    object SkippingRushed : DefaultValuesTest.LenientListSerializer<Rushed>(Rushed.serializer(), emptyList())
+
+    @Serializable
+    data class Crate(
+        val main: Rushed,
+        @Serializable(with = SkippingRushed::class) val items: List<Rushed>,
+    )
+
+    @Serializable
     data class Printed(
         @Contextual val total: Money,
         val priority: Int = 1,
@@ -919,6 +973,30 @@ class ContextualDefaultsTest {
         val charging = Charging(Money("1250", "EUR"), Money("12.50", "USD"), Count(0))
 
         assertEquals(parse("""{"priority":1}"""), defaults(charging, "Charging"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only when two equal ones meet another condition is left out`() {
+        val total = Money("1250", "EUR")
+
+        assertEquals(parse("""{"priority":1}"""), defaults(Waived(total, total, express = false), "Waived"))
+        assertEquals(parse("""{"express":false,"priority":1}"""), defaults(Surcharged(total, total, express = true), "Surcharged"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value when two are equal is left out although another object rejects equal ones`() {
+        val lenient = Settled(Money("1250", "EUR"), Money("990", "USD"), strict = false)
+        val strict = Settled(Money("990", "USD"), Money("1250", "EUR"), strict = true)
+
+        assertEquals(parse("""{"priority":1}"""), defaults(Ledger(listOf(lenient, strict)), "Settled"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value is left out in a list that skips items beside a place that rejects them`() {
+        val main = Rushed(Money("1250", "EUR"), rush = false, level = 1)
+        val item = Rushed(Money("1250", "EUR"), rush = true, level = 7)
+
+        assertEquals(parse("{}"), defaults(Crate(main, listOf(item)), "Rushed"))
     }
 
     @Test

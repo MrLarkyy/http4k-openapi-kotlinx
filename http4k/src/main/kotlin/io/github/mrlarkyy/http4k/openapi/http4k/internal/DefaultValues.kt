@@ -301,7 +301,8 @@ internal class DefaultValues(
          * Whether the [holders] without the property [name] become what they are with [value] in it, or null when one is
          * rejected or does not come out as itself, because one that is lost both ways would look the same. The default is
          * computed beside all other values of the example here, which no other decoding may have had together, so the
-         * holders are also decoded without each of their contextual values, and it is not shown when that is rejected.
+         * holders are also decoded without each of their contextual values, and without those that are equal, as
+         * [ExampleLeaves.missingTogether] tells, and it is not shown when that is rejected.
          */
         private fun isShown(
             holders: List<Occurrence>,
@@ -320,8 +321,9 @@ internal class DefaultValues(
                 objectsAt(holders, expected, recoded) ?: return null
                 if (decoded != recoded) return false
             }
-            val read = leaves.contextualsOf(holders.first().definition.descriptor).keys
-            return read.all { contextual -> isAcceptedWithNulls(holders, with { JsonObject(it - name + (contextual to JsonNull)) }) }
+            val contextual = leaves.contextualsOf(holders.first().definition.descriptor)
+            val read = leaves.missingTogether(contextual, holders.map { it.value })
+            return read.all { missing -> isAcceptedWithNulls(holders, with { JsonObject(it - name + missing.associateWith { JsonNull }) }) }
         }
 
         /**
@@ -395,13 +397,18 @@ internal class DefaultValues(
         /**
          * Whether the example is rejected when the objects at the [occurrences] lack their contextual values, which they
          * require. A serializer that skips or replaces what it cannot decode accepts it, and would hide in the same way
-         * that a default failed to read a value that is null.
+         * that a default failed to read a value that is null. The objects of each place, such as the items of one list,
+         * are asked without the others, which stay as they are: a place that rejects would answer for one that skips.
          */
         private fun isRejectionSeen(occurrences: List<Occurrence>): Boolean =
             rejectionSeen.getOrPut(occurrences.map { it.path }) {
                 val required = leaves.contextualsOf(occurrences.first().definition.descriptor).keys
-                val lacking = changedAll(root, occurrences.map { it.path to { value: JsonObject -> JsonObject(value - required) } }, 0)
-                required.isEmpty() || !isDecodedWithNulls(lacking as JsonObject)
+                val places = occurrences.groupBy { withoutIndices(it.path, root) }.values
+                required.isEmpty() ||
+                    places.all { place ->
+                        val lacking = changedAll(root, place.map { it.path to { value: JsonObject -> JsonObject(value - required) } }, 0)
+                        !isDecodedWithNulls(lacking as JsonObject)
+                    }
             }
 
         private fun isDecodedWithNulls(input: JsonObject): Boolean {

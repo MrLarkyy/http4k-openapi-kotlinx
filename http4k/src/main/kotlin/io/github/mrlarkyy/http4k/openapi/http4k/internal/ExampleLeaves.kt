@@ -83,6 +83,25 @@ internal class ExampleLeaves(
             .mapNotNull { index -> contextualClass(type, index)?.let { type.getElementName(index) to it } }
             .toMap()
 
+    /**
+     * The groups of the contextual properties [classes], which [contextualsOf] gave, to put null in place of, each group
+     * at once: every property alone, and those of one class that have the same value in one of the [objects]. A default
+     * may read a value only when it equals another one, which a single null never meets, as it makes them differ.
+     */
+    fun missingTogether(
+        classes: Map<String, KClass<*>>,
+        objects: List<JsonObject>,
+    ): List<Set<String>> {
+        val alone = classes.keys.map(::setOf)
+        val ofOneClass = classes.keys.groupBy(classes::getValue).values
+        if (ofOneClass.size == classes.size) return alone
+        val alike =
+            objects.flatMapTo(LinkedHashSet()) { value ->
+                ofOneClass.flatMap { names -> names.groupBy(value::get).values }.filter { it.size > 1 }.map { it.toSet() }
+            }
+        return alone + alike
+    }
+
     private fun contextualClass(
         type: SerialDescriptor,
         index: Int,

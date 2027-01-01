@@ -25,8 +25,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * the objects that are left still tell which defaults differ.
  *
  * A contextual value has more features than any changes of its text show, so the objects of every decoding that is
- * accepted are also decoded without the value, as [run] and [dropReaders] tell. What the entries of a collection have
- * in common is shown by one more of them and by another order, as [isGrown] tells.
+ * accepted are also decoded without the value, and without all values of one class that are equal there, as [run] and
+ * [dropReaders] tell. What the entries of a collection have in common is shown by one more of them and by another
+ * order, as [isGrown] tells.
  *
  * Not seen is what no value shows: a comparison with a whole value that is not tried, or of two values that no run
  * makes equal, a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type that contains itself
@@ -107,14 +108,18 @@ internal class ConstantDefaults(
     private fun ExampleLeaf.lateChanges(): List<(JsonElement) -> JsonElement> =
         if (finite || changes.size <= MAX_ALL_TELLING) emptyList() else changes.drop(MAX_TELLING)
 
-    /** [dropReaders] for each contextual value alone, except that of the property [varied], which [decoded] shows changed. */
+    /**
+     * [dropReaders] for each contextual value alone, except that of the property [varied], which [decoded] shows changed,
+     * and for those together that are equal in [decoded], as [ExampleLeaves.missingTogether] tells.
+     */
     private fun dropReadersOfEach(
         decoded: DecodedObjects,
         supplied: Set<String>,
         varied: String? = null,
     ) {
-        for (name in contextuals.keys) {
-            if (name != varied) dropReaders(decoded, supplied, setOf(name))
+        if (contextuals.isEmpty()) return
+        for (missing in leaves.missingTogether(contextuals, objectsIn(decoded.input) + objectsIn(decoded.output))) {
+            if (missing != setOf(varied)) dropReaders(decoded, supplied, missing)
         }
     }
 
@@ -155,8 +160,10 @@ internal class ConstantDefaults(
      * The objects of [decoded] with all that the constructors gave them. Those that did not all come out as themselves
      * have nothing written out, so they are first decoded with the [nulls] as they were given, which computes every
      * default at once: there is nothing to tell when that is accepted. When it is rejected, what the constructors gave is
-     * taken from the objects that are left, which a serializer that corrects a value leaves at their places. Null when
-     * another number of them is left, so that it is not known which one read the value.
+     * taken from the objects that are left, each for the one that was given at its index. They need not be at their
+     * places, which does no harm: [run] has dropped every default in which two of them differ, and each of a few
+     * different ones was also decoded without the others. Null when another number of them is left, so that it is not
+     * known which one read the value.
      */
     private fun allWrittenOut(
         decoded: DecodedObjects,
@@ -510,14 +517,13 @@ internal class ConstantDefaults(
 
     /**
      * Gives the contextual properties [names] of one class the same value, which no change of one of them does, for a
-     * default that compares them or reads them only when they are equal.
+     * default that compares them or reads them only when they are equal: [run] then also decodes the objects without all
+     * of them. Where the example has them equal, its first decoding did that.
      */
     private fun varyAlike(names: List<String>) {
         if (kept.isEmpty()) return
         val input = strippedWith { at -> names.associateWith { stripped[at].getValue(names.first()) } }
-        val alike = if (input == JsonArray(stripped)) DecodedObjects(input, JsonArray(first)) else run(input, emptySet())
-        if (alike == null) return
-        dropReaders(alike, emptySet(), names.toSet())
+        if (input != JsonArray(stripped)) run(input, emptySet())
     }
 
     private companion object {

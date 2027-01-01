@@ -192,13 +192,20 @@ defined once. `required` lists the properties in declaration order.
   as in an IBAN, still leaves them out, and so does a symbol such as `$` or `@` that no accepted change replaces. The
   minus of the first number, the letter case and the `Z` of an ISO time are changed too, and zero, midnight and
   1970-01-01 are tried, so that a default that tells them is left out where the changed value is accepted.
-- The object is also decoded with `null` in place of that value, so a default that reads a member of it, such as
-  `total.amount.length`, is left out. That is done after every changed value that is accepted, also when only one of
-  several objects accepts it or when a serializer corrects it, and while the object keeps all other values of your
-  example, so that a read behind a condition is seen wherever a run meets the condition. When the class itself reads the
-  value, in an `init` block or for a `@Transient` property, or when it is in a set that reads it for its hash code or in
-  an outer class that reads it, none of the properties have a `default`. Neither have they where a serializer skips or
-  replaces an object that is rejected, because that would hide a default that fails without the value.
+- kotlinx.serialization does not say what a default expression reads. Beside such a contextual value a default is
+  therefore left out when a trial decoding shows that it needs the value: the object is decoded with `null` in place of
+  the value, beside the other values of your example and beside each changed value that is accepted (of a text or of
+  another contextual value only the first three changes), and a default that fails then, such as
+  `total.amount.length`, is left out. Contextual values of one class that are equal are replaced together, for a
+  default such as `if (from == to) from.decimals else 0`. When the class itself reads the value, in an `init` block or
+  for a `@Transient` property, or when it is in a set that reads it for its hash code or in an outer class that reads
+  it, none of the properties have a `default`. Neither have they where a serializer skips or replaces an object that is
+  rejected, because that would hide a default that fails without the value.
+- Such trials cannot prove that a default never reads the value. A default that reads it only under a condition that no
+  trial decoding meets is published as if it were constant, and so is one that reads it inside `runCatching` or `try`,
+  or where a serializer of the object, or of what holds it, replaces a JSON `null` with a value but rejects a missing
+  key. When a default of yours reads a contextual value under a condition, leave it out with `withoutDefault` of
+  [`SchemaOverrides`](#schema-overrides), which is described below.
 - Every other value of a type with a schema override, and one that does not look like its descriptor, counts as a value
   that accepts no change, whatever the example holds: an optional or nullable property, one of a class inside the
   property, one in a value class, a list item, a map key or value, a JSON object or array, a text without letters or
@@ -209,18 +216,16 @@ defined once. `required` lists the properties in declaration order.
   that no run makes equal, other than contextual ones of the class itself, a condition on a combination of values that
   was not tried, where the inside of a made-up second item or entry is changed only all at once, a part of a text that a
   check keeps the same in every accepted value, what all tried texts of a contextual value have in common when a default
-  reads it as a text, such as the length in `"$total".length`, a read of a contextual value inside `runCatching` or
-  `try`, or behind a condition that no accepted run meets, a read of a contextual value behind a condition on a text or
-  on another contextual value that none of the first three changes of that text or value meets (after later changes the
-  object is not decoded with `null` again), a condition on another default that is computed itself, a size of a
-  collection more than two entries away from the one in the example, a relation of its entries that needs one the class
-  rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of more than 16
-  different objects shows only with a value that another of them rejects, random values with few outcomes, a coarse
-  clock such as the current date, and anything from outside the object, such as the environment. Nor is it noticed when
-  a serializer or a set replaces an object by one whose JSON does not show the difference, for example because the
-  differing property is never encoded with its default, so a `default` may be written that the original object would
-  have contradicted. The document then shows the value of that moment, so keep secrets out of default arguments, or
-  leave their `default` out with `withoutDefault` or `withoutDefaults` of [`SchemaOverrides`](#schema-overrides).
+  reads it as a text, such as the length in `"$total".length`, a condition on another default that is computed itself,
+  a size of a collection more than two entries away from the one in the example, a relation of its entries that needs
+  one the class rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of
+  more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
+  a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
+  noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
+  because the differing property is never encoded with its default, so a `default` may be written that the original
+  object would have contradicted. The document then shows the value of that moment, so keep secrets out of default
+  arguments, or leave their `default` out with `withoutDefault` or `withoutDefaults` of
+  [`SchemaOverrides`](#schema-overrides).
 - `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.
