@@ -25,15 +25,26 @@ dependencies {
     testImplementation(libs.kotlinx.serialization.json)
 }
 
+// The jars of the service in one directory, which the image copies. Two jars of one name would hide each other.
+tasks.register<Sync>("installApp") {
+    description = "Collects the service and its runtime dependencies in build/image/lib."
+    group = "application"
+    from(tasks.jar)
+    from(configurations.runtimeClasspath)
+    into(layout.buildDirectory.dir("image/lib"))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
+
 val composeFile =
     layout.projectDirectory
-        .file("../local/compose.yaml")
+        .file("../compose.yaml")
         .asFile.absolutePath
 
+// The service is left out: runLocal runs it on the host, on the port its container would take.
 val startLocal =
     tasks.register<Exec>("startLocal") {
         description = "Starts Postgres, Kafka and Grafana in containers and waits until they are healthy."
-        commandLine("docker", "compose", "--file", composeFile, "up", "--detach", "--wait")
+        commandLine("docker", "compose", "--file", composeFile, "up", "--detach", "--wait", "postgres", "kafka", "lgtm")
     }
 
 // One file for runLocal and the test of its telemetry, so the two cannot differ.

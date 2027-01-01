@@ -1,0 +1,21 @@
+# What the image build of the Dockerfile next to this file leaves out of the repository.
+.git
+.idea
+.gradle
+*/.gradle
+.kotlin
+
+# Local settings and keys.
+**/.env
+**/.env.*
+**/local.properties
+**/*.gpg
+**/*.asc
+**/secring.*
+
+**/*.md
+
+# Build output, at the depths modules have. Not **/build: a source package of build-logic has that name.
+build
+*/build
+*/*/build
