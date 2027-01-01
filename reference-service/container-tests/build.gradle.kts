@@ -5,7 +5,16 @@ plugins {
 // A source set of their own, so that no task runs these tests by accident: they need Docker.
 val containerTest = sourceSets.create("containerTest")
 
+// These need the running stack of reference-service/compose.yaml instead.
+val endToEndTest = sourceSets.create("endToEndTest")
+
 dependencies {
+    "endToEndTestImplementation"(project(":reference-service:java-client"))
+    "endToEndTestImplementation"(kotlin("test-junit5"))
+    "endToEndTestImplementation"(platform(libs.junit.bom))
+    "endToEndTestImplementation"(libs.postgresql)
+    "endToEndTestRuntimeOnly"(libs.junit.platform.launcher)
+
     "containerTestImplementation"(project(":reference-service:domain"))
     "containerTestImplementation"(project(":reference-service:persistence"))
     "containerTestImplementation"(project(":reference-service:messaging"))
@@ -36,5 +45,15 @@ tasks.register<Test>("containerTest") {
     outputs.cacheIf { false }
 }
 
+tasks.register<Test>("endToEndTest") {
+    description = "Runs the tests against the running stack, see reference-service/compose.yaml."
+    group = "verification"
+    testClassesDirs = endToEndTest.output.classesDirs
+    classpath = endToEndTest.runtimeClasspath
+    // The running stack is an input Gradle cannot see, so a result is never reused.
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+}
+
 // Compiled with every build, run only on request.
-tasks.named("check") { dependsOn(containerTest.classesTaskName) }
+tasks.named("check") { dependsOn(containerTest.classesTaskName, endToEndTest.classesTaskName) }

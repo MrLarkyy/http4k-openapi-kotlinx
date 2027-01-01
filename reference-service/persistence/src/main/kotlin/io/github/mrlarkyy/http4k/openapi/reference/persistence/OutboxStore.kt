@@ -37,6 +37,9 @@ public class OutboxStore(
         }
     }
 
+    /** How many events are not published yet. Takes no lock, so it does not wait for a publisher. */
+    public fun countPending(): Int = context.fetchCount(OUTBOX_EVENT, OUTBOX_EVENT.PUBLISHED_AT.isNull)
+
     private fun DSLContext.tryLock(): Boolean =
         select(DSL.function("pg_try_advisory_xact_lock", SQLDataType.BOOLEAN, DSL.`val`(PUBLISHER_LOCK)))
             .fetchSingle()

@@ -99,12 +99,15 @@ public class ReferenceApplication(
     ) {
         val publisher = KafkaEventPublisher(config.kafkaBootstrapServers, config.kafkaTopic, openTelemetry)
         shutdown.add("publisher", publisher::close)
-        val relay = OutboxRelay(OutboxStore(database), publisher)
+        val store = OutboxStore(database)
+        val relay = OutboxRelay(store, publisher)
         val running = thread(name = "outbox-relay", block = relay::run)
         shutdown.add("outbox relay") {
             relay.close()
             running.join()
         }
+        val backlog = outboxBacklogGauge(openTelemetry, store::countPending)
+        shutdown.add("outbox backlog gauge", backlog::close)
     }
 
     private fun startServer(
