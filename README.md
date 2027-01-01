@@ -629,8 +629,9 @@ fun withProblemDetails(handler: HttpHandler): HttpHandler =
 ```
 
 An http4k contract answers its own errors, so give its renderer a `ProblemErrorResponseRenderer`. It needs
-`org.http4k:http4k-api-openapi` on your classpath; this library does not bring it. Mappers do not apply to these errors,
-and http4k still answers an unsupported content type with its own empty 415.
+`org.http4k:http4k-api-openapi` on your classpath; this library does not bring it. The example below also needs
+`org.http4k:http4k-format-kotlinx-serialization`. Mappers do not apply to these errors, and http4k still answers an
+unsupported content type with its own empty 415.
 
 <!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/contract/ContractProblems.kt#contract-problems -->
 ```kotlin
@@ -665,6 +666,8 @@ fun itemsContract(apiInfo: ApiInfo): HttpHandler {
 ### Idempotency
 
 `IdempotencyFilter` runs a request with an `Idempotency-Key` header once and replays the stored response to repeats.
+A handler that throws, or answers with a response that is not stored (by default a 5xx, 408, 425 or 429), frees the
+key: a retry runs it again, so effects made before the failure can happen twice.
 Keys are separate per client, so `clientOf` has to return the identity that your authentication established. By default
 (`IdempotencyOptions`):
 
@@ -843,7 +846,7 @@ The modules under [`reference-service/`](reference-service/README.md) are an exa
 
 ## Build
 
-- `./gradlew build`: compile, ktlint, tests on all version entries (samples on the lowest only, the Gradle plugin and `linkage-check` in one test run each), API check (Kotlin ABI validation).
+- `./gradlew build`: compile, ktlint, tests on all version entries (the Kotlin and Java samples on the lowest only, the filters samples with the tests of `filters`, the Gradle plugin and `linkage-check` in one test run each), API check (Kotlin ABI validation).
 - `./gradlew ktlintFormat`: fix formatting.
 - `./gradlew testCurrent`: one version matrix entry (`testNewest` likewise).
 - `./gradlew apiCheck`: verify the public API against the committed dumps.

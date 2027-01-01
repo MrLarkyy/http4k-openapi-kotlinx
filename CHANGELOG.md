@@ -11,7 +11,7 @@ and Security. Entries are written for users of the library and name every breaki
 
 ### Added
 
-- Module `filters`, published as `io.github.mrlarkyy:http4k-api-extras`, for http4k server filters, independent of the
+- Module `filters`, published as `io.github.mrlarkyy:http4k-api-extras`, for http4k server and client filters, independent of the
   OpenAPI modules.
 - In `filters`: RFC 9457 problem details. `ProblemDetailsFilter` turns unhandled exceptions into
   `application/problem+json` without internal messages (lens failures on the request into 400 or 415 naming the parameter), with
@@ -19,7 +19,8 @@ and Security. Entries are written for users of the library and name every breaki
   paths of an http4k contract the same way.
 - In `filters`: `IdempotencyFilter` runs a request with an `Idempotency-Key` header once per client
   and replays the stored response to repeats; it answers conflicts, reused keys and exceeded limits with problem
-  details. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
+  details. A failed request, by default also one answered with 5xx, 408, 425 or 429, frees its key, so a retry runs it
+  again. Responses are kept in a pluggable `IdempotencyStore`; `InMemoryIdempotencyStore` is bounded by entries and
   bytes.
 - In `filters`: `RequestIdPropagation` keeps the valid `X-Request-Id` of an incoming request or
   generates one, echoes it in the response and, with its client filter, forwards it on outgoing requests.
