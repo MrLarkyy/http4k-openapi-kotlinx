@@ -484,6 +484,38 @@ class ContextualDefaultsTest {
     )
 
     @Serializable
+    data class Numbered(
+        @Contextual val total: Money,
+        val count: Int = 7,
+        val decimals: Int = if (count == 1) total.decimals else 0,
+    )
+
+    @Serializable
+    data class Lined(
+        @Contextual val total: Money,
+        val lines: List<Int>,
+        val priority: Int = 1,
+        val decimals: Int = if (lines.size == 1) total.decimals else 0,
+    )
+
+    @Serializable
+    data class Tariffed(
+        @Contextual val total: Money,
+        val rates: Map<Delivery, Int>,
+        val priority: Int = 1,
+        val decimals: Int = if (rates.isEmpty()) total.decimals else 0,
+    )
+
+    @Serializable
+    data class Charging(
+        @Contextual val from: Money,
+        @Contextual val to: Money,
+        @Contextual val fee: Count,
+        val priority: Int = 1,
+        val charged: Int = if (from == to) fee.value else 0,
+    )
+
+    @Serializable
     data class Printed(
         @Contextual val total: Money,
         val priority: Int = 1,
@@ -747,6 +779,23 @@ class ContextualDefaultsTest {
         val shipped = Shipped(Money("1250", "EUR"), express = false, insured = false, Delivery.PICKUP, listOf("door"))
 
         assertEquals(parse("""{"priority":1,"fragile":false}"""), defaults(shipped, "Shipped"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value under a condition met only by a late change of a number or a size is left out`() {
+        val total = Money("1250", "EUR")
+        val rates = mapOf(Delivery.PICKUP to 1, Delivery.LOCAL to 2)
+
+        assertEquals(parse("""{"count":7}"""), defaults(Numbered(total, count = 5), "Numbered"))
+        assertEquals(parse("""{"priority":1}"""), defaults(Lined(total, listOf(1, 2, 3)), "Lined"))
+        assertEquals(parse("""{"priority":1}"""), defaults(Tariffed(total, rates), "Tariffed"))
+    }
+
+    @Test
+    fun `a default that reads another contextual value when two are equal is left out`() {
+        val charging = Charging(Money("1250", "EUR"), Money("12.50", "USD"), Count(0))
+
+        assertEquals(parse("""{"priority":1}"""), defaults(charging, "Charging"))
     }
 
     @Test

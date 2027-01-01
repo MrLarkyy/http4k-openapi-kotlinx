@@ -207,7 +207,8 @@ defined once. `required` lists the properties in declaration order.
   was not tried, where the inside of a made-up second item or entry is changed only all at once, a part of a text that a
   check keeps the same in every accepted value, what all tried texts of a contextual value have in common when a default
   reads it as a text, such as the length in `"$total".length`, a read of a contextual value inside `runCatching` or
-  `try`, or behind a condition that no accepted run meets, a condition on another default that is computed itself, a
+  `try`, or behind a condition that no accepted run meets, or that of the changes of a text or of a contextual value
+  only a later one than the first three meets, a condition on another default that is computed itself, a
   size of a collection more than two entries away from the one in the example, a relation of its entries that needs one
   the class rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of more
   than 16 different objects shows only with a value that another of them rejects, random values with few outcomes, a

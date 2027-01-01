@@ -31,7 +31,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * Not seen is what no value shows: a comparison with a whole value that is not tried, or of two values that no run
  * makes equal, a fallback behind a place that [FillSearch.reachOf] leaves as it is, which a type that contains itself
  * needs to end, a condition that no accepted value meets or that needs two places changed at once, such as two parts of
- * a second item that is made up, also when it only hides the read of a contextual value, a part of a text that every
+ * a second item that is made up, also when it only hides the read of a contextual value, or one that hides that read and
+ * that of the changes of a text or of a contextual value only a later one than the third meets, a part of a text that every
  * accepted change keeps, a condition on another computed default, a size more than two entries away, and a source
  * outside the object.
  *
@@ -233,8 +234,13 @@ internal class ConstantDefaults(
             val accepted = LinkedHashMap<(JsonElement) -> JsonElement, DecodedObjects>()
             // Several changes may make the same input, which is decoded once.
             val decoded = HashMap<JsonArray, DecodedObjects?>()
-            // A condition for which a default reads a contextual value is met by a flag, an enum, or a coarse change.
-            val telling = if (leaf.finite) leaf.variants else leaf.changes.take(MAX_TELLING)
+            // A default may read a contextual value only under a condition that any one of the changes meets.
+            val telling =
+                when {
+                    leaf.finite -> leaf.variants
+                    leaf.changes.size <= MAX_ALL_TELLING -> leaf.changes
+                    else -> leaf.changes.take(MAX_TELLING)
+                }
             for (variant in leaf.changes + fills.flatten()) {
                 if (isDecided(supplied)) break
                 val input = leaf.changed(base, variant)
@@ -480,11 +486,17 @@ internal class ConstantDefaults(
         if (kept.isEmpty()) return
         val input = strippedWith { at -> names.associateWith { stripped[at].getValue(names.first()) } }
         val alike = if (input == JsonArray(stripped)) DecodedObjects(input, JsonArray(first)) else run(input, emptySet())
-        if (alike != null) dropReaders(alike, emptySet(), names.toSet())
+        if (alike == null) return
+        dropReaders(alike, emptySet(), names.toSet())
+        // Another contextual value may be read only while these are equal.
+        dropReadersOfEach(alike, emptySet())
     }
 
     private companion object {
-        /** The first changes of a leaf, after which a contextual value is left out: larger, smaller, and empty or zero. */
+        /** A number or a size has no more changes than this, and after each of them a contextual value is left out. */
+        const val MAX_ALL_TELLING = 5
+
+        /** A text has many more, so only after its first ones: longer, every character replaced, and empty. */
         const val MAX_TELLING = 3
 
         /** Bounds the decodings for one place, as every item of a list may have another value there. */
