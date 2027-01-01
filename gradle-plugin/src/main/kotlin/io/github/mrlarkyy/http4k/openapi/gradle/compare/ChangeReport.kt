@@ -39,7 +39,7 @@ internal object ChangeReport {
             val message =
                 when {
                     around != null -> {
-                        "part of the change at ${around.pointer}"
+                        "part of the change at ${around.listedAt}"
                     }
 
                     unfollowed != null -> {
@@ -116,7 +116,7 @@ internal object ChangeReport {
             val other = differences.filter { it.severity == severity }
             if (severity != SECTIONS.first().first) writer.write("\n")
             writer.write("$title (${changed.size + other.size})\n")
-            changed.forEach { change -> list { "${change.pointer}: ${change.message}" } }
+            changed.forEach { change -> list { "${change.listedAt}: ${change.message}" } }
             other.forEach { list(it::line) }
         }
         if (missing > 0) writer.write("and $missing more differences not listed here\n")

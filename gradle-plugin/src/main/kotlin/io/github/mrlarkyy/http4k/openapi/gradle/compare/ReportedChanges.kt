@@ -43,7 +43,7 @@ internal object ReportedChanges {
      * A [change], the [index] of which keeps the order, with the [place] that it is at in the documents, which is
      * [known] in one of several ways. [use] is its pointer when that leads there from where the document uses the place,
      * and `null` when it is a reference to the place. [unread] says why it is not compared although the comparison calls
-     * it compatible, and is `null` for any other change.
+     * it compatible, and is `null` for any other change. [listedAt] is the pointer to list it with.
      */
     private class Placed(
         val change: Change,
@@ -52,6 +52,7 @@ internal object ReportedChanges {
         val place: String,
         val use: String?,
         val unread: String?,
+        val listedAt: String,
     ) {
         val severity: ChangeSeverity = if (unread == null) change.severity else ChangeSeverity.NOT_COMPARED
 
@@ -93,7 +94,7 @@ internal object ReportedChanges {
             once(sorted.subList(from, to), reported)
             from = to
         }
-        return reported.filterNotNull()
+        return ListedPointers.distinct(reported.filterNotNull())
     }
 
     /**
@@ -130,7 +131,7 @@ internal object ReportedChanges {
         val named = same.filter { it.isDirect }.minWithOrNull(STRICTEST) ?: strictest
         val reason = strictest.unread ?: strictest.change.reason
         val message = strictest.change.message + reason?.let { "; $it" }.orEmpty()
-        reported[named.index] = Change(strictest.severity, named.change.pointer, message)
+        reported[named.index] = Change(strictest.severity, named.change.pointer, message, listedAt = named.listedAt)
     }
 
     /**
@@ -163,10 +164,11 @@ internal object ReportedChanges {
                 else -> Known.PARTLY to listOfNotNull(now, was).minByOrNull { it.missing }
             }
         val use = change.pointer.takeIf { it.isEmpty() || it.startsWith("/") }
+        val listedAt = ListedPointers.nearest(change, was, now)
         return if (place == null) {
-            Placed(change, index, Known.WRITTEN, change.pointer, use, unread)
+            Placed(change, index, Known.WRITTEN, change.pointer, use, unread, listedAt)
         } else {
-            Placed(change, index, known, pointer(place), use, unread)
+            Placed(change, index, known, pointer(place), use, unread, listedAt)
         }
     }
 

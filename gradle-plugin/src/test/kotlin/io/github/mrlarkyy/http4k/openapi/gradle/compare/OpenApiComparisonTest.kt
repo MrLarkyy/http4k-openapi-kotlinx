@@ -845,6 +845,24 @@ class OpenApiComparisonTest {
             }
         }
 
+    @TestFactory
+    fun `changes at places that no document has are listed apart`(): List<DynamicTest> =
+        classified.map { row ->
+            dynamicTest(row.name) {
+                val baseline = document(row.baseline, row.baselineVersion)
+                val current = document(row.current, row.currentVersion)
+                val changes = OpenApiComparison(baseline, current).compare()
+                val lost =
+                    changes.flatMap { change ->
+                        listOf("a", "b").map { Change(change.severity, "${change.pointer}/$it", change.message) }
+                    }
+
+                val reported = ReportedChanges.of(lost, baseline, current)
+
+                assertEquals(reported.size, reported.map { it.listedAt to it.message }.toSet().size)
+            }
+        }
+
     @Test
     fun `a loss listed at the element that covered an added one names the added one`() {
         val baseline = document(answers(""""2XX":${content(holding)}"""))
@@ -855,6 +873,76 @@ class OpenApiComparisonTest {
         assertEquals("$at/responses/2XX/$media/$lost", change.pointer)
         assertContains(change.message, "for the added $at/responses/200: ")
         assertContains(change.message, "removed")
+    }
+
+    /** The lines of the report of a comparison, and the counts of all and of the breaking changes. */
+    private fun report(
+        baseline: JsonObject,
+        current: JsonObject,
+        directory: File,
+    ): Triple<List<String>, Int, Int> {
+        val file = directory.resolve("changes.txt")
+        val changes = ReportedChanges.of(OpenApiComparison(baseline, current).compare(), baseline, current)
+        ChangeReport.write(file, changes, baseline, current)
+        val report = ComparisonReport.of(changes)
+        return Triple(file.readLines().filter(String::isNotEmpty), report.total, report.totalBreaking)
+    }
+
+    @Test
+    fun `changes in components that only one document has stay apart and in their class`(
+        @TempDir directory: File,
+    ) {
+        fun posted(vararg schemas: String): String =
+            schemas.withIndex().joinToString(",", """"paths":{""", "}") { (index, schema) ->
+                """"/p$index":{"post":{"requestBody":{${json(schema)}},"responses":{"200":{"description":"ok"}}}}"""
+            }
+
+        fun limited(name: String): String = """{"${'$'}ref":"#/components/schemas/$name","maxLength":1}"""
+        val union = """{"anyOf":[{"${'$'}ref":"#/components/schemas/E","enum":["a"]},{"type":"integer"}]}"""
+        val shared = """"E":{"type":"string"},"T":$union,"U":$union"""
+        val baseline = document(referring(posted(limited("T"), limited("U")), """"schemas":{$shared}"""))
+        val added = """"Unused":{"type":"boolean","title":"n"},"X":${limited("T")},"Y":${limited("U")}"""
+        val current =
+            document(
+                referring(
+                    posted(ref("#/components/schemas/X"), ref("#/components/schemas/Y")),
+                    """"schemas":{$shared,$added}""",
+                ),
+                "3.0.3",
+            )
+
+        val (lines, total, breaking) = report(baseline, current, directory)
+
+        assertEquals(8 to 6, total to breaking)
+        assertEquals(emptyList(), lines.filter { it.startsWith("#/components/schemas:") || it.endsWith("change at #/components/schemas") })
+        val notCompared = lines.dropWhile { !it.startsWith("Not compared") }.takeWhile { !it.startsWith("Compatible") }
+        assertEquals(1, notCompared.count { it.startsWith("/components/schemas/Unused: differs, not judged") })
+    }
+
+    @Test
+    fun `a loss behind a reference of the element that covered an added one names the added one`() {
+        val schemas =
+            """"schemas":{"S":{"type":"object","properties":{"q":{"type":"string"}}},"T":{"type":"object"}}"""
+        val range = """"2XX":{${json(ref("#/components/schemas/S"))}}"""
+        val baseline = document(referring(answers(range), schemas))
+        val current = document(referring(answers("""$range,"200":{${json(ref("#/components/schemas/T"))}}"""), schemas))
+
+        val change = OpenApiComparison(baseline, current).compare().single()
+
+        assertEquals("#/components/schemas/S/properties/q", change.pointer)
+        assertEquals("for the added $at/responses/200: the property was removed", change.message)
+    }
+
+    @Test
+    fun `a loss in the shared schema itself is listed once without naming the added element`() {
+        fun schemas(properties: String): String = """"schemas":{"S":{"type":"object"$properties}}"""
+        val range = """"2XX":{${json(ref("#/components/schemas/S"))}}"""
+        val baseline = document(referring(answers(range), schemas(""","properties":{"q":{"type":"string"}}""")))
+        val current = document(referring(answers("""$range,"200":{${json(ref("#/components/schemas/S"))}}"""), schemas("")))
+
+        val change = OpenApiComparison(baseline, current).compare().single()
+
+        assertEquals("#/components/schemas/S/properties/q: the property was removed", "${change.pointer}: ${change.message}")
     }
 
     private val requested = "$at/requestBody/$media/schema"

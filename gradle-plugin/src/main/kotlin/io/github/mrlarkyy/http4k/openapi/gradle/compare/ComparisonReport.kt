@@ -28,7 +28,7 @@ internal class ComparisonReport private constructor(
             return ComparisonReport(
                 changes.size,
                 counts[ChangeSeverity.BREAKING.ordinal],
-                listed.map { printable("${it.severity} ${it.pointer}: ${it.message}") },
+                listed.map { printable("${it.severity} ${it.listedAt}: ${it.message}") },
             )
         }
 

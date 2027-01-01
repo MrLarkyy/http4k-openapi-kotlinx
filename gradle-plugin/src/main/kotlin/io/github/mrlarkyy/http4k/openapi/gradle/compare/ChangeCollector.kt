@@ -120,21 +120,36 @@ internal class ChangeCollector(
         list(Change(ChangeSeverity.COMPATIBLE, pointer, message))
     }
 
-    /** Every change is listed here, so that its pointer leads to something that one of the documents has. */
+    /** Every change is listed here, so that one at or behind a covering element says which element it is about. */
     private fun list(change: Change) {
         var pointer = change.pointer
-        var message = change.message
+        var named = covers.lastOrNull()?.takeIf { isUnchangedBehind(it, change) }
         for (cover in covers.asReversed()) {
             val below = cover.below(pointer) ?: continue
             if (cover.isRemoved && isIn(cover.judged, below, change)) {
                 // What the removed element had too is listed at that one, which the change is about.
                 pointer = cover.judged + below
             } else {
-                message = "for the ${if (cover.isRemoved) "removed" else "added"} ${cover.judged}: $message"
+                named = cover
                 break
             }
         }
-        changes.add(change.copy(pointer = existing(pointer, change), message = message))
+        val message =
+            named?.let { "for the ${if (it.isRemoved) "removed" else "added"} ${it.judged}: ${change.message}" } ?: change.message
+        changes.add(Change(change.severity, pointer, message, change.reason))
+    }
+
+    /**
+     * Whether the [change] is at a reference that the covering element of [cover] leads to, and about something there that
+     * both documents have: then only the judged element lacks it.
+     */
+    private fun isUnchangedBehind(
+        cover: Cover,
+        change: Change,
+    ): Boolean {
+        if (change.pointer.isEmpty() || change.pointer.startsWith("/")) return false
+        val other = if (cover.isRemoved) before.takeIf { change.isAddition } else after.takeIf { change.isRemoval }
+        return other?.place(change.pointer)?.missing == 0
     }
 
     /**
@@ -146,27 +161,8 @@ internal class ChangeCollector(
         below: String,
         change: Change,
     ): Boolean =
-        !change.message.endsWith(ADDED) && below.split('/').none { it.toIntOrNull() != null } &&
+        !change.isAddition && below.split('/').none { it.toIntOrNull() != null } &&
             before.place(removed + below)?.missing == 0
-
-    /**
-     * The [pointer], or the one to the nearest element around its place when the document that the [change] is about has
-     * nothing there: the baseline for what was removed, the current one for what was added, and either for the rest.
-     */
-    private fun existing(
-        pointer: String,
-        change: Change,
-    ): String {
-        val sides =
-            when {
-                change.message.endsWith(REMOVED) -> listOf(before)
-                change.message.endsWith(ADDED) -> listOf(after)
-                else -> listOf(after, before)
-            }
-        // Where a place is not known, nothing says that the pointer is wrong.
-        val missing = sides.minOf { it.place(pointer)?.missing ?: 0 }
-        return (1..missing).fold(pointer) { shorter, _ -> shorter.substringBeforeLast('/') }
-    }
 
     /**
      * Reports that a part which is not compared differs, in itself or in what it refers to, with [severity]:
@@ -245,13 +241,5 @@ internal class ChangeCollector(
         val message = if (severity == ChangeSeverity.BREAKING) "changed and cannot be classified" else "changed, not compared"
         list(Change(severity, pointer, message))
         if (severity == ChangeSeverity.BREAKING) broken++
-    }
-
-    private companion object {
-        /** How the message of a change ends that is about the baseline alone. */
-        private const val REMOVED = " removed"
-
-        /** How the message of a change ends that is about the current document alone. */
-        private const val ADDED = " added"
     }
 }

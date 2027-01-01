@@ -17,11 +17,10 @@ class ChangeCollectorTest {
         old: JsonObject = baseline,
         new: JsonObject = current,
         changes: ChangeCollector.() -> Unit,
-    ): List<Pair<String, String>> =
-        ChangeCollector(DocumentSide(old, "baseline"), DocumentSide(new, "current"))
-            .apply(changes)
-            .changes()
-            .map { it.pointer to it.message }
+    ): List<Pair<String, String>> {
+        val found = ChangeCollector(DocumentSide(old, "baseline"), DocumentSide(new, "current")).apply(changes).changes()
+        return ReportedChanges.of(found, old, new).map { it.listedAt to it.message }.sortedBy { it.first }
+    }
 
     private fun pointer(
         written: String,
@@ -48,6 +47,39 @@ class ChangeCollectorTest {
         assertEquals("$at/new/y", pointer("$at/new/y", "changed"))
         assertEquals("$at/old", pointer("$at/old/type", "changed"))
         assertEquals("$at/new", pointer("$at/new/type", "changed"))
+    }
+
+    @Test
+    fun `a pointer into a component is not listed without its name`() {
+        // The baseline alone has the component.
+        assertEquals("#/components/schemas/S/type", pointer("#/components/schemas/S/type", "type was added"))
+        assertEquals("#/components/schemas/S", pointer("#/components/schemas/S/enum", "enum was added"))
+        assertEquals("#/components/schemas/S", pointer("#/components/schemas/S/enum", "enum was removed"))
+        assertEquals("#/components/schemas/N", pointer("#/components/schemas/N/items/enum", "enum was removed"))
+        assertEquals("/components/schemas/N", pointer("/components/schemas/N/type", "changed"))
+    }
+
+    @Test
+    fun `changes that the nearest element would make identical keep their pointers`() {
+        val changes =
+            listed {
+                breaking("$at/old/a", "the value was removed")
+                breaking("$at/old/b", "the value was removed")
+                breaking("$at/old/c", "another value was removed")
+                breaking("$at/old/x", "changed")
+                breaking("$at/old/x/y", "changed")
+            }
+
+        assertEquals(
+            listOf(
+                "$at/old" to "another value was removed",
+                "$at/old/a" to "the value was removed",
+                "$at/old/b" to "the value was removed",
+                "$at/old/x" to "changed",
+                "$at/old/x/y" to "changed",
+            ),
+            changes,
+        )
     }
 
     @Test
