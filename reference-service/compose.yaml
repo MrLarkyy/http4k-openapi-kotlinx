@@ -35,6 +35,20 @@ services:
       interval: 2s
       retries: 60
 
+  # Runs only when asked for: docker compose run --rm load-test
+  load-test:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    command: ["run", "/load/orders.js"]
+    environment:
+      BASE_URL: http://app:8080
+      K6_NO_USAGE_REPORT: "true"
+    volumes:
+      - ./load:/load:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
   postgres:
     image: postgres:18.7-alpine
     environment:
