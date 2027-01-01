@@ -44,3 +44,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Container tests
         run: ./gradlew :reference-service:container-tests:containerTest --stacktrace
+      # The only run of compose.yaml: every service of the local setup must pass its health check.
+      - name: Local setup starts
+        run: ./gradlew :reference-service:app:startLocal --stacktrace
+      - name: An order is traced through the local setup
+        run: bash reference-service/local/verify-trace.sh
+      - name: Local setup stops
+        if: always()
+        run: ./gradlew :reference-service:app:stopLocal --stacktrace

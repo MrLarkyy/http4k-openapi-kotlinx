@@ -13,6 +13,8 @@ public data class OrderLine(
         require(sku.length <= MAX_SKU_LENGTH) {
             "OrderLine.sku must have at most $MAX_SKU_LENGTH characters, had ${sku.length}"
         }
+        // Postgres cannot store NUL, and no article number has any other control character.
+        require(sku.none { it.isISOControl() }) { "OrderLine.sku must not contain control characters" }
         require(quantity > 0) { "OrderLine.quantity must be positive, was $quantity" }
     }
 

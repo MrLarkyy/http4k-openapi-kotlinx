@@ -1,0 +1,780 @@
+{
+    "openapi": "3.1.0",
+    "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+    "info": {
+        "title": "Reference order service",
+        "version": "1.0.0",
+        "description": "Places, cancels and pays orders. Errors are problem details (RFC 9457) and every response carries an X-Request-Id."
+    },
+    "tags": [
+        {
+            "name": "orders",
+            "description": "Placing, reading and cancelling orders"
+        },
+        {
+            "name": "payments",
+            "description": "Paying orders"
+        }
+    ],
+    "paths": {
+        "/orders": {
+            "post": {
+                "summary": "Place an order",
+                "description": "Places a new order of 1 to 100 lines in one currency.",
+                "tags": [
+                    "orders"
+                ],
+                "parameters": [
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "description": "Repeating a request with the same key runs it once"
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "example": {
+                                "customerId": "3c9d8b0e-2a3b-4f55-8f6a-9b2d4c1e7a20",
+                                "lines": [
+                                    {
+                                        "sku": "SKU-1",
+                                        "quantity": 2,
+                                        "unitPrice": {
+                                            "minorUnits": 1250,
+                                            "currency": "EUR"
+                                        }
+                                    }
+                                ]
+                            },
+                            "schema": {
+                                "$ref": "#/components/schemas/NewOrder"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "example": {
+                                    "id": "7f1f4a52-6f0e-4d1c-9a51-0a4f6f1f2b10",
+                                    "customerId": "3c9d8b0e-2a3b-4f55-8f6a-9b2d4c1e7a20",
+                                    "lines": [
+                                        {
+                                            "sku": "SKU-1",
+                                            "quantity": 2,
+                                            "unitPrice": {
+                                                "minorUnits": 1250,
+                                                "currency": "EUR"
+                                            }
+                                        }
+                                    ],
+                                    "total": {
+                                        "minorUnits": 2500,
+                                        "currency": "EUR"
+                                    },
+                                    "status": "PLACED"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Order"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Bad Request",
+                                    "status": 400,
+                                    "detail": "The body or the Idempotency-Key header is missing or malformed"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Conflict",
+                                    "status": 409,
+                                    "detail": "A request with this Idempotency-Key is still running"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Request Entity Too Large",
+                                    "status": 413,
+                                    "detail": "The body is larger than 64 KiB"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Unsupported Media Type",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unsupported Media Type",
+                                    "status": 415,
+                                    "detail": "The body is not application/json"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unprocessable Entity",
+                                    "status": 422,
+                                    "detail": "The order is invalid, or the Idempotency-Key was used for another request"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Service Unavailable",
+                                    "status": 503,
+                                    "detail": "Too many requests are running"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [],
+                "operationId": "placeOrder",
+                "deprecated": false
+            }
+        },
+        "/orders/{orderId}": {
+            "get": {
+                "summary": "Read an order",
+                "description": "Returns the order as it is now.",
+                "tags": [
+                    "orders"
+                ],
+                "parameters": [
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "path",
+                        "name": "orderId",
+                        "required": true,
+                        "description": "Identifier of the order"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "example": {
+                                    "id": "7f1f4a52-6f0e-4d1c-9a51-0a4f6f1f2b10",
+                                    "customerId": "3c9d8b0e-2a3b-4f55-8f6a-9b2d4c1e7a20",
+                                    "lines": [
+                                        {
+                                            "sku": "SKU-1",
+                                            "quantity": 2,
+                                            "unitPrice": {
+                                                "minorUnits": 1250,
+                                                "currency": "EUR"
+                                            }
+                                        }
+                                    ],
+                                    "total": {
+                                        "minorUnits": 2500,
+                                        "currency": "EUR"
+                                    },
+                                    "status": "PLACED"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Order"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "There is no such order"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [],
+                "operationId": "findOrder",
+                "deprecated": false
+            }
+        },
+        "/orders/{orderId}/cancellation": {
+            "post": {
+                "summary": "Cancel an order",
+                "description": "Cancels an order that is placed and not yet paid.",
+                "tags": [
+                    "orders"
+                ],
+                "parameters": [
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "description": "Repeating a request with the same key runs it once"
+                    },
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "path",
+                        "name": "orderId",
+                        "required": true,
+                        "description": "Identifier of the order"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "example": {
+                                    "id": "7f1f4a52-6f0e-4d1c-9a51-0a4f6f1f2b10",
+                                    "customerId": "3c9d8b0e-2a3b-4f55-8f6a-9b2d4c1e7a20",
+                                    "lines": [
+                                        {
+                                            "sku": "SKU-1",
+                                            "quantity": 2,
+                                            "unitPrice": {
+                                                "minorUnits": 1250,
+                                                "currency": "EUR"
+                                            }
+                                        }
+                                    ],
+                                    "total": {
+                                        "minorUnits": 2500,
+                                        "currency": "EUR"
+                                    },
+                                    "status": "CANCELLED"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Order"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Bad Request",
+                                    "status": 400,
+                                    "detail": "The Idempotency-Key header is missing or malformed"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "There is no such order"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Conflict",
+                                    "status": 409,
+                                    "detail": "The order is not placed, or a request with this Idempotency-Key is still running"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Request Entity Too Large",
+                                    "status": 413,
+                                    "detail": "The body is larger than 64 KiB"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unprocessable Entity",
+                                    "status": 422,
+                                    "detail": "The Idempotency-Key was used for another request"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Service Unavailable",
+                                    "status": 503,
+                                    "detail": "Too many requests are running"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [],
+                "operationId": "cancelOrder",
+                "deprecated": false
+            }
+        },
+        "/orders/{orderId}/payment": {
+            "get": {
+                "summary": "Read the payment of an order",
+                "description": "Returns the captured payment of a paid order.",
+                "tags": [
+                    "payments"
+                ],
+                "parameters": [
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "path",
+                        "name": "orderId",
+                        "required": true,
+                        "description": "Identifier of the order"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "example": {
+                                    "id": "b5a0c3d4-1e2f-4a6b-8c9d-0e1f2a3b4c5d",
+                                    "orderId": "7f1f4a52-6f0e-4d1c-9a51-0a4f6f1f2b10",
+                                    "amount": {
+                                        "minorUnits": 2500,
+                                        "currency": "EUR"
+                                    },
+                                    "capturedAt": "2026-01-15T10:30:00Z"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Payment"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "There is no such order, or it has no payment"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [],
+                "operationId": "findPayment",
+                "deprecated": false
+            },
+            "post": {
+                "summary": "Pay an order",
+                "description": "Captures the total of a placed order.",
+                "tags": [
+                    "payments"
+                ],
+                "parameters": [
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "header",
+                        "name": "Idempotency-Key",
+                        "required": true,
+                        "description": "Repeating a request with the same key runs it once"
+                    },
+                    {
+                        "schema": {
+                            "type": "string"
+                        },
+                        "in": "path",
+                        "name": "orderId",
+                        "required": true,
+                        "description": "Identifier of the order"
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "example": {
+                                    "id": "b5a0c3d4-1e2f-4a6b-8c9d-0e1f2a3b4c5d",
+                                    "orderId": "7f1f4a52-6f0e-4d1c-9a51-0a4f6f1f2b10",
+                                    "amount": {
+                                        "minorUnits": 2500,
+                                        "currency": "EUR"
+                                    },
+                                    "capturedAt": "2026-01-15T10:30:00Z"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Payment"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Bad Request",
+                                    "status": 400,
+                                    "detail": "The Idempotency-Key header is missing or malformed"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Not Found",
+                                    "status": 404,
+                                    "detail": "There is no such order"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Conflict",
+                                    "status": 409,
+                                    "detail": "The order is not placed, or a request with this Idempotency-Key is still running"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Request Entity Too Large",
+                                    "status": 413,
+                                    "detail": "The body is larger than 64 KiB"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Unprocessable Entity",
+                                    "status": 422,
+                                    "detail": "The Idempotency-Key was used for another request"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "content": {
+                            "application/problem+json": {
+                                "example": {
+                                    "type": "about:blank",
+                                    "title": "Service Unavailable",
+                                    "status": 503,
+                                    "detail": "Too many requests are running"
+                                },
+                                "schema": {
+                                    "$ref": "#/components/schemas/Problem"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [],
+                "operationId": "payOrder",
+                "deprecated": false
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "Money": {
+                "type": "object",
+                "properties": {
+                    "minorUnits": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "currency": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "minorUnits",
+                    "currency"
+                ]
+            },
+            "NewOrder": {
+                "type": "object",
+                "properties": {
+                    "customerId": {
+                        "type": "string"
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OrderLine"
+                        }
+                    }
+                },
+                "required": [
+                    "customerId",
+                    "lines"
+                ]
+            },
+            "Order": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "customerId": {
+                        "type": "string"
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OrderLine"
+                        }
+                    },
+                    "total": {
+                        "$ref": "#/components/schemas/Money"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "PLACED",
+                            "PAID",
+                            "CANCELLED"
+                        ]
+                    }
+                },
+                "required": [
+                    "id",
+                    "customerId",
+                    "lines",
+                    "total",
+                    "status"
+                ]
+            },
+            "OrderLine": {
+                "type": "object",
+                "properties": {
+                    "sku": {
+                        "type": "string"
+                    },
+                    "quantity": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "unitPrice": {
+                        "$ref": "#/components/schemas/Money"
+                    }
+                },
+                "required": [
+                    "sku",
+                    "quantity",
+                    "unitPrice"
+                ]
+            },
+            "Payment": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "orderId": {
+                        "type": "string"
+                    },
+                    "amount": {
+                        "$ref": "#/components/schemas/Money"
+                    },
+                    "capturedAt": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "orderId",
+                    "amount",
+                    "capturedAt"
+                ]
+            },
+            "Problem": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "detail": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "default": null
+                    }
+                },
+                "required": [
+                    "type",
+                    "title",
+                    "status"
+                ]
+            }
+        },
+        "securitySchemes": {}
+    },
+    "servers": [
+        {
+            "url": "/",
+            "description": ""
+        }
+    ]
+}

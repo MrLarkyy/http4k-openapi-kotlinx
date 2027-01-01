@@ -68,6 +68,7 @@ class OrderTest {
     fun `an order line with a bad article or quantity is rejected`() {
         assertInvalid("blank") { line(sku = " ") }
         assertInvalid("had 65") { line(sku = "a".repeat(65)) }
+        assertInvalid("control characters") { line(sku = "pen\u0000") }
         assertInvalid("was 0") { line(quantity = 0) }
     }
 
