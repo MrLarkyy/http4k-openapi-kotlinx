@@ -1,0 +1,313 @@
+{
+  "components": {
+    "schemas": {
+      "Id": {
+        "type": "string"
+      },
+      "MaybeId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "Point": {
+        "properties": {
+          "x": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x"
+        ],
+        "type": "object"
+      },
+      "Values": {
+        "properties": {
+          "byId": {
+            "additionalProperties": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "byName": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fallback": {
+            "default": "none",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "inside": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "optional": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retries": {
+            "default": 3,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "small": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wrapped": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "optional",
+          "inside",
+          "wrapped",
+          "location",
+          "small",
+          "count",
+          "total",
+          "ids",
+          "byName",
+          "byId"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {}
+  },
+  "info": {
+    "description": "",
+    "title": "golden",
+    "version": "v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/id": {
+      "post": {
+        "deprecated": false,
+        "description": "A value class as the body.",
+        "operationId": "postId",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Id"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Id"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/ids": {
+      "post": {
+        "deprecated": false,
+        "description": "A list of a value class as the body.",
+        "operationId": "postIds",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "$ref": "#/components/schemas/Id"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/maybe": {
+      "post": {
+        "deprecated": false,
+        "description": "A value class of a nullable value as the body.",
+        "operationId": "postMaybe",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaybeId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaybeId"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    },
+    "/values": {
+      "post": {
+        "deprecated": false,
+        "description": "Value classes as properties.",
+        "operationId": "postValues",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "byId": {
+                  "d": 1
+                },
+                "byName": {
+                  "first": "c"
+                },
+                "count": 4000000000,
+                "id": "a",
+                "ids": [
+                  "b"
+                ],
+                "inside": null,
+                "location": {
+                  "x": 1
+                },
+                "optional": null,
+                "small": 200,
+                "total": 18000000000000000000,
+                "wrapped": "w"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Values"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "byId": {
+                    "d": 1
+                  },
+                  "byName": {
+                    "first": "c"
+                  },
+                  "count": 4000000000,
+                  "id": "a",
+                  "ids": [
+                    "b"
+                  ],
+                  "inside": null,
+                  "location": {
+                    "x": 1
+                  },
+                  "optional": null,
+                  "small": 200,
+                  "total": 18000000000000000000,
+                  "wrapped": "w"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Values"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [],
+        "summary": "<unknown>",
+        "tags": [
+          ""
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "",
+      "url": "/"
+    }
+  ],
+  "tags": []
+}

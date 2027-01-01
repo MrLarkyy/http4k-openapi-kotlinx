@@ -55,7 +55,10 @@ internal class DefinitionRegistry(
             val ownPrefix = prefixOf(local)
             val base = override ?: (ownPrefix + stem)
             val source = definition.descriptor.serialName
-            val owner = SchemaOwner(source, base, ownPrefix, stem, definition.descriptor, fixed = override != null)
+            // Only the alias of an override stands for a descriptor that wraps nothing.
+            val overridden = definition.model.takeIf { it is SchemaModel.Alias && !definition.descriptor.isInline }
+            val owner =
+                SchemaOwner(source, base, ownPrefix, stem, definition.descriptor, fixed = override != null, overridden = overridden)
             val name = claim(owner, numbered = true, root)
             names[local] = name
             variantParts[local] = stem + name.removePrefix(base)
@@ -184,6 +187,7 @@ internal class DefinitionRegistry(
         if (owner.source != candidate.source) return false
         if (owner.source == DELEGATED) return true
         if (candidate.choice != null) return owner.model.get() == candidate.model.get()
+        if (owner.overridden != null || candidate.overridden != null) return owner.overridden == candidate.overridden
         val known = owner.descriptor ?: return false
         val descriptor = candidate.descriptor ?: return false
         return owner.choice == null && equivalence.same(known, descriptor)

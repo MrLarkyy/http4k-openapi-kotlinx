@@ -5,8 +5,11 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.DefinitionRegistry
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorEquivalence
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DescriptorWalker
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.DocumentNames
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ElementResolver
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.ExampleCheck
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaAccess
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.JsonSchemaFactory
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.OmittedDefaults
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.PolymorphicDescriptors
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.ProbedExamples
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.SCHEMA_REF_PREFIX
@@ -16,9 +19,11 @@ import io.github.mrlarkyy.http4k.openapi.http4k.internal.WalkedSchema
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.collectOperationSchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.collectSchemaNames
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.renamed
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.repaired
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.schemaRef
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.toJson
 import io.github.mrlarkyy.http4k.openapi.http4k.internal.withRenamedOperationRefs
+import io.github.mrlarkyy.http4k.openapi.http4k.internal.withoutEmptyRequired
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.StructureKind
@@ -84,20 +89,82 @@ import java.util.concurrent.ConcurrentHashMap
  * Default values come from the example of the body: it is encoded and decoded again without the optional properties
  * and with changed values, whatever `encodeDefaults` says, so the constructors and serializers of your classes run
  * several times, also with values that are not in your example. A property gets no `default` (and stays optional) when
- * its class does not occur in any example, when decoding fails, when the value is longer than 4096 characters of JSON
+ * its class does not occur in any example that can be decoded, when the value is longer than 4096 characters of JSON
  * or is no finite number, or when it is not constant: random, clock, copied from another property, or different in two
- * examples or two classes with one serial name. It is also left out while another value of the object accepts no
- * change, such as a checked plan name, because the default may be computed from it. A class with more than 256
- * different examples, or with examples that together are too large to be read that often, has no defaults.
+ * objects of an example, two examples or two classes with one serial name. Each object has to get the same value also
+ * while it keeps the other values that the example gives it, so a property without which its object is then rejected
+ * has no `default`, even when it is constant. A class has no defaults at all when one of its objects in an example is
+ * rejected without its optional properties, when it has more than 256 different examples, or when these together are
+ * too large, or have its objects too deep inside each other, to be read that often.
+ *
+ * A `default` is kept only when every other value of the object was seen to go away without changing it, so a value
+ * that accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional
+ * property is changed from its default and from the value in your example. When a class occurs several times in an
+ * example, its objects change together. An object that does not come back with the values it was given counts as
+ * rejected, such as one that a serializer skips, replaces or corrects. When one of several is rejected, or a set drops
+ * one for another with different values, each of them is decoded without the others, unless there are more than 16
+ * different ones.
+ *
+ * The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
+ * subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
+ * made-up one. Each subclass that such a value may hold is tried, and in a map each key of an enum or a `Boolean`. With
+ * more than 256 choices of subclasses the value counts as one that accepts no change, and so does one with a subclass
+ * of which no value can be made up, because its required classes are nested too deeply or have an overridden type, or
+ * of which none is accepted. With more than eight made-up values inside each other, the properties of the object have
+ * no `default`.
+ *
+ * A type that contains itself has no last value to make up, so a value is made up inside one of its own type once, and
+ * the places inside that one stay as they are: with `val parent: Person? = null` and no parent in the example,
+ * `parent?.parent?.name ?: "x"` is seen to change and has no `default`, while `parent?.parent?.parent?.name ?: "x"`
+ * passes as constant.
+ *
+ * A value of a type with an entry in [SchemaOverrides], or one that does not look like its descriptor, counts as a
+ * value that accepts no change, whatever the example holds. A property that is or contains such a value, required or
+ * not, therefore removes the `default` of every other property of its class.
  *
  * What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
- * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
- * values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
- * document then shows the value of that moment, so keep secrets out of default arguments.
+ * `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
+ * inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
+ * every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, what one of
+ * more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
+ * a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
+ * noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
+ * because the differing property is never encoded with its default, so a `default` may be written that the original
+ * object would have contradicted. The document then shows the value of that moment, so keep secrets out of default
+ * arguments, or leave their `default` out with [SchemaOverrides.Builder.withoutDefault] or
+ * [SchemaOverrides.Builder.withoutDefaults].
+ *
+ * `withoutDefault` names the concrete class that has the property; an unknown serial name, or that of a sealed or open
+ * base, has no effect. It also leaves out every `default` that holds a value of that class, such as that of a
+ * property `val item: Item = Item()`, also inside a list, a map, a value class or a subclass of a sealed or open
+ * hierarchy, and every `default` in the same example with the text of the omitted one, or with that text in it when it
+ * has at least 4 characters. Of an object, a list or a map, the texts are the values and the keys of a map, not the
+ * names of properties and subclasses. When the class rejects its objects in an example without the omitted property,
+ * its text is not known, so every `default` with a text in it is left out.
+ *
+ * Where the descriptors do not tell what a `default` holds, `withoutDefault` leaves it out as well: one with a value of
+ * a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, of a type
+ * argument described as `kotlin.Unit`, or with JSON that differs from its descriptor. A serializer with another
+ * serial name that writes the class itself, as a string, a class or a map, is not recognised: name the property that
+ * holds such a value too, or use `withoutDefaults`. The example of a body is published as given, with every value in it.
+ *
+ * The JSON that the example is written as must have the JSON types of its schema, such as a string where the schema
+ * says `string`; otherwise rendering fails with an [IllegalArgumentException] naming the path, as a serializer that
+ * writes something else than its descriptor says would give a wrong schema.
+ *
+ * A value class is rendered as what it wraps, also as a list item, map value, map key or body example, and `null` is
+ * allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
+ * `minimum` of 0. A value class that wraps itself, directly or through lists and maps, fails at the depth limit.
+ *
+ * A type with an entry in [SchemaOverrides] is that schema wherever it occurs, inline and with the nullability of the
+ * property, and nothing behind it is read, so it has no defaults of its own. A contextual element is found by its class
+ * and otherwise, like every other type, by its serial name; the example of a body also by its class, and such an
+ * example of any kind becomes a component. A map key needs an override with a scalar `type`. An override of a
+ * polymorphic base replaces the whole choice, while one of a subclass inside a choice fails.
  *
  * Everything else fails with an [IllegalArgumentException] that names
- * the path to the property: maps with other keys, `JsonElement` types, value classes (as
- * property, item or example) and contextual serializers. So do a polymorphic type without registered subclasses, with a
+ * the path to the property: maps with other keys, `JsonElement` types and contextual serializers, both of which an
+ * override describes. So do a polymorphic type without registered subclasses, with a
  * subclass that is no class or object or has a property named like the discriminator, or with `useArrayPolymorphism`
  * or `classDiscriminatorMode = NONE`. A [json] with a naming strategy or `classDiscriminatorMode = ALL_JSON_OBJECTS`
  * is rejected too.
@@ -112,25 +179,36 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * @param json the http4k kotlinx.serialization format of the contract; its serializers module finds the serializers.
  * @param limits how large the schemas may get; the constructor without it uses the default [SchemaLimits].
+ * @param overrides schemas that replace what the descriptors say; the other constructors have none.
  */
 @OptIn(ExperimentalSerializationApi::class)
 public class KotlinxApiRenderer
     public constructor(
         private val json: ConfigurableKotlinxSerialization,
         limits: SchemaLimits,
+        private val overrides: SchemaOverrides,
     ) : ApiRenderer<Api<JsonElement>, JsonElement> {
+        /** A renderer for the schemas of [json] within [limits], without [SchemaOverrides]. */
+        public constructor(
+            json: ConfigurableKotlinxSerialization,
+            limits: SchemaLimits,
+        ) : this(json, limits, SchemaOverrides.Builder().build())
+
         /** A renderer for the schemas of [json] with the default [SchemaLimits]. */
         @JvmOverloads
         public constructor(json: ConfigurableKotlinxSerialization = KotlinxSerialization) : this(json, SchemaLimits())
 
         private val openApi3 = OpenApi3ApiRenderer(json)
-        private val walker = DescriptorWalker(json.json, limits.maxDepth, limits.maxDefinitions)
+        private val walker = DescriptorWalker(json.json, limits.maxDepth, limits.maxDefinitions, overrides)
         private val registry =
             DefinitionRegistry(
                 limits.maxDefinitions,
                 DescriptorEquivalence(PolymorphicDescriptors(json.json), limits.maxDepth, limits.maxDefinitions),
             )
-        private val defaultValues = DefaultValues(json.json, limits.maxDepth)
+        private val defaultValues = DefaultValues(json.json, limits.maxDepth, limits.maxDefinitions, overrides)
+        private val resolver = ElementResolver(limits.maxDepth, overrides)
+        private val omittedDefaults = OmittedDefaults(overrides.omittedDefaults, PolymorphicDescriptors(json.json), resolver)
+        private val exampleCheck = ExampleCheck(limits.maxDepth)
         private val factory = JsonSchemaFactory.resolve()
         private val walked = ConcurrentHashMap<Class<*>, WalkedSchema>()
 
@@ -152,8 +230,16 @@ public class KotlinxApiRenderer
          * in the form of the document's OpenAPI version, names the instantiations of generic classes after their
          * element types, and sorts `components/schemas` by name. A schema that an operation or webhook refers to and
          * that http4k left out, as 6.0.0.0 does for webhook bodies, is added.
+         *
+         * A `description` without a value and an empty `required` list are left out. Several examples of one request body or response become the
+         * schema itself when they have the same one, and otherwise an `anyOf` of their schemas instead of http4k's
+         * `oneOf`. Several examples of a form give an object without its fields, which http4k leaves out.
          */
-        override fun api(api: Api<JsonElement>): JsonElement = inForm(openApi3.api(api), SchemaForm.of(api.openapi))
+        override fun api(api: Api<JsonElement>): JsonElement {
+            val assembled = openApi3.api(api)
+            val repaired = (assembled as? JsonObject)?.repaired(api.paths, api.webhooks.orEmpty()) ?: assembled
+            return inForm(repaired, SchemaForm.of(api.openapi))
+        }
 
         /**
          * Renders the schema of [obj] from its descriptor when it is an instance of a `@Serializable` class or
@@ -238,7 +324,7 @@ public class KotlinxApiRenderer
                     model.renamed { it.also(open::add) }
                 } else {
                     val delegated = registry.delegatedSchema(name) ?: continue
-                    schemas[name] = delegated
+                    schemas[name] = delegated.withoutEmptyRequired()
                     delegated.collectSchemaNames(open, inSchema = true)
                 }
             }
@@ -246,8 +332,10 @@ public class KotlinxApiRenderer
         }
 
         private fun objectSerializerOf(obj: Any): KSerializer<Any>? {
-            if (obj is JsonElement) return null
             val serializer = json.json.serializersModule.serializerOrNull(obj.javaClass) ?: return null
+            // An override says what the schema is, whatever the kind of the descriptor.
+            if (resolver.resolve(serializer.descriptor, obj.javaClass).override != null) return serializer
+            if (obj is JsonElement) return null
             val kind = serializer.descriptor.kind
             return serializer.takeIf { kind == StructureKind.CLASS || kind == StructureKind.OBJECT }
         }
@@ -270,11 +358,21 @@ public class KotlinxApiRenderer
             node: (JsonObject) -> JsonObject,
         ): JsonSchema<JsonElement>? {
             val type = examples.first().javaClass
+            val serializer = objectSerializerOf(examples.first()) ?: return null
             val cached = walked[type]
-            val schema = cached ?: objectSerializerOf(examples.first())?.let { walker.walk(it.descriptor) } ?: return null
+            val schema = cached ?: walker.walk(serializer.descriptor, type)
+            // Checked before any name is registered, so a rejected example leaves nothing behind.
+            val encoded =
+                examples.map { example ->
+                    example to defaultValues.encode(serializer, example)?.also { exampleCheck.check(schema, it) }
+                }
             val names = registry.register(schema, overrideDefinitionId, refModelNamePrefix.orEmpty())
             val clockChecked = HashSet<String>()
-            examples.forEach { resolveDefaults(it, schema, clockChecked, names::getValue) }
+            encoded.forEach { (example, written) ->
+                if (written is JsonObject) {
+                    resolveDefaults(example.javaClass, serializer, written, schema, clockChecked, names::getValue)
+                }
+            }
             val definitions = LinkedHashMap<String, JsonElement>(schema.definitions.size * 2)
             for ((local, definition) in schema.definitions) {
                 val name = names.getValue(local)
@@ -285,23 +383,29 @@ public class KotlinxApiRenderer
             return factory.create(node(schemaRef(names.getValue(schema.root))), definitions)
         }
 
-        /** Registers the defaults that [obj] tells about the definitions of [schema] under their [documentName]. */
+        /**
+         * Registers the defaults that the [encoded] example of class [type] tells about the definitions of [schema]
+         * under their [documentName], without those that the overrides leave out.
+         */
         private fun resolveDefaults(
-            obj: Any,
+            type: Class<*>,
+            serializer: KSerializer<Any>,
+            encoded: JsonObject,
             schema: WalkedSchema,
             clockChecked: MutableSet<String>,
             documentName: (String) -> String,
         ) {
-            if (schema.definitions.values.all { it.optionalElements.isEmpty() }) return
-            val serializer = objectSerializerOf(obj) ?: return
-            val encoded = defaultValues.encode(serializer, obj) ?: return
-            val known = probed.computeIfAbsent(obj.javaClass) { ProbedExamples() }
+            // Without any default to write, the constructors need not run again.
+            if (overrides.omitsAllDefaults || schema.definitions.values.all { it.optionalElements.isEmpty() }) return
+            val known = probed.computeIfAbsent(type) { ProbedExamples() }
             val defaults =
                 known.defaultsOf(encoded) { budget ->
                     defaultValues.probe(serializer, encoded, schema, clockChecked, budget)
                 }
                     // A class over its limits has no defaults at all, so it does not matter which example came first.
                     ?: schema.definitions.keys.associateWith { emptyMap() }
-            defaults.forEach { (name, values) -> registry.registerDefaults(documentName(name), values) }
+            defaults.forEach { (name, values) ->
+                registry.registerDefaults(documentName(name), omittedDefaults.without(schema.definitions.getValue(name), values))
+            }
         }
     }

@@ -1,27 +1,37 @@
 package io.github.mrlarkyy.http4k.openapi.http4k.internal
 
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Reads the default values of optional properties, which descriptors do not carry, from an example: the example is
- * encoded, the optional keys of one object are removed, and decoding the result shows what the constructor fills in.
+ * encoded, the optional keys of the objects of one class are removed, and decoding the result shows what the constructor
+ * fills in.
  *
- * Every object of a class in the example is read that way and all must agree. For one of them [ConstantDefaults] decodes
- * further, after the clock has moved and with changed values, and drops every value that may not be a constant.
+ * All objects of a class must agree. [ConstantDefaults] decodes them further, after the clock has moved and with changed
+ * values, and drops every value that may not be a constant. What is left must also be what each object gets while it
+ * keeps all other values that the example gives it; when an object is rejected that way, the property has no default.
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class DefaultValues(
     json: Json,
-    private val maxDepth: Int = DescriptorWalker.MAX_DEPTH,
+    maxDepth: Int = DescriptorWalker.MAX_DEPTH,
+    maxDefinitions: Int = DescriptorWalker.MAX_DEFINITIONS,
+    overrides: SchemaOverrides = SchemaOverrides.Builder().build(),
 ) {
     private val polymorphic = PolymorphicDescriptors(json)
-    private val leaves = ExampleLeaves(maxDepth, polymorphic)
+    private val equivalence = DescriptorEquivalence(polymorphic, maxDepth, maxDefinitions)
+    private val leaves = ExampleLeaves(maxDepth, polymorphic, overrides)
+    private val resolver = ElementResolver(maxDepth, overrides)
+    private val omitted = overrides.omittedDefaults
 
     // The format of the contract may leave defaults and nulls out, which would hide them here.
     private val json =
@@ -30,17 +40,22 @@ internal class DefaultValues(
             explicitNulls = true
         }
 
-    /** The JSON of [example] that [probe] reads, or null when its serializer rejects it or writes no object. */
+    /** The JSON of [example], of which [probe] reads an object, or null when its serializer rejects it. */
     fun <T> encode(
         serializer: KSerializer<T>,
         example: T,
-    ): JsonObject? = attempt { json.encodeToJsonElement(serializer, example) } as? JsonObject
+    ): JsonElement? =
+        attempt { json.encodeToJsonElement(serializer, example) }
+            // A tree cannot be built when a class is written as a single value at the root, but the text can.
+            ?: attempt { json.parseToJsonElement(json.encodeToString(serializer, example)) }
 
     /**
      * The defaults of the definitions of [schema] that occur in the [encoded] example, by schema name and property. A
-     * definition that does not occur or cannot be decoded without its optional keys is absent, so another example may
-     * still tell; a property without a usable default is absent from its definition. The decodings are taken from
-     * [budget]; once it is spent, the result is incomplete and the caller has to drop all of it.
+     * definition that does not occur, or any in an example that cannot be decoded at all, is absent, so another example
+     * may still tell. One with an object that is rejected only without its optional keys has no defaults, because they
+     * may depend on what that object holds. A property without a usable default is absent from its definition, and so is
+     * one whose default shows a text of an omitted one, or any text when an omitted one cannot be read. The decodings
+     * are taken from [budget]; once it is spent, the result is incomplete and the caller has to drop all of it.
      *
      * [clockChecked] holds the definitions that were read after a tick of the clock and gets those of this call, so the
      * items of one list wait for one tick.
@@ -57,29 +72,74 @@ internal class DefaultValues(
         val probe = Probe(serializer, encoded, budget)
         val decoded = occurrences.mapValues { (_, found) -> probe.decodeStripped(found) }
         if (budget.isSpent) return emptyMap()
-        val known = decoded.filterValues { it.isNotEmpty() }
-        if (known.isEmpty()) return emptyMap()
+        val rejected = decoded.filterValues { it.isRejected }.mapValues { emptyMap<String, JsonElement>() }
+        val known = decoded.filterValues { it.layers.isNotEmpty() }
+        if (known.isEmpty()) return rejected
         if (clockChecked.addAll(known.keys)) awaitClockTick()
-        return known.mapValues { (_, objects) -> probe.constants(objects).filterValues(::isWritable) }
+        val omittedValues = decoded.map { (name, stripped) -> omittedIn(schema.definitions.getValue(name), stripped, probe) }
+        if (budget.isSpent) return emptyMap()
+        val hidden = OmittedTexts(omittedValues.flatMap { it.orEmpty() }, polymorphic, resolver, isIncomplete = null in omittedValues)
+        return rejected +
+            known.mapValues { (name, stripped) ->
+                val definition = schema.definitions.getValue(name)
+                probe.shownByAll(stripped.occurrences, probe.constants(stripped.layers)).filter { (property, value) ->
+                    isWritable(value) && !hidden.areIn(elementOf(definition, property), value)
+                }
+            }
     }
 
+    private fun elementOf(
+        definition: WalkedSchema.Definition,
+        property: String,
+    ): SerialDescriptor = definition.descriptor.getElementDescriptor(definition.descriptor.getElementIndex(property))
+
+    /**
+     * What the constructor gave to the properties of [definition] whose default the user left out, with their type, or
+     * null when some of it cannot be read.
+     */
+    private fun omittedIn(
+        definition: WalkedSchema.Definition,
+        stripped: Stripped,
+        probe: Probe<*>,
+    ): List<Pair<SerialDescriptor, JsonElement>>? {
+        val properties = omitted[definition.descriptor.serialName].orEmpty()
+        if (stripped.layers.isNotEmpty()) {
+            return stripped.layers.flatMap { it.decoded }.flatMap { decoded ->
+                properties.mapNotNull { property -> decoded[property]?.let { elementOf(definition, property) to it } }
+            }
+        }
+        // An object that is rejected without all its optional properties may be accepted without the omitted one.
+        return properties.flatMap { property ->
+            stripped.occurrences.flatMap { occurrence ->
+                val decoded = probe.decode(listOf(occurrence), listOf(JsonObject(occurrence.value - property))) ?: return null
+                decoded.mapNotNull { shown -> shown[property]?.let { elementOf(definition, property) to it } }
+            }
+        }
+    }
+
+    /** Adds the objects with optional properties in [value]; a [discriminator] tells which subclass [value] itself is. */
     private fun find(
         schema: WalkedSchema,
         name: String,
         value: JsonObject,
         path: List<String>,
         found: MutableMap<String, MutableList<Occurrence>>,
+        discriminator: String? = null,
     ) {
         val definition = schema.definitions.getValue(name)
         val model = definition.model
         if (model is SchemaModel.OneOf) {
             val subclass = polymorphic.subclassOf(definition.descriptor, value)?.serialName
             val variant = model.mapping[subclass]?.let { schema.definitions.getValue(it).model } as? SchemaModel.Variant
-            if (variant != null) find(schema, variant.ref, value, path, found)
+            if (variant != null) find(schema, variant.ref, value, path, found, model.discriminator)
+            return
+        }
+        if (model is SchemaModel.Alias) {
+            findIn(schema, model.use.schema, value, path, found)
             return
         }
         if (definition.optionalElements.isNotEmpty()) {
-            found.getOrPut(name) { ArrayList() } += Occurrence(definition, value, path)
+            found.getOrPut(name) { ArrayList() } += Occurrence(definition, value, path, discriminator)
         }
         if (model !is SchemaModel.Object) return
         for ((property, use) in model.properties) {
@@ -96,7 +156,6 @@ internal class DefaultValues(
         path: List<String>,
         found: MutableMap<String, MutableList<Occurrence>>,
     ) {
-        if (path.size > maxDepth) return
         when {
             model is SchemaModel.Ref && value is JsonObject -> {
                 find(schema, model.name, value, path, found)
@@ -116,10 +175,37 @@ internal class DefaultValues(
         val definition: WalkedSchema.Definition,
         val value: JsonObject,
         val path: List<String>,
+        private val discriminator: String?,
     ) {
         val stripped = JsonObject(value - definition.optionalElements.toSet())
-        val strippedText = stripped.toString()
+
+        /** The serial name of the class where it is one of several subclasses, else null. */
+        val subclass: JsonElement? = subclassIn(value)
+
+        /** Whether [other], which has the type of the place where this one is, is an object of this class. */
+        fun isSameClass(other: JsonObject): Boolean = subclassIn(other) == subclass
+
+        private fun subclassIn(shown: JsonObject): JsonElement? = discriminator?.let(shown::get)
     }
+
+    /**
+     * The [occurrences] of one definition in [layers] that decode without their optional properties. There are none when
+     * a layer is rejected that way, which [isRejected] tells when the example itself is accepted.
+     */
+    private class Stripped(
+        val occurrences: List<Occurrence>,
+        val layers: List<Layer>,
+        val isRejected: Boolean = false,
+    )
+
+    /**
+     * Some [occurrences] of one definition, none inside another one, so that they can change together, and what they are
+     * [decoded] to without their optional properties.
+     */
+    private class Layer(
+        val occurrences: List<Occurrence>,
+        val decoded: List<JsonObject>,
+    )
 
     private inner class Probe<T>(
         private val serializer: KSerializer<T>,
@@ -127,83 +213,194 @@ internal class DefaultValues(
         private val budget: DecodingBudget,
     ) {
         private val rootSize = sizeOf(root)
+        private val isAcceptedAsGiven by lazy { recode(root) != null }
+
+        /** The [occurrences] of one definition without their optional properties, in layers by how many of them are around. */
+        fun decodeStripped(occurrences: List<Occurrence>): Stripped {
+            val layers =
+                layersOf(occurrences) { it.path }.map { layer ->
+                    val decoded = decode(layer, layer.map { it.stripped }) ?: return Stripped(occurrences, emptyList(), isAcceptedAsGiven)
+                    Layer(layer, decoded)
+                }
+            return Stripped(occurrences, layers)
+        }
+
+        /** The constant defaults of a definition whose [layers] are the result of [decodeStripped]. */
+        fun constants(layers: List<Layer>): Map<String, JsonElement> {
+            val occurrences = layers.flatMap { it.occurrences }
+            val definition = occurrences.first().definition
+            val optional = definition.optionalElements.toSet()
+            val decoded = layers.flatMap { it.decoded }
+            var kept = decoded.first().filter { (name, value) -> name in optional && decoded.all { it[name] == value } }
+            val seen = HashSet<JsonObject>()
+            for (layer in layers) {
+                // A layer of objects that all were in another one shows nothing new.
+                if (!seen.addAll(layer.occurrences.map { it.value }) || kept.isEmpty()) continue
+                kept =
+                    ConstantDefaults(
+                        definition.descriptor,
+                        layer.occurrences.map { it.value },
+                        layer.occurrences.map { it.stripped },
+                        layer.decoded,
+                        kept,
+                        leaves,
+                        equivalence,
+                        budget,
+                    ) { decodeAny(layer.occurrences, it) }.find()
+            }
+            return kept
+        }
 
         /**
-         * The different ones of the [occurrences] of one definition that decode without their optional properties, with
-         * what they decode to. The smallest is first, so the order does not depend on where they are in the example.
+         * Those of [defaults] that each of the [occurrences] gets while it keeps all other values of the example. One that
+         * is rejected that way, or was encoded without the property, does not get them.
          */
-        fun decodeStripped(occurrences: List<Occurrence>): List<Pair<Occurrence, JsonObject>> =
-            occurrences
-                .sortedWith(compareBy({ it.strippedText.length }, { it.strippedText }, { it.value.toString() }))
-                .distinctBy { it.stripped }
-                .mapNotNull { occurrence -> decode(occurrence, occurrence.stripped)?.let { occurrence to it } }
-
-        /** The constant defaults of a definition whose [objects] are the result of [decodeStripped]. */
-        fun constants(objects: List<Pair<Occurrence, JsonObject>>): Map<String, JsonElement> {
-            val (occurrence, first) = objects.first()
-            val optional = occurrence.definition.optionalElements.toSet()
-            val agreed = first.filter { (name, value) -> name in optional && objects.all { it.second[name] == value } }
-            return ConstantDefaults(
-                occurrence.definition.descriptor,
-                occurrence.value,
-                occurrence.stripped,
-                first,
-                agreed,
-                leaves,
-                budget,
-            ) { decode(occurrence, it) }.find()
-        }
-
-        /** The object at the path of [occurrence] after the example went through its class with [value] in that place. */
-        private fun decode(
-            occurrence: Occurrence,
-            value: JsonObject,
-        ): JsonObject? {
-            if (!budget.spend(rootSize)) return null
-            val input = root.replaced(occurrence.path, value)
-            val decoded = attempt { json.encodeToJsonElement(serializer, json.decodeFromJsonElement(serializer, input)) }
-            return decoded?.let { follow(it, input, occurrence.path) }
-        }
-
-        // A set may merge or reorder its items after decoding, so an item is the one left over without all the others.
-        private fun follow(
-            decoded: JsonElement,
-            input: JsonElement,
-            path: List<String>,
-        ): JsonObject? {
-            var result = decoded
-            var source = input
-            for (key in path) {
-                val from = source
-                val to = result
-                if (from is JsonArray) {
-                    val index = key.toInt()
-                    if (to !is JsonArray || to.size != from.size) return null
-                    source = from[index]
-                    result = leftOver(from, index, to) ?: return null
-                } else {
-                    source = (from as JsonObject).getValue(key)
-                    result = (to as? JsonObject)?.get(key) ?: return null
+        fun shownByAll(
+            occurrences: List<Occurrence>,
+            defaults: Map<String, JsonElement>,
+        ): Map<String, JsonElement> {
+            val shown =
+                defaults.filter { (name, value) ->
+                    occurrences.all { name in it.value } &&
+                        comparedTogether(occurrences, name).all { holders ->
+                            // Objects that are rejected together may be accepted alone. One that is rejected alone may be so
+                            // because it gets another default.
+                            isShown(holders, name, value)
+                                ?: holders.distinctBy { it.value }.all { isShown(listOf(it), name, value) ?: false }
+                        }
                 }
-            }
-            return result as? JsonObject
+            return if (budget.isSpent) emptyMap() else shown
         }
 
-        /** The item of [to] that is left when all of [from] but the one at [index] are taken out, if it is only one. */
-        private fun leftOver(
-            from: JsonArray,
-            index: Int,
-            to: JsonArray,
-        ): JsonElement? {
-            val others = HashMap<JsonElement, Int>()
-            from.forEachIndexed { at, item -> if (at != index) others.merge(item, 1, Int::plus) }
-            return to
-                .filter { item ->
-                    val count = others[item] ?: 0
-                    if (count > 0) others[item] = count - 1
-                    count == 0
-                }.singleOrNull()
+        /**
+         * The groups of the [occurrences] to compare without the property [name]. An object inside that property of another
+         * one goes away with it, so no group has both. One inside another property changes what the outer one is given, so
+         * these are compared together and also layer by layer.
+         */
+        private fun comparedTogether(
+            occurrences: List<Occurrence>,
+            name: String,
+        ): List<List<Occurrence>> = (layersOf(occurrences) { it.path + name } + layersOf(occurrences) { it.path }).distinct()
+
+        /** The [occurrences] by how many of the places that [placeOf] gives for them they are in, the outer ones first. */
+        private fun layersOf(
+            occurrences: List<Occurrence>,
+            placeOf: (Occurrence) -> List<String>,
+        ): List<List<Occurrence>> {
+            val places = occurrences.mapTo(HashSet(), placeOf)
+            val byDepth = occurrences.groupBy { found -> (0..found.path.size).count { found.path.subList(0, it) in places } }
+            return byDepth.toSortedMap().values.toList()
         }
+
+        /**
+         * Whether the [holders] without the property [name] become what they are with [value] in it, or null when one is
+         * rejected or does not come out as itself, because one that is lost both ways would look the same.
+         */
+        private fun isShown(
+            holders: List<Occurrence>,
+            name: String,
+            value: JsonElement,
+        ): Boolean? {
+            fun with(change: (JsonObject) -> JsonObject): JsonObject = changedAll(root, holders.map { it.path to change }, 0) as JsonObject
+
+            val without = with { JsonObject(it - name) }
+            val decoded = recode(without) ?: return null
+            val expected = with { JsonObject(it + (name to value)) }
+            if (decoded == expected) return true
+            objectsAt(holders, without, decoded) ?: return null
+            // Decoded as well, as a set merges items that become equal.
+            val recoded = recode(expected) ?: return false
+            objectsAt(holders, expected, recoded) ?: return null
+            return decoded == recoded
+        }
+
+        /**
+         * What each of the [occurrences] becomes when the example goes through its class with [values] in their places, or
+         * null when one is rejected or does not come out as itself, or the budget is spent.
+         */
+        fun decode(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): List<JsonObject>? = decodeAny(occurrences, values)?.takeIf { it.isComplete }?.output?.map { it as JsonObject }
+
+        /**
+         * Like [decode], but with all objects that were seen when one is rejected or does not come out as itself. Such a
+         * one may hide what the others become, and a set may have dropped it because its class calls it equal to one that
+         * was given otherwise, so each of a few values is then decoded without the others, in all of the places.
+         */
+        private fun decodeAny(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): DecodedObjects? {
+            val together = decodeTogether(occurrences, values)
+            val different = values.distinct()
+            if (together?.isComplete == true || different.size !in 2..MAX_ALONE) return together
+            val alone = different.associateWith { value -> decodeTogether(occurrences, values.map { value }) }
+            val shown = values.mapNotNull { value -> alone[value]?.takeIf { it.isComplete }?.output?.first() }
+            if (together != null && shown.size == values.size) return DecodedObjects(together.input, JsonArray(shown))
+            val seen = (alone.values + together).flatMap { it?.output.orEmpty() }
+            return DecodedObjects(JsonArray(values), JsonArray(seen), isComplete = false)
+        }
+
+        private fun decodeTogether(
+            occurrences: List<Occurrence>,
+            values: List<JsonObject>,
+        ): DecodedObjects? {
+            val input = changedAll(root, occurrences.zip(values) { occurrence, value -> occurrence.path to { value } }, 0) as JsonObject
+            val output = recode(input) ?: return null
+            val shown = objectsAt(occurrences, input, output)
+            val left = shown ?: objectsAnywhere(occurrences, output, input)
+            return DecodedObjects(JsonArray(values), JsonArray(left), isComplete = shown != null)
+        }
+
+        /** The JSON of what [input] is decoded to, or null when it is rejected or the budget is spent. */
+        private fun recode(input: JsonObject): JsonElement? {
+            if (!budget.spend(rootSize)) return null
+            return attemptChanged { json.encodeToJsonElement(serializer, json.decodeFromJsonElement(serializer, input)) }
+        }
+
+        /** What each of the [occurrences] in [input] is in [output], or null when one did not come out as itself. */
+        private fun objectsAt(
+            occurrences: List<Occurrence>,
+            input: JsonElement,
+            output: JsonElement,
+        ): List<JsonObject>? {
+            val found = RoundTrip(root, input, output).objectsAt(occurrences.map { it.path })
+            return occurrences.map { found[it.path]?.takeIf(it::isSameClass) ?: return null }
+        }
+
+        /** All objects of the class where the [occurrences] are, in whatever order and number they are left. */
+        private fun objectsAnywhere(
+            occurrences: List<Occurrence>,
+            output: JsonElement,
+            input: JsonElement,
+        ): List<JsonObject> =
+            occurrences
+                .groupBy { withoutIndices(it.path, input) to it.subclass }
+                .flatMap { (place, found) ->
+                    place.first
+                        .fold(listOf(output)) { values, key -> values.flatMap { childrenAt(it, key) } }
+                        .filterIsInstance<JsonObject>()
+                        .filter(found.first()::isSameClass)
+                }
+
+        /** The keys of [path], with null for each index of an array in [input]. */
+        private fun withoutIndices(
+            path: List<String>,
+            input: JsonElement,
+        ): List<String?> {
+            var source = input
+            return path.map { key ->
+                val from = source
+                source = if (from is JsonArray) from[key.toInt()] else (from as JsonObject).getValue(key)
+                key.takeIf { from !is JsonArray }
+            }
+        }
+
+        private fun childrenAt(
+            value: JsonElement,
+            key: String?,
+        ): List<JsonElement> = if (key == null) (value as? JsonArray).orEmpty() else listOfNotNull((value as? JsonObject)?.get(key))
     }
 
     private fun sizeOf(element: JsonElement): Long =
@@ -223,27 +420,30 @@ internal class DefaultValues(
             is JsonPrimitive -> element.isString || element.content.toDoubleOrNull()?.isFinite() != false
         }
 
-    private fun JsonObject.replaced(
-        path: List<String>,
-        value: JsonObject,
-    ): JsonObject = replacedAt(this, path, 0, value) as JsonObject
-
-    private fun replacedAt(
+    /**
+     * [element], which is at [depth] of the paths in [changes], with each change applied to the object at the end of its
+     * path. The inner ones go first, as an object may be inside another one of its class.
+     */
+    private fun changedAll(
         element: JsonElement,
-        path: List<String>,
+        changes: List<Pair<List<String>, (JsonObject) -> JsonObject>>,
         depth: Int,
-        value: JsonObject,
     ): JsonElement {
-        if (depth == path.size) return value
-        val key = path[depth]
-        if (element is JsonArray) {
-            val items = element.toMutableList()
-            val index = key.toInt()
-            items[index] = replacedAt(items[index], path, depth + 1, value)
-            return JsonArray(items)
-        }
-        val properties = element as JsonObject
-        return JsonObject(properties + (key to replacedAt(properties.getValue(key), path, depth + 1, value)))
+        val (here, inside) = changes.partition { (path, _) -> path.size == depth }
+        val byKey = inside.groupBy { (path, _) -> path[depth] }
+
+        fun next(
+            key: String,
+            child: JsonElement,
+        ): JsonElement = byKey[key]?.let { changedAll(child, it, depth + 1) } ?: child
+        val changed =
+            when {
+                byKey.isEmpty() -> element
+                element is JsonArray -> JsonArray(element.mapIndexed { index, item -> next(index.toString(), item) })
+                element is JsonObject -> JsonObject(element.mapValues { (key, child) -> next(key, child) })
+                else -> element
+            }
+        return here.fold(changed) { result, (_, change) -> change(result as JsonObject) }
     }
 
     // So that a default read from the clock differs between the two decodings.
@@ -269,8 +469,27 @@ internal class DefaultValues(
             null
         }
 
+    /** Like [attempt], for a [block] that decodes other values than those of the example. */
+    private fun <T> attemptChanged(block: () -> T): T? =
+        try {
+            attempt(block)
+        } catch (ignored: ExceptionInInitializerError) {
+            // A made-up value may be the first to need a class that cannot be initialized here, such as one that reads the
+            // environment.
+            null
+        } catch (ignored: NoClassDefFoundError) {
+            // The same class once more. Other linkage errors tell of an incompatible version and are not hidden.
+            null
+        } catch (ignored: StackOverflowError) {
+            // Or it lets a constructor call itself without end.
+            null
+        }
+
     internal companion object {
         /** Longest JSON of a default value that is written into a document. */
         const val MAX_DEFAULT_LENGTH = 4096
+
+        /** Bounds the decodings of the objects of a set one by one. */
+        private const val MAX_ALONE = 16
     }
 }

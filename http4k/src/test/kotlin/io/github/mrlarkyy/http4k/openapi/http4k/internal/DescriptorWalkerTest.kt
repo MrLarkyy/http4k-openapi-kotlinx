@@ -5,6 +5,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.InternalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.SerialKind
@@ -15,6 +16,7 @@ import kotlinx.serialization.descriptors.mapSerialDescriptor
 import kotlinx.serialization.json.ClassDiscriminatorMode
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -141,7 +143,6 @@ class DescriptorWalkerTest {
                     "WithJsonElement.value",
                     "kotlinx.serialization.json.JsonElement",
                 ),
-                Triple(SchemaFixtures.WithInline.serializer(), "WithInline.id", "inline CLASS"),
                 Triple(SchemaFixtures.WithJsonObject.serializer(), "WithJsonObject.value", "kotlinx.serialization.json.JsonObject"),
                 Triple(SchemaFixtures.WithJsonArray.serializer(), "WithJsonArray.value", "kotlinx.serialization.json.JsonArray"),
             )
@@ -165,6 +166,27 @@ class DescriptorWalkerTest {
         val failure = assertFailsWith<IllegalArgumentException> { walker.walk(holder) }
 
         assertTrue(failure.message.orEmpty().startsWith("Order.lines[]: map key "), failure.message)
+    }
+
+    @Test
+    fun `a map with a nullable key fails without suggesting an override`() {
+        val holder =
+            buildClassSerialDescriptor("Order") {
+                element("counts", mapSerialDescriptor(String.serializer().nullable.descriptor, Int.serializer().descriptor))
+            }
+
+        val failure = assertFailsWith<IllegalArgumentException> { walker.walk(holder) }
+
+        assertEquals("Order.counts: map key kotlin.String? not supported yet", failure.message)
+    }
+
+    @Test
+    fun `an unsigned short is an integer of at least zero`() {
+        val holder = buildClassSerialDescriptor("Ports") { element("port", UShort.serializer().descriptor) }
+
+        val walked = walker.walk(holder)
+
+        assertEquals(property(SchemaModel.Primitive("integer", "int32", minimum = 0)), modelOf(walked, "Ports").properties["port"])
     }
 
     @Test
@@ -215,10 +237,42 @@ class DescriptorWalkerTest {
     }
 
     @Test
-    fun `a value class root fails because its JSON is a primitive`() {
-        val failure = assertFailsWith<IllegalArgumentException> { walker.walk(SchemaFixtures.Id.serializer().descriptor) }
+    fun `a value class root is a definition of what it wraps`() {
+        val walked = walker.walk(SchemaFixtures.Id.serializer().descriptor)
 
-        assertTrue(failure.message.orEmpty().contains("inline CLASS not supported yet"), failure.message)
+        assertEquals(
+            SchemaModel.Alias(SchemaModel.Property(SchemaModel.Primitive("string"))),
+            walked.definitions.getValue(walked.root).model,
+        )
+    }
+
+    @Test
+    fun `a value class with a nullable value stays required without explicit nulls`() {
+        val walked = DescriptorWalker(Json { explicitNulls = false }).walk(SchemaFixtures.WithMaybe.serializer().descriptor)
+
+        assertEquals(
+            SchemaModel.Object(
+                mapOf("id" to SchemaModel.Property(SchemaModel.Primitive("string"), nullable = true)),
+                listOf("id"),
+            ),
+            walked.definitions.getValue("WithMaybe").model,
+        )
+    }
+
+    @Test
+    fun `a value class as a sealed subtype fails naming the discriminator`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> { walker.walk(SchemaFixtures.WithValueVariant.serializer().descriptor) }
+
+        assertContains(failure.message.orEmpty(), "is a value class, whose JSON has no place for the discriminator")
+    }
+
+    @Test
+    fun `a value class over a list of itself stops at the depth limit`() {
+        val failure =
+            assertFailsWith<IllegalArgumentException> { walker.walk(SchemaFixtures.SelfList.serializer().descriptor) }
+
+        assertContains(failure.message.orEmpty(), "nesting deeper than 32 levels is not supported")
     }
 
     @Test
@@ -336,7 +390,12 @@ class DescriptorWalkerTest {
     fun `serial names in messages are shortened`() {
         val descriptor =
             buildClassSerialDescriptor("T".repeat(500)) {
-                element("e".repeat(500), SchemaFixtures.Id.serializer().descriptor)
+                val contextual =
+                    SchemaFixtures.WithJsonElement
+                        .serializer()
+                        .descriptor
+                        .getElementDescriptor(0)
+                element("e".repeat(500), contextual)
             }
 
         val failure = assertFailsWith<IllegalArgumentException> { walker.walk(descriptor) }

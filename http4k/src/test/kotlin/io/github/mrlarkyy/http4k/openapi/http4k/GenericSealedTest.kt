@@ -304,7 +304,7 @@ class GenericSealedTest {
     }
 
     @Test
-    fun `only the serializer of the generic sealed type itself writes null for a nullable type argument`() {
+    fun `the serializer of the generic sealed type itself writes null for a nullable type argument`() {
         assertEquals("""{"type":"ok","value":null}""", Json.encodeToString<Outcome<Int?>>(Ok(null)))
     }
 

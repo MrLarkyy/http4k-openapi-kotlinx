@@ -4,6 +4,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.PolymorphicKind
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.descriptors.capturedKClass
 
 /**
  * Tells whether two descriptors lead to the same schema. Their own equality ignores element names, optionality, enum
@@ -67,7 +68,10 @@ internal class DescriptorEquivalence(
     private fun differ(
         first: SerialDescriptor,
         second: SerialDescriptor,
-    ): Boolean = first.serialName != second.serialName || first.kind != second.kind || first.isNullable != second.isNullable
+    ): Boolean =
+        first.serialName != second.serialName || first.kind != second.kind || first.isNullable != second.isNullable ||
+            // The serial name of a contextual descriptor holds only the simple name of its class.
+            first.isInline != second.isInline || first.capturedKClass != second.capturedKClass
 
     // Whether the two look the same down to the given number of levels below them.
     private fun agree(
@@ -168,6 +172,7 @@ internal class DescriptorEquivalence(
                     child.serialName,
                     child.kind,
                     child.isNullable,
+                    child.isInline,
                 )
             }
 

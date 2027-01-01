@@ -18,6 +18,8 @@ internal class SchemaOwner(
     /** For the variant of a polymorphic type, the name of that type's schema. */
     val choice: String? = null,
     fixed: Boolean = false,
+    /** For the root of an overridden type, its model, which alone tells such schemas apart. */
+    val overridden: SchemaModel? = null,
 ) {
     /** True once a caller has chosen this name, so the document keeps it. */
     @Volatile

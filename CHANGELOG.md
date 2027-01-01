@@ -33,7 +33,9 @@ and Security. Entries are written for users of the library and name every breaki
   - Lists and sets as `array`s, maps with primitive or enum keys as `object`s with `additionalProperties`, recursive
     types referring to their own schema.
   - Optional properties are not `required`; their constant default values, read from the body's example, are written as
-    `default`.
+    `default`. A default that may depend on another value of the object, also on one inside a value that is `null`,
+    empty or left out in the example, or that differs between two objects of the example, is not written. Neither is
+    that of a property without which an object of the example, keeping its other values, is rejected.
   - Instantiations of a generic class or generic sealed type get their own schemas, named after their element types
     when there are several. A type argument that the Kotlin compiler drops (described as `kotlin.Unit`) accepts any
     JSON.
@@ -42,8 +44,23 @@ and Security. Entries are written for users of the library and name every breaki
   - Types that refer back to a type renamed by a definition id are called `<id>_<Name>`.
   - `SchemaLimits` (a constructor argument) bounds nesting and the number of schemas.
   - Schemas of webhook bodies that http4k 6.0.0.0 leaves out of `components/schemas` are added.
-  - Other constructs (`JsonElement` types, value classes and so on) and polymorphism that cannot be described fail with
-    an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
+  - The `"description": null` that http4k 6.0.0.0 writes, for instance for a route without a description, is left out.
+  - Several examples of one request body or response give the schema of their type when they have the same one, and
+    otherwise an `anyOf` of their schemas, where http4k writes a `oneOf` that the examples can fail. Several examples of
+    a form give `"type": "object"` without its fields, where http4k writes an empty `oneOf`.
+  - Value classes are rendered as what they wrap, keeping nullability and defaults; `UByte`, `UShort`, `UInt` and
+    `ULong` are integers with a `minimum` of 0.
+  - Custom serializers that keep one serial name for a nullable and a non-null type give two schemas.
+  - The empty `required` list that http4k 6.0.0.0 writes into its own object schemas, such as those of JSON element
+    examples, is left out.
+  - `SchemaOverrides`, passed to the renderer, gives the schema of a class or serial name, for instance of a contextual
+    serializer, a custom serializer or a `JsonElement` type. It can also leave out the `default` of a property, with
+    every `default` that holds, or may hold, a value of its class or shows, or may show, the omitted text, or all of
+    them.
+  - An example whose JSON types contradict its schema, as written by a serializer that differs from its descriptor,
+    fails with an `IllegalArgumentException` naming the path instead of giving a wrong schema.
+  - Other constructs (`JsonElement` types and contextual serializers without an override, and so on) and polymorphism
+    that cannot be described fail with an `IllegalArgumentException` naming the path to the property. A `Json` with a naming strategy or
     `classDiscriminatorMode = ALL_JSON_OBJECTS` is rejected.
   - Two different schemas with one name fail with an `IllegalStateException` when at least one of them comes from this
     renderer. Examples without a class or object descriptor, such as JSON elements, are rendered by http4k.

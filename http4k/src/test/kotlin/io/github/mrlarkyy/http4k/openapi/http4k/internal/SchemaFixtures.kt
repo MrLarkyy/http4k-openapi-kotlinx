@@ -120,6 +120,37 @@ internal object SchemaFixtures {
     )
 
     @Serializable
+    @JvmInline
+    value class MaybeId(
+        val value: String?,
+    )
+
+    @Serializable
+    data class WithMaybe(
+        val id: MaybeId,
+    )
+
+    @Serializable
+    @JvmInline
+    value class SelfList(
+        val children: List<SelfList>,
+    )
+
+    @Serializable
+    sealed interface Tagged
+
+    @Serializable
+    @JvmInline
+    value class TaggedText(
+        val value: String,
+    ) : Tagged
+
+    @Serializable
+    data class WithValueVariant(
+        val tagged: Tagged,
+    )
+
+    @Serializable
     data class WithJsonObject(
         val value: JsonObject,
     )
@@ -146,11 +177,6 @@ internal object SchemaFixtures {
     data class Forest(
         val numbers: BinTree<Int>,
         val texts: BinTree<String>,
-    )
-
-    @Serializable
-    data class WithInline(
-        val id: Id,
     )
 
     @Serializable
@@ -220,7 +246,7 @@ internal object SchemaFixtures {
     @Serializable
     @SerialName(LONG_NAME)
     data class LongNamed(
-        val value: Id,
+        val value: JsonElement,
     )
 
     const val LONG_NAME =

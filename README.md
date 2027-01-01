@@ -154,16 +154,67 @@ defined once. `required` lists the properties in declaration order.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
   without the optional properties and with changed values, whatever `encodeDefaults` says, so the constructors and
   serializers of your classes run several times, also with values that are not in your example.
-- There is no `default` when the class does not occur in any example, when decoding fails, when the value is longer
+- There is no `default` when the class does not occur in any example that can be decoded, when the value is longer
   than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
-  property, or different in two examples or two classes with one serial name. It is also left out while another value
-  of the object accepts no change, such as a checked plan name, because the default may be computed from it. A class
-  with more than 256 different examples, or with examples that together are too large to be read that often, has no
-  defaults.
+  property, or different in two objects of an example, two examples or two classes with one serial name. Each object
+  has to get the same value also while it keeps the other values that the example gives it, so a property without which
+  its object is then rejected has no `default`, even when it is constant. A class has no defaults at all when one of
+  its objects in an example is rejected without its optional properties, when it has more than 256 different examples,
+  or when these together are too large, or have its objects too deep inside each other, to be read that often.
+- A `default` is kept only when every other value of the object was seen to go away without changing it, so a value that
+  accepts no change, such as a checked plan name, removes the `default` of the other properties. An optional property is
+  changed from its default and from the value in your example. When a class occurs several times in an example, its
+  objects change together. An object that does not come back with the values it was given counts as rejected, such as
+  one that a serializer skips, replaces or corrects. When one of several is rejected, or a set drops one for another
+  with different values, each of them is decoded without the others, unless there are more than 16 different ones.
+- The same holds inside a value that takes the place of a `null`, an empty collection, a left out property or another
+  subclass, whether it is the one of your example or a made-up one, and inside every value that is made up inside a
+  made-up one: with `val coin: Coin? = null` and a `Coin` whose code is checked, the other properties have no `default`.
+  Each subclass that such a value may hold is tried, and in a map each key of an enum or a `Boolean`. With more than 256
+  choices of subclasses the value counts as one that accepts no change, and so does one with a subclass of which no
+  value can be made up, because its required classes are nested too deeply or have an overridden type, or of which none
+  is accepted. With more than eight made-up values inside each other, the properties of the object have no `default`.
+- A type that contains itself has no last value to make up, so a value is made up inside one of its own type once, and
+  the places inside that one stay as they are: with `val parent: Person? = null` and no parent in the example,
+  `parent?.parent?.name ?: "x"` is seen to change and has no `default`, while `parent?.parent?.parent?.name ?: "x"`
+  passes as constant.
+- A value of a type with a [schema override](#schema-overrides), or one that does not look like its descriptor, counts
+  as a value that accepts no change, whatever the example holds. A property that is or contains such a value, required
+  or not, therefore removes the `default` of every other property of its class.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
-  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, random
-  values with few outcomes, a coarse clock such as the current date, and anything read from the environment. The
-  document then shows the value of that moment, so keep secrets out of default arguments.
+  `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
+  inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
+  every accepted value, a fallback behind a place that stays as it is inside a type that contains itself, what one of
+  more than 16 different objects shows only with a value that another of them rejects, random values with few outcomes,
+  a coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
+  noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
+  because the differing property is never encoded with its default, so a `default` may be written that the original
+  object would have contradicted. The document then shows the value of that moment, so keep secrets out of default
+  arguments, or leave their `default` out with `withoutDefault` or `withoutDefaults` of
+  [`SchemaOverrides`](#schema-overrides).
+- `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
+  with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
+  again. The property stays optional. A property that the class does not have fails.
+- `withoutDefault` names the concrete class; an unknown serial name, or that of a sealed or open base, has no effect.
+  It also leaves out every `default` that holds a value of that class, such as that of `val item: Item = Item()`,
+  also inside a list, a map, a value class or a subclass of a sealed or open hierarchy.
+- `withoutDefault` also leaves out a `default` with the same text as the omitted one, or with that text in it when it
+  has at least 4 characters, such as a shared constant or `Item().region`. Of an object, a list or a map, the texts are
+  the values and the keys of a map, not the names of properties and subclasses. When the class rejects its objects in an
+  example without the omitted property, its text is not known, so every `default` with a text in it is left out. This
+  needs an example that holds both classes and does not cover numbers or a property that is never encoded with its
+  default.
+- Once `withoutDefault` is used, a `default` whose contents the descriptors do not tell is left out as well: one with a
+  value of a contextual serializer, of an overridden type that its descriptor does not call a primitive or an enum, or
+  of a type argument that the compiler drops, or with JSON that differs from its descriptor. A serializer with
+  another serial name that writes the class itself, as a string, a class or a map, is not recognised: name the
+  property that holds such a value too, or use `withoutDefaults()`. The example of a body is published as given, with
+  every value in it.
+- A contextual serializer always needs a [schema override](#schema-overrides). A custom serializer needs none when its
+  descriptor says what it writes, such as `PrimitiveKind.STRING` for a string.
+- The JSON that an example is written as must have the JSON types of its schema. A serializer that writes, say, a string
+  where its descriptor describes an object throws an `IllegalArgumentException` that names the path; describe such a
+  type with `SchemaOverrides`.
 - Sealed and open polymorphic properties are a `oneOf` with a `discriminator` and its `mapping`, one schema
   `<Base>_<Subclass>` per concrete subclass, which adds the discriminator property to the subclass schema. The
   discriminator is named by `JsonClassDiscriminator`, else by the `classDiscriminator` of the `Json`. Open subclasses
@@ -178,26 +229,32 @@ defined once. `required` lists the properties in declaration order.
   as `Result_Int_Err`. A generic base of open polymorphism carries no type argument and is one schema.
 - A property declared as `Result<Int?>` has the schema of `Result<Int>`, with a non-null value, because
   kotlinx.serialization can neither write nor read a `null` there. The serializer of `Result<Int?>` itself, as in a
-  `List<Result<Int?>>` or an `Envelope<Int?>(val result: Result<T>)`, can write one.
+  `List<Result<Int?>>` body or an `Envelope<Int?>(val result: Result<T>)`, can write one.
 - Limitation: a type argument that the Kotlin compiler drops is the schema `{}`, which accepts any JSON. Some versions
   (2.4.21, but not 2.5.0) describe `T` as `kotlin.Unit` in a `Result<T>` inside another generic class, such as
   `Envelope<T>(val result: Result<T>)`, and below the first level of a recursive `Tree<T>`. The schemas of
-  `Envelope<Int>` and `Envelope<String>` are then one. An example with such a value has no `default`s, as
-  kotlinx.serialization cannot read it back. A property that really is a `Unit` is `{}` too. On Kotlin 2.2.0, a
-  `List`, `Map` or generic class of `Result<T>` inside a generic class, and a recursive `Tree<T>`, do not work:
-  kotlinx.serialization itself fails to encode them.
+  `Envelope<Int>` and `Envelope<String>` are then one. kotlinx.serialization cannot read such a
+  value back, so an example that contains one has `default`s only for a class whose optional properties hold every such
+  value in it. A property that really is a `Unit` is `{}` too, and because it looks the same, the other properties of
+  its class have no `default`. On Kotlin 2.2.0, a `List`, `Map` or generic class of
+  `Result<T>` inside a generic class, and a recursive `Tree<T>`, do not work: kotlinx.serialization itself fails to
+  encode them.
 - A name you give as definition id stays. Types that refer back to the type you renamed refer to that name and are
   called `<id>_<Name>`, such as `First_Pong` for a `Pong` that refers to a `Ping` with the id `First`; elsewhere they
   keep their names. An id that equals the name of another schema, such as a serial name that several classes share,
   fails in every route order.
 - A non-empty list, set or object array of one `@Serializable` class as the example of a body is an `array` of it.
+- A value class is rendered as what it wraps, as a property, list item, map value, map key or body example, and `null`
+  is allowed when the property or anything it wraps allows it. `UByte`, `UShort`, `UInt` and `ULong` are integers with a
+  `minimum` of 0. A value class cannot be a subclass in a sealed or open hierarchy. One that wraps itself, directly or
+  through lists and maps, fails at the depth limit.
 - Examples that are JSON elements, strings, numbers, generic classes or anything else without a class or object
   descriptor are rendered by http4k itself, as without this renderer.
 
 Everything else throws an `IllegalArgumentException` that names the path to the property:
 
-- maps with other keys, `JsonElement` types, value classes (as a property, item or example) and contextual serializers,
-  all of which are planned;
+- maps with other keys, and `JsonElement` types and contextual serializers that no `SchemaOverrides` passed to the
+  renderer describes;
 - a polymorphic property without registered subclasses, with a subclass that is no class or object or has a property
   named like the discriminator, or with `useArrayPolymorphism` or `classDiscriminatorMode = NONE`.
 
@@ -207,6 +264,181 @@ comes from this renderer, also if the other was rendered by http4k. Two differen
 keep http4k's behaviour (the last one wins).
 
 Use one `KotlinxApiRenderer` per contract: the instance remembers the schema names it has handed out.
+
+### Schema overrides
+
+`SchemaOverrides`, the third argument of `KotlinxApiRenderer`, gives the schema of a type that its descriptor does not
+describe: a contextual serializer, a custom serializer or a `JsonElement` type.
+
+<!-- snippet: samples/kotlin/src/main/kotlin/io/github/mrlarkyy/http4k/openapi/samples/overrides/Overrides.kt#schema-overrides -->
+```kotlin
+import io.github.mrlarkyy.http4k.openapi.http4k.KotlinxApiRenderer
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaLimits
+import io.github.mrlarkyy.http4k.openapi.http4k.SchemaOverrides
+import kotlinx.serialization.Contextual
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.modules.SerializersModule
+import org.http4k.contract.contract
+import org.http4k.contract.meta
+import org.http4k.contract.openapi.ApiInfo
+import org.http4k.contract.openapi.OpenApiVersion
+import org.http4k.contract.openapi.v3.OpenApi3
+import org.http4k.core.Body
+import org.http4k.core.HttpHandler
+import org.http4k.core.Method.POST
+import org.http4k.core.Request
+import org.http4k.core.Response
+import org.http4k.core.Status.Companion.OK
+import org.http4k.format.ConfigurableKotlinxSerialization
+
+/** An amount of money in one currency. */
+data class Money(
+    val cents: Long,
+    val currency: String,
+)
+
+/** Writes [Money] as one string, such as `1250 EUR`. */
+object MoneyAsText : KSerializer<Money> {
+    override val descriptor = PrimitiveSerialDescriptor("shop.Money", PrimitiveKind.STRING)
+
+    override fun serialize(
+        encoder: Encoder,
+        value: Money,
+    ) = encoder.encodeString("${value.cents} ${value.currency}")
+
+    override fun deserialize(decoder: Decoder): Money {
+        val (cents, currency) = decoder.decodeString().split(' ')
+        return Money(cents.toLong(), currency)
+    }
+}
+
+/** Where a price applies. */
+@Serializable
+@SerialName("shop.Market")
+data class Market(
+    val region: String = "eu-1",
+    val priority: Int = 1,
+)
+
+/** The body of the example route. */
+@Serializable
+@SerialName("shop.Price")
+data class Price(
+    @Contextual val total: Money,
+    val attributes: JsonObject,
+    val market: Market,
+)
+
+/** The format of the contract, which knows the serializer of [Money]. */
+object ShopJson : ConfigurableKotlinxSerialization({
+    serializersModule = SerializersModule { contextual(Money::class, MoneyAsText) }
+})
+
+/** A contract whose renderer is told the schemas that the descriptors do not give. */
+fun pricesApi(): HttpHandler {
+    val overrides =
+        SchemaOverrides
+            .Builder()
+            .type(
+                Money::class.java,
+                buildJsonObject {
+                    put("type", "string")
+                    put("pattern", "^[0-9]+ [A-Z]{3}$")
+                },
+            ).serialName("kotlinx.serialization.json.JsonObject", buildJsonObject { put("type", "object") })
+            .withoutDefault("shop.Market", "region")
+            .build()
+    val price = Price(Money(1250, "EUR"), buildJsonObject { put("color", "red") }, Market())
+    val lens = ShopJson.run { Body.auto<Price>().toLens() }
+
+    return contract {
+        renderer =
+            OpenApi3(
+                ApiInfo("Prices API", "1.0.0"),
+                ShopJson,
+                apiRenderer = KotlinxApiRenderer(ShopJson, SchemaLimits(), overrides),
+                version = OpenApiVersion._3_1_0,
+            )
+        descriptionPath = "/openapi.json"
+        routes +=
+            "/prices" meta {
+                summary = "Set a price"
+                description = "Sets the price from the request body."
+                receiving(lens to price)
+            } bindContract POST to { _: Request -> Response(OK) }
+    }
+}
+```
+
+The `components/schemas` of its document is:
+
+<!-- snippet: samples/kotlin/src/test/resources/samples/overrides/overrides-schemas.json -->
+```json
+{
+  "Price": {
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "string",
+        "pattern": "^[0-9]+ [A-Z]{3}$"
+      },
+      "attributes": {
+        "type": "object"
+      },
+      "market": {
+        "$ref": "#/components/schemas/Market"
+      }
+    },
+    "required": [
+      "total",
+      "attributes",
+      "market"
+    ]
+  },
+  "Market": {
+    "type": "object",
+    "properties": {
+      "region": {
+        "type": "string"
+      },
+      "priority": {
+        "type": "integer",
+        "format": "int32",
+        "default": 1
+      }
+    }
+  }
+}
+```
+
+- `withoutDefault("shop.Market", "region")` leaves out the `default` of `region`, while `priority` keeps its own. The
+  properties of `Price` itself could not have one next to the overridden `total`.
+- `type(Money::class.java, schema)` applies to the contextual elements of a class and to body examples of it; a
+  primitive class and its boxed class are one key. `serialName("shop.Money", schema)` applies to every type with that
+  serial name. A contextual element is looked up by its class first and then by the serial name of its descriptor.
+  `type(Base::class.java, schema)` also replaces the choice of an open polymorphic `Base`.
+- An override is written inline, wherever its type occurs, and is nullable where the property is. Nothing behind it is
+  read, so it has no defaults of its own. A map key needs an override with a scalar `type`. An override of a polymorphic
+  base replaces the whole `oneOf`; an override of a subclass inside one fails.
+- A schema is `{}` (any JSON) or has a single string `type`, and so has every schema nested in it. An `array` needs
+  `items`. The other keywords allowed are `format`, `title`, `description`, `pattern`, `minLength`, `maxLength`,
+  `minimum`, `maximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`, `enum`,
+  `properties`, `required`, `additionalProperties`, `default`, `example`, `deprecated`, `readOnly` and `writeOnly`.
+  `$ref`, `nullable` and composition such as `anyOf` are rejected.
+- A schema is at most 4096 characters of JSON and 16 objects or arrays deep, and one builder takes at most 1024
+  overrides and omitted defaults. A schema outside these rules or a repeated key throws an `IllegalArgumentException`.
+- An example whose JSON type contradicts the `type` of an override fails. Nothing else about an override is checked
+  against your data: not a type that no example contains, a wrong `format` or `pattern`, extra or missing keys, or an
+  override that no type uses.
 
 ## Supported versions
 
@@ -294,16 +526,23 @@ Java has to spell out what Kotlin leaves implicit:
 - Only the constructs listed in [What is supported](#what-is-supported) are rendered.
 - Only the versions listed in [Supported versions](#supported-versions) are supported.
 - A body without an example gets no schema.
-- Give every route a `description`. Without one, http4k 6.0.0.0 writes `null`, which is not valid OpenAPI
-  (6.61.0.0 omits it).
+- Without `KotlinxApiRenderer`, give every route a `description`. Without one, http4k 6.0.0.0 writes `null`, which is
+  not valid OpenAPI (6.61.0.0 omits it).
 - Declare a response on every route. Without one, http4k writes `"responses": {}`, which is not valid OpenAPI.
-- Declare one example per status and per request body. Several become a `oneOf` that the examples themselves can fail,
-  also with `KotlinxApiRenderer`.
+- Without `KotlinxApiRenderer`, declare one example per status and per request body. Several become a `oneOf` that the
+  examples themselves can fail.
+- With `KotlinxApiRenderer`, several examples of one type for one status or request body give the schema of that type.
+  Examples of different types give an `anyOf` of their schemas: a body is valid when it matches any of them. The
+  document says that the status or request body accepts each of these types, but not when which one is sent, and
+  client generators may name such a union differently than a `oneOf`. A branch that http4k renders itself, such as one
+  of a JSON element, requires no property. Use a sealed type when clients have to tell the types apart.
+- Give a form body one example. With several, `KotlinxApiRenderer` writes `"type": "object"` without the fields of the
+  form, because http4k leaves them out. Without the renderer, http4k writes an empty `oneOf`, which is not valid.
 - Give each tag name one description. With two, http4k lists the tag twice, and tag names must be unique.
 - Examples that http4k renders itself (every example without `KotlinxApiRenderer`, and for instance a JSON element
-  with it) have these defects: an empty list in one makes rendering the document fail; on http4k 6.0.0.0 an object
-  schema gets `"required": []`, which is not valid OpenAPI 3.0; a decimal such as `1.5` gives `"example": "1.5"` on a
-  `number` property.
+  with it) have these defects: an empty list in one makes rendering the document fail; a decimal such as `1.5` gives
+  `"example": "1.5"` on a `number` property; and without `KotlinxApiRenderer`, http4k 6.0.0.0 gives an object schema
+  `"required": []`, which is not valid OpenAPI 3.0.
 - Contracts are checked against the official OpenAPI schemas for 3.0 and 3.1 on http4k 6.0.0.0 and 6.61.0.0, and for
   3.2.0, which 6.61.0.0 writes unless you choose a version, on 6.61.0.0; 6.0.0.0 cannot write 3.2.
 
