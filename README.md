@@ -600,6 +600,207 @@ a branch of a `oneOf` without a `discriminator` keeps its class although it can 
 The plugin needs Gradle 9.0 or newer (tested with 9.0.0 and 9.9.2) and JVM 21. The supported http4k and
 kotlinx.serialization versions are those of [Supported versions](#supported-versions).
 
+## Filters
+
+`io.github.mrlarkyy:http4k-api-extras:0.1.0-SNAPSHOT` is a library of http4k server filters, and a client filter for
+request ids. It is independent of the OpenAPI modules, needs JDK 21 and brings http4k-core. Until the first release,
+publish it to your local Maven repository as described under [Install](#install).
+
+### Problem details
+
+`ProblemDetailsFilter` turns exceptions into `application/problem+json` responses (RFC 9457). A `ProblemMapper` gives
+your own exceptions a status; a failed lens on the request becomes a 400 or 415 that names the parameter. Every other
+exception becomes a 500 without details and is passed to `onUnhandled`, which by default logs it through
+`System.Logger`. Errors that are not an `Exception`, such as an `OutOfMemoryError`, propagate.
+
+<!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/ProblemDetails.kt#problem-details -->
+```kotlin
+import io.github.mrlarkyy.http4k.extras.problem.Problem
+import io.github.mrlarkyy.http4k.extras.problem.ProblemDetailsFilter
+import io.github.mrlarkyy.http4k.extras.problem.problemFor
+import org.http4k.core.HttpHandler
+import org.http4k.core.Status
+import org.http4k.core.then
+
+/** Answers a missing item with 404 and every unmapped exception with a 500 without details. */
+fun withProblemDetails(handler: HttpHandler): HttpHandler =
+    ProblemDetailsFilter(listOf(problemFor<NoSuchElementException> { Problem(Status.NOT_FOUND) }))
+        .then(handler)
+```
+
+An http4k contract answers its own errors, so give its renderer a `ProblemErrorResponseRenderer`. It needs
+`org.http4k:http4k-api-openapi` on your classpath; this library does not bring it. Mappers do not apply to these errors,
+and http4k still answers an unsupported content type with its own empty 415.
+
+<!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/contract/ContractProblems.kt#contract-problems -->
+```kotlin
+import io.github.mrlarkyy.http4k.extras.problem.ProblemErrorResponseRenderer
+import org.http4k.contract.contract
+import org.http4k.contract.meta
+import org.http4k.contract.openapi.ApiInfo
+import org.http4k.contract.openapi.v3.OpenApi3
+import org.http4k.core.HttpHandler
+import org.http4k.core.Method.GET
+import org.http4k.core.Request
+import org.http4k.core.Response
+import org.http4k.core.Status
+import org.http4k.format.KotlinxSerialization
+import org.http4k.lens.Query
+import org.http4k.lens.int
+
+/** A contract whose own errors, such as a missing `limit` or an unknown path, are problem details. */
+fun itemsContract(apiInfo: ApiInfo): HttpHandler {
+    val limit = Query.int().required("limit")
+
+    return contract {
+        renderer = OpenApi3(apiInfo, KotlinxSerialization, errorResponseRenderer = ProblemErrorResponseRenderer())
+        routes +=
+            "/items" meta {
+                queries += limit
+            } bindContract GET to { request: Request -> Response(Status.OK).body("${limit(request)} items") }
+    }
+}
+```
+
+### Idempotency
+
+`IdempotencyFilter` runs a request with an `Idempotency-Key` header once and replays the stored response to repeats.
+Keys are separate per client, so `clientOf` has to return the identity that your authentication established. By default
+(`IdempotencyOptions`):
+
+- It covers `POST`, `PUT`, `PATCH` and `DELETE`; a request without a key passes (`required = false`).
+- A key has up to 255 characters and the body of a request with a key up to 1 MiB.
+- Responses below 500, except 408, 425 and 429, are replayed for 24 hours. Of a response body above 64 KiB only the fact
+  that the request ran is kept, and a repeat gets a 409.
+- A running request holds its key for 5 minutes. This has to exceed your slowest handler.
+
+The default store, `InMemoryIdempotencyStore`, belongs to one instance and is lost on restart; it keeps at most 10000
+entries and 64 MiB, so a full store can forget a response early. Implement `IdempotencyStore` to share keys between
+instances.
+
+<!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/Idempotency.kt#idempotency -->
+```kotlin
+import io.github.mrlarkyy.http4k.extras.idempotency.IdempotencyFilter
+import org.http4k.core.Filter
+import org.http4k.core.HttpHandler
+import org.http4k.core.Request
+import org.http4k.core.then
+
+/**
+ * Runs a request with an `Idempotency-Key` once per client.
+ *
+ * [principal] returns the identity that [authentication] established, never a header the caller chooses.
+ */
+fun withIdempotency(
+    authentication: Filter,
+    principal: (Request) -> String,
+    handler: HttpHandler,
+): HttpHandler =
+    authentication
+        .then(IdempotencyFilter(clientOf = principal))
+        .then(handler)
+```
+
+### Request ids
+
+`RequestIdPropagation` keeps a valid `X-Request-Id` of the incoming request or generates one, returns it in the response
+and, with its `client` filter, adds it to outgoing requests. The id is bound to the thread that runs the handler: on
+another thread, in a coroutine or while a response body is produced lazily, read `current()` while handling and pass it
+to `withId` there.
+
+<!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/RequestIds.kt#request-ids -->
+```kotlin
+import io.github.mrlarkyy.http4k.extras.requestid.RequestIdPropagation
+import org.http4k.core.HttpHandler
+import org.http4k.core.Method
+import org.http4k.core.Request
+import org.http4k.core.then
+
+/** An app that calls [inventory] with the `X-Request-Id` of the request it is serving. */
+fun withRequestIds(inventory: HttpHandler): HttpHandler {
+    // Server and client have to come from the same instance.
+    val requestIds = RequestIdPropagation()
+    val outgoing = requestIds.client.then(inventory)
+    return requestIds.server.then { outgoing(Request(Method.GET, "http://inventory/items")) }
+}
+```
+
+### Conditional requests
+
+`ConditionalRequestFilter` evaluates `If-Match` and `If-None-Match` (RFC 9110). A `GET` or `HEAD` whose `ETag` matches
+`If-None-Match` is answered with 304; a write whose precondition does not hold is answered with 412 and does not reach
+the handler. The check happens before the write, so two writes can both pass it: the write itself still has to compare
+the version atomically.
+
+<!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/ConditionalRequests.kt#conditional-requests -->
+```kotlin
+import io.github.mrlarkyy.http4k.extras.conditional.ConditionalRequestFilter
+import org.http4k.core.HttpHandler
+import org.http4k.core.Method
+import org.http4k.core.Response
+import org.http4k.core.Status
+import org.http4k.core.etag.ETag
+import org.http4k.core.then
+
+/** One item that is read with `GET` and replaced with `PUT`, both guarded by its [version]. */
+fun conditionalItem(
+    version: () -> String,
+    save: (String) -> Unit,
+): HttpHandler =
+    ConditionalRequestFilter { ETag(version(), weak = false) }
+        .then { request ->
+            // A real store compares the version in the write itself.
+            if (request.method == Method.PUT) save(request.bodyString())
+            Response(Status.OK).header("ETag", "\"${version()}\"")
+        }
+```
+
+### Recommended order
+
+From the outside in: request ids, so that every response carries one; problem details; authentication, so that 401 and
+403 come before anything else; idempotency, which needs the authenticated client; conditional requests. A retry with the
+same key is replayed without checking `If-Match` again, and a stored 412 is replayed too, so a retry with a newer
+`If-Match` needs a new key.
+
+<!-- snippet: samples/filters/src/main/kotlin/io/github/mrlarkyy/http4k/extras/samples/FilterStack.kt#filter-stack -->
+```kotlin
+import io.github.mrlarkyy.http4k.extras.conditional.ConditionalRequestFilter
+import io.github.mrlarkyy.http4k.extras.idempotency.IdempotencyFilter
+import io.github.mrlarkyy.http4k.extras.problem.ProblemDetailsFilter
+import io.github.mrlarkyy.http4k.extras.requestid.RequestIdPropagation
+import org.http4k.core.Filter
+import org.http4k.core.HttpHandler
+import org.http4k.core.Request
+import org.http4k.core.etag.ETag
+import org.http4k.core.then
+
+/** All filters in the recommended order, the first one outermost. */
+fun filterStack(
+    authentication: Filter,
+    principal: (Request) -> String,
+    currentETag: (Request) -> ETag?,
+    handler: HttpHandler,
+): HttpHandler =
+    RequestIdPropagation()
+        .server
+        .then(ProblemDetailsFilter())
+        .then(authentication)
+        .then(IdempotencyFilter(clientOf = principal))
+        .then(ConditionalRequestFilter(currentETag))
+        .then(handler)
+```
+
+### Supported http4k
+
+The tests of the library, these examples included, run on all three entries of the version matrix. A linkage test
+checks the http4k references of the library against each.
+
+| Entry   | http4k   |
+|---------|----------|
+| lowest  | 6.0.0.0  |
+| current | 6.61.0.0 |
+| newest  | 6.61.0.0 |
+
 ## Known limitations
 
 - Only the constructs listed in [What is supported](#what-is-supported) are rendered.
@@ -631,7 +832,7 @@ kotlinx.serialization versions are those of [Supported versions](#supported-vers
 |---------|-----------------------------------------------------------|-----------------------------------|
 | `core`  | `io.github.mrlarkyy:http4k-openapi-kotlinx-core`          | descriptor handling, free of http4k |
 | `http4k`| `io.github.mrlarkyy:http4k-openapi-kotlinx`               | http4k contract integration       |
-| `filters` | not published yet                                       | http4k server and client filters, independent of the OpenAPI modules |
+| `filters` | `io.github.mrlarkyy:http4k-api-extras`                  | http4k server and client filters, independent of the OpenAPI modules |
 | `gradle-plugin` | `io.github.mrlarkyy:http4k-openapi-gradle-plugin`, not published yet | Gradle plugin, Gradle 9.0 and newer |
 
 The `linkage-check` module holds the checks behind the linkage tests and is not published.
