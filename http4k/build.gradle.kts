@@ -15,6 +15,8 @@ jmh {
     resultsFile.set(layout.buildDirectory.file("reports/jmh/results.json"))
     humanOutputFile.set(layout.buildDirectory.file("reports/jmh/human.txt"))
     profilers.add("gc")
+    // Otherwise a benchmark that throws leaves empty results behind a successful build.
+    failOnError.set(true)
     val only =
         providers
             .gradleProperty("jmhIncludes")

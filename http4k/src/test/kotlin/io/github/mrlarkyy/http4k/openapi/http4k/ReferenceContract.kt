@@ -10,6 +10,8 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.modules.SerializersModule
 import org.http4k.contract.contract
 import org.http4k.contract.jsonschema.JsonSchema
@@ -51,8 +53,19 @@ object ReferenceContract {
         serializersModule = SerializersModule { contextual(Instant::class, InstantText) }
     })
 
+    private val overrides =
+        SchemaOverrides
+            .Builder()
+            .type(
+                Instant::class.java,
+                buildJsonObject {
+                    put("type", "string")
+                    put("format", "date-time")
+                },
+            ).build()
+
     /** A renderer that has generated nothing yet. */
-    fun renderer(): KotlinxApiRenderer = KotlinxApiRenderer(Format)
+    fun renderer(): KotlinxApiRenderer = KotlinxApiRenderer(Format, SchemaLimits(), overrides)
 
     /** The schema of the example response of the contract, as [renderer] builds it. */
     fun schema(renderer: KotlinxApiRenderer): JsonSchema<JsonElement> = renderer.toSchema(Listing(example), null, null)
