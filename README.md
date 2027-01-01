@@ -207,17 +207,17 @@ defined once. `required` lists the properties in declaration order.
   was not tried, where the inside of a made-up second item or entry is changed only all at once, a part of a text that a
   check keeps the same in every accepted value, what all tried texts of a contextual value have in common when a default
   reads it as a text, such as the length in `"$total".length`, a read of a contextual value inside `runCatching` or
-  `try`, or behind a condition that no accepted run meets, or that of the changes of a text or of a contextual value
-  only a later one than the first three meets, a condition on another default that is computed itself, a
-  size of a collection more than two entries away from the one in the example, a relation of its entries that needs one
-  the class rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of more
-  than 16 different objects shows only with a value that another of them rejects, random values with few outcomes, a
-  coarse clock such as the current date, and anything from outside the object, such as the environment. Nor is it
-  noticed when a serializer or a set replaces an object by one whose JSON does not show the difference, for example
-  because the differing property is never encoded with its default, so a `default` may be written that the original
-  object would have contradicted. The document then shows the value of that moment, so keep secrets out of default
-  arguments, or leave their `default` out with `withoutDefault` or `withoutDefaults` of
-  [`SchemaOverrides`](#schema-overrides).
+  `try`, or behind a condition that no accepted run meets, a read of a contextual value behind a condition on a text or
+  on another contextual value that none of the first three changes of that text or value meets (after later changes the
+  object is not decoded with `null` again), a condition on another default that is computed itself, a size of a
+  collection more than two entries away from the one in the example, a relation of its entries that needs one the class
+  rejects, a fallback behind a place that stays as it is inside a type that contains itself, what one of more than 16
+  different objects shows only with a value that another of them rejects, random values with few outcomes, a coarse
+  clock such as the current date, and anything from outside the object, such as the environment. Nor is it noticed when
+  a serializer or a set replaces an object by one whose JSON does not show the difference, for example because the
+  differing property is never encoded with its default, so a `default` may be written that the original object would
+  have contradicted. The document then shows the value of that moment, so keep secrets out of default arguments, or
+  leave their `default` out with `withoutDefault` or `withoutDefaults` of [`SchemaOverrides`](#schema-overrides).
 - `SchemaOverrides.Builder().withoutDefault("shop.Item", "region")` leaves out the `default` of one property, named
   with the serial name of its class, and `withoutDefaults()` leaves out all of them and does not run the constructors
   again. The property stays optional. A property that the class does not have fails.

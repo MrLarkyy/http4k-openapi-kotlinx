@@ -507,6 +507,28 @@ class ContextualDefaultsTest {
     )
 
     @Serializable
+    data class Sorted(
+        @Contextual val total: Money,
+        val lines: List<Int>,
+        val priority: Int = 1,
+        val decimals: Int = if (lines != lines.sorted()) total.decimals else 0,
+    )
+
+    @Serializable
+    data class Article(
+        val name: String,
+        val count: Int,
+    )
+
+    @Serializable
+    data class Repeated(
+        @Contextual val total: Money,
+        val items: List<Article>,
+        val priority: Int = 1,
+        val decimals: Int = if (items.distinct().size < items.size) total.decimals else 0,
+    )
+
+    @Serializable
     data class Charging(
         @Contextual val from: Money,
         @Contextual val to: Money,
@@ -789,6 +811,18 @@ class ContextualDefaultsTest {
         assertEquals(parse("""{"count":7}"""), defaults(Numbered(total, count = 5), "Numbered"))
         assertEquals(parse("""{"priority":1}"""), defaults(Lined(total, listOf(1, 2, 3)), "Lined"))
         assertEquals(parse("""{"priority":1}"""), defaults(Tariffed(total, rates), "Tariffed"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only when a list is not sorted is left out`() {
+        assertEquals(parse("""{"priority":1}"""), defaults(Sorted(Money("1250", "EUR"), listOf(1, 2, 3)), "Sorted"))
+    }
+
+    @Test
+    fun `a default that reads a contextual value only when a list repeats an item is left out`() {
+        val items = listOf(Article("pen", 2), Article("ink", 5))
+
+        assertEquals(parse("""{"priority":1}"""), defaults(Repeated(Money("1250", "EUR"), items), "Repeated"))
     }
 
     @Test
