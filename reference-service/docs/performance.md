@@ -5,8 +5,9 @@ that day. They are not a capacity statement: the machine was busy with other wor
 
 ## Result
 
-- 50 orders per second (200 requests per second) ran three times with no failed request and no dropped iteration. The
-  median run by p99 had p50 4.8 ms and p99 34 ms.
+- 50 orders per second (200 requests per second) ran five times with no failed request. Four runs dropped no iteration
+  in the measured phase; one, run 2, dropped 32 and so failed the k6 threshold. The median run by p99 had p50 4.2 ms
+  and p99 47 ms. Runs 2 and 3 ran while other tests of this repository were running.
 - 100 orders per second (400 requests per second) is not established as sustained: of two runs, one dropped 197
   iterations with a p99 of 598 ms, the other dropped none with a p99 of 60 ms. No higher rate was tried.
 
@@ -32,22 +33,30 @@ over all requests of the measured phase alone, so the percentiles of this table 
 | Orders/s | Run | Requests/s | p50 ms | p90 ms | p95 ms | p99 ms | Failed requests | Dropped iterations (measured phase) |
 |---------:|----:|-----------:|-------:|-------:|-------:|-------:|----------------:|------------------------------------:|
 |       50 |   1 |        200 |    4.2 |    9.7 |     17 |     47 |               0 |                                   0 |
-|       50 |   2 |        200 |    4.8 |     19 |     23 |     34 |               0 |                                   0 |
-|       50 |   3 |        200 |    4.0 |     15 |     18 |     25 |               0 |                                   0 |
+|       50 | 2 † |        199 |    4.0 |     21 |     42 |    123 |               0 |                                  32 |
+|       50 | 3 † |        200 |    6.2 |     24 |     34 |     65 |               0 |                                   0 |
+|       50 |   4 |        200 |    4.8 |     19 |     23 |     34 |               0 |                                   0 |
+|       50 |   5 |        200 |    4.0 |     15 |     18 |     25 |               0 |                                   0 |
 |      100 |   1 |        393 |    6.2 |    112 |    243 |    598 |               0 |                                 197 |
 |      100 |   2 |        400 |    5.3 |     16 |     23 |     60 |               0 |                                   0 |
 
-Over the three runs at 50 orders per second p99 ranged from 25 to 47 ms and p50 from 4.0 to 4.8 ms. The two runs at 100
-orders per second differ tenfold in p99.
+† Run while other tests of this repository were running; total CPU use 99 to 100 % during the run. Run 2 failed the k6
+threshold on dropped iterations.
+
+Over the five runs at 50 orders per second p99 ranged from 25 to 123 ms and p50 from 4.0 to 6.2 ms. Run 3 also dropped
+4 iterations during its warm-up. The two runs at 100 orders per second differ tenfold in p99.
 
 Measured phase only, per request, as p50 / p90 / p95 / p99 in milliseconds:
 
-| Request        | 50, run 1             | 50, run 2            | 50, run 3            | 100, run 1            | 100, run 2            |
-|----------------|-----------------------|----------------------|----------------------|-----------------------|-----------------------|
-| `place_order`  | 5.3 / 16 / 28 / 61    | 13 / 23 / 27 / 46    | 8.4 / 17 / 19 / 33   | 18 / 198 / 377 / 986  | 10 / 25 / 38 / 87     |
-| `read_order`   | 1.7 / 2.0 / 2.1 / 4.4 | 1.5 / 1.9 / 2.1 / 4.2 | 1.5 / 1.9 / 2.0 / 2.3 | 1.6 / 104 / 271 / 697 | 1.6 / 2.0 / 3.1 / 24 |
-| `pay_order`    | 6.1 / 15 / 25 / 57    | 13 / 23 / 26 / 42    | 9.2 / 16 / 19 / 29   | 15 / 142 / 310 / 614  | 11 / 23 / 33 / 72     |
-| `read_payment` | 2.0 / 2.3 / 2.4 / 4.5 | 1.8 / 2.3 / 2.4 / 5.1 | 1.7 / 2.2 / 2.3 / 3.2 | 1.8 / 75 / 200 / 406 | 1.8 / 2.3 / 3.6 / 22 |
+| Orders/s, run | `place_order`        | `read_order`          | `pay_order`          | `read_payment`        |
+|---------------|----------------------|-----------------------|----------------------|-----------------------|
+| 50, run 1     | 5.3 / 16 / 28 / 61   | 1.7 / 2.0 / 2.1 / 4.4 | 6.1 / 15 / 25 / 57   | 2.0 / 2.3 / 2.4 / 4.5 |
+| 50, run 2 †   | 5.8 / 45 / 74 / 269  | 1.5 / 2.0 / 2.2 / 43  | 6.2 / 40 / 62 / 145  | 1.8 / 2.3 / 2.5 / 22  |
+| 50, run 3 †   | 11 / 28 / 37 / 67    | 1.9 / 2.9 / 5.6 / 15  | 11 / 27 / 36 / 61    | 2.2 / 3.7 / 7.3 / 17  |
+| 50, run 4     | 13 / 23 / 27 / 46    | 1.5 / 1.9 / 2.1 / 4.2 | 13 / 23 / 26 / 42    | 1.8 / 2.3 / 2.4 / 5.1 |
+| 50, run 5     | 8.4 / 17 / 19 / 33   | 1.5 / 1.9 / 2.0 / 2.3 | 9.2 / 16 / 19 / 29   | 1.7 / 2.2 / 2.3 / 3.2 |
+| 100, run 1    | 18 / 198 / 377 / 986 | 1.6 / 104 / 271 / 697 | 15 / 142 / 310 / 614 | 1.8 / 75 / 200 / 406  |
+| 100, run 2    | 10 / 25 / 38 / 87    | 1.6 / 2.0 / 3.1 / 24  | 11 / 23 / 33 / 72    | 1.8 / 2.3 / 3.6 / 22  |
 
 Events waiting in the outbox (`outbox.events.pending`, read from Prometheus through Grafana, one sample every 5
 seconds):
@@ -55,8 +64,10 @@ seconds):
 | Orders/s | Run | Largest sample | When k6 returned | Empty after at most |
 |---------:|----:|---------------:|-----------------:|--------------------:|
 |       50 |   1 |            153 |               99 |                 7 s |
-|       50 |   2 |            161 |               67 |                 8 s |
-|       50 |   3 |            153 |               45 |                 7 s |
+|       50 | 2 † |            159 |              105 |                 1 s |
+|       50 | 3 † |            145 |               35 |                 6 s |
+|       50 |   4 |            161 |               67 |                 8 s |
+|       50 |   5 |            153 |               45 |                 7 s |
 |      100 |   1 |            308 |              295 |                 3 s |
 |      100 |   2 |            311 |              209 |                 7 s |
 
@@ -67,16 +78,17 @@ No container restarted or was killed in any run: all were still up and healthy a
 Each entry says what was measured and what is only inferred. Fixes are not part of these tests.
 
 1. **Requests wait before they reach the database.** *Measured* in the first run at 100 orders per second: the 99th
-   percentile of the database statement spans was 2 ms or less, that of the server spans 0.5 to 1.1 s. In one slow
-   payment the first statement started 548 ms into a request of 593 ms, in one slow read of a payment 587 ms into
-   588 ms. In the second run the statement spans were again 2 ms or less and the server spans at most 91 ms.
+   percentile of the database statement spans was 2 ms or less, that of the server spans 0.5 to 1.1 s, both estimated
+   from histogram buckets. In one slow payment the first statement started 548 ms into a request of 593 ms, in one slow
+   read of a payment 587 ms into 588 ms. In the second run the same estimates were again 2 ms or less for the statement
+   spans and at most 91 ms for the server spans.
    *Inferred*: candidates are the wait for one of the 10 connections of the pool (`ReferenceApplication.poolConfig`
    keeps the default size), the commit, which has no span, a garbage collection pause or a lack of CPU. No run tells
    them apart.
 2. **The consumer falls behind the relay at 100 orders per second.** *Measured*: in slow payment traces of the first
    run the event was published about 1.6 s after the request started but processed only 14.8 s after it. In 500 sampled
    traces of the second run the time from request to processed event had a median of 6.6 s and a maximum of 8.9 s. At
-   50 orders per second (500 sampled traces each of runs 2 and 3) the median was about 0.9 s and the maximum 1.8 s.
+   50 orders per second (500 sampled traces each of runs 2 to 5) the median was about 0.9 s and the maximum 2.7 s.
    *Inferred* from `CustomerSpendConsumer`: it handles one record at a time, each in its own database transaction.
 3. **The idempotency store is too small for this load.** *Inferred* from the limit of 10 000 entries and the request
    counts: a run at 50 orders per second sends about 15 000 POST requests with distinct keys, so keys are evicted long
@@ -111,8 +123,10 @@ Checked and not seen as a limit at these rates:
   | Run        | Before | During |
   |------------|-------:|-------:|
   | 50, run 1  |   85 % |   88 % |
-  | 50, run 2  |   39 % |   52 % |
-  | 50, run 3  |   74 % |   12 % |
+  | 50, run 2 † |  51 % |   99 % |
+  | 50, run 3 † | 100 % |  100 % |
+  | 50, run 4  |   39 % |   52 % |
+  | 50, run 5  |   74 % |   12 % |
   | 100, run 1 |   63 % |   60 % |
   | 100, run 2 |   57 % |   62 % |
 

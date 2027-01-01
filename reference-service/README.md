@@ -128,8 +128,8 @@ request headers, two reach them: a valid `X-Request-Id` of the client is logged 
 span. No other header is recorded, `tracestate` of requests and records included.
 Of an unhandled request failure, of the failures the relay and the consumer retry and of a failed count for
 `outbox.events.pending`, only the exception classes and stack frames are logged, for all but the request with the SQL
-state of the database. No exported span carries an exception message, stack trace or status description, because a message can quote a value: a failed database statement
-keeps its error status, exception type and SQL state.
+state of the database. No exported span carries an exception message, stack trace or status description, because a
+message can quote a value: a failed database statement keeps its error status, exception type and SQL state.
 
 `DB_URL` has the form `jdbc:postgresql://host[:port]/database[?sslmode=mode]`; anything else is refused, because the
 driver logs what it cannot parse. The credentials belong in `DB_USER` and `DB_PASSWORD`. An invalid variable stops the
