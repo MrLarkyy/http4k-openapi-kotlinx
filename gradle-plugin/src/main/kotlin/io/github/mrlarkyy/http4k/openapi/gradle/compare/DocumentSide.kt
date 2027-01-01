@@ -36,6 +36,9 @@ internal class DocumentSide(
     /** Whether [ref] points into this document. */
     fun isLocal(ref: String): Boolean = resolver.isLocal(ref)
 
+    /** The names down to the target of the local [ref]; `null` when that is not one known place. */
+    fun targetNames(ref: String): List<String>? = resolver.targetNames(ref)
+
     /** Where the [pointer] of a change points in this document; `null` when that is not known. */
     fun place(pointer: String): RefResolver.Reached? = resolver.place(pointer)
 

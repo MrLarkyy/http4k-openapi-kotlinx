@@ -13,16 +13,19 @@ import java.util.TreeMap
  * object: then the comparison reads it through the reference as it reads it at its place, and skips the same members.
  * Every other target is open: one in a member that the comparison skips, such as an extension, an example or `info`, one
  * outside the component sections, one that is missing, and one of a reference where the comparison follows none. What a
- * reference at or below an open target leads to is open too, to any depth. A reference of another form than a pointer
- * from the document opens all of it.
+ * reference at or below an open target leads to is open too, to any depth. A reference by an anchor or an `$id` leads to
+ * the place of the schema that declares it. One whose place is not known, as with a name that more than one schema
+ * declares, opens all of the document.
+ *
+ * Below a schema keyword that the comparison does not model, it reads each `$ref` as one to a schema, so a schema is
+ * known as its target there too.
  *
  * Nothing at, in or around an open target is known to be without a meaning for a client.
  *
  * A target is unread when a reference leads to it through which the comparison does not read it at all: one where the
  * comparison follows none, such as in a callback, a header, a link or a webhook, and the `operationRef` of a link. What
- * a reference at or below an unread target leads to is unread too, to any depth. Where a reference of another form than
- * a pointer from the document leads is not looked for, so with one of them all of the document is unread as soon as the
- * comparison does not follow some reference.
+ * a reference at or below an unread target leads to is unread too, to any depth. With a reference whose place is not
+ * known, all of the document is unread as soon as the comparison does not follow some reference.
  *
  * A change at, in or around an unread target that the comparison calls compatible is that only for what it read.
  */
@@ -121,18 +124,23 @@ internal class ReferenceReach private constructor(
         val unreadEverywhere: Boolean get() = everywhere && skips
 
         fun add(
-            root: JsonObject,
+            side: DocumentSide,
             references: List<DocumentReferences.Local>,
         ) {
             for (reference in references) {
-                val target = target(reference.target, root)
+                val target = target(reference.target, side)
                 // In what only a reference led to no part is known, so nothing there counts as followed.
                 val part = reference.place.part
-                val followed = part in FOLLOWED
+                // The `operationRef` of a link is not read, wherever the link is.
+                val followed =
+                    reference.place.holder != DocumentMember.LINK &&
+                        (part in FOLLOWED || part == ComparedPart.UNMODELLED)
+                // Below a keyword that the comparison does not model, it reads every reference as one to a schema.
+                val readAs = if (part == ComparedPart.UNMODELLED) ComparedPart.SCHEMA else part
                 if (!followed) skips = true
                 when {
                     target == null -> everywhere = true
-                    followed && part == target.part -> known.add(Held(reference.place, target.names))
+                    followed && target.part == readAs -> known.add(Held(reference.place, target.names))
                     else -> open.add(target.names)
                 }
                 if (target != null) {
@@ -147,21 +155,25 @@ internal class ReferenceReach private constructor(
             unread.spread(read)
         }
 
-        /** `null` for a reference of another form than a pointer from the document: where it leads is not looked for. */
+        /** `null` when where the reference leads is not one known place. */
         private fun target(
             ref: String,
-            root: JsonObject,
+            side: DocumentSide,
         ): Target? {
-            if (!ref.startsWith("#/")) return null
+            // A pointer from the document is taken as it is written, so that a missing target has its names too.
             val tokens =
-                try {
-                    ref.substring(2).split('/').map(RefResolver::name)
-                } catch (_: IllegalArgumentException) {
-                    return null
+                if (ref.startsWith("#/")) {
+                    try {
+                        ref.substring(2).split('/').map(RefResolver::name)
+                    } catch (_: IllegalArgumentException) {
+                        return null
+                    }
+                } else {
+                    side.targetNames(ref) ?: return null
                 }
             val names = ArrayList<String>(tokens.size)
             var part: ComparedPart? = ComparedPart.DOCUMENT
-            var element: JsonElement? = root
+            var element: JsonElement? = side.root
             for (token in tokens) {
                 when (val holder = element) {
                     is JsonObject -> {
@@ -241,7 +253,7 @@ internal class ReferenceReach private constructor(
             val sides = listOf(baseline, current)
             val references = sides.map(DocumentReferences::of)
             val collector = Collector()
-            sides.zip(references).forEach { (side, found) -> collector.add(side.root, found.local) }
+            sides.zip(references).forEach { (side, found) -> collector.add(side, found.local) }
             collector.spread()
             return ReferenceReach(
                 // An `operationRef` to another document is no more followed than a `$ref` to one.

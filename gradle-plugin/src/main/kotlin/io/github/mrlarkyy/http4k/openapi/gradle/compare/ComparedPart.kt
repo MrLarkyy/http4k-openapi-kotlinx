@@ -2,7 +2,8 @@ package io.github.mrlarkyy.http4k.openapi.gradle.compare
 
 /**
  * The parts of a document that the comparison opens. Only in these does it skip a member as one without a meaning for a
- * client; what it does not open is [WHOLE], where any difference counts, also one of a description.
+ * client; what it does not open is [WHOLE], where any difference counts, also one of a description. The same holds for
+ * [UNMODELLED], below a schema keyword that it does not model, where it still reads the references.
  */
 internal enum class ComparedPart(
     /** The keywords without a meaning for a client, besides the extensions. */
@@ -15,6 +16,9 @@ internal enum class ComparedPart(
 ) {
     /** Compared by equality only, or not at all. */
     WHOLE(extensible = false),
+
+    /** What is below a schema keyword that the comparison does not model; so are all its members and elements. */
+    UNMODELLED(extensible = false),
 
     DOCUMENT(setOf("info", "tags", "externalDocs")),
     COMPONENTS(setOf("examples")),
@@ -56,6 +60,7 @@ internal enum class ComparedPart(
             PARAMETER, MEDIA_TYPE -> contentMember(key)
             REQUEST_BODY, RESPONSE -> if (key == "content") MEDIA_TYPES else WHOLE
             SCHEMA -> schemaMember(key)
+            UNMODELLED -> UNMODELLED
             else -> WHOLE
         }
 
@@ -63,7 +68,7 @@ internal enum class ComparedPart(
     fun meaningful(key: String): ComparedPart? = if (isMeaningless(key)) null else member(key)
 
     /** What each element is of an array that is this part. */
-    fun element(): ComparedPart = listed ?: WHOLE
+    fun element(): ComparedPart = listed ?: if (this == UNMODELLED) UNMODELLED else WHOLE
 
     private fun documentMember(key: String): ComparedPart =
         when (key) {
@@ -111,11 +116,13 @@ internal enum class ComparedPart(
             else -> WHOLE
         }
 
+    // Not `UNMODELLED` for a discriminator: the comparison reads no reference in it.
     private fun schemaMember(key: String): ComparedPart =
         when (key) {
             "items", "additionalProperties" -> SCHEMA
             "properties" -> SCHEMAS
             "oneOf", "anyOf", "allOf" -> BRANCHES
-            else -> WHOLE
+            "discriminator" -> WHOLE
+            else -> UNMODELLED
         }
 }
