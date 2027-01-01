@@ -17,6 +17,25 @@ internal object TextVariants {
     /** [text] with every letter and digit replaced by another one, so its length and shape stay. */
     fun rotated(text: String): String = String(CharArray(text.length) { rotate(text[it]) })
 
+    /** [rotated], except that the letters a to f stay hexadecimal digits, which identifiers are checked for. */
+    fun rotatedHex(text: String): String =
+        String(
+            CharArray(text.length) {
+                when (val char = text[it]) {
+                    'f' -> 'a'
+                    'F' -> 'A'
+                    else -> rotate(char)
+                }
+            },
+        )
+
+    /** The index of the last character of each group of letters or of digits in [text]. */
+    fun groupEnds(text: String): List<Int> =
+        text.indices.filter { index ->
+            val char = text[index]
+            char.isLetterOrDigit() && (index == text.lastIndex || !sameGroup(char, text[index + 1]))
+        }
+
     // Nine becomes one, so that a number gets no leading zero.
     private fun rotate(char: Char): Char =
         when {
@@ -33,15 +52,10 @@ internal object TextVariants {
         group: Int,
         by: Int,
     ): String {
-        var ends = 0
-        for (index in text.indices) {
-            val char = text[index]
-            val isEnd = char.isLetterOrDigit() && (index == text.lastIndex || !sameGroup(char, text[index + 1]))
-            if (!isEnd || ends++ < group) continue
-            val other = char + by
-            return if (sameGroup(char, other)) text.replaceRange(index, index + 1, other.toString()) else text
-        }
-        return text
+        val index = groupEnds(text).getOrNull(group) ?: return text
+        val char = text[index]
+        val other = char + by
+        return if (sameGroup(char, other)) text.replaceRange(index, index + 1, other.toString()) else text
     }
 
     private fun sameGroup(

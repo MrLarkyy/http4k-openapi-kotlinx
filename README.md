@@ -179,9 +179,14 @@ defined once. `required` lists the properties in declaration order.
   the places inside that one stay as they are: with `val parent: Person? = null` and no parent in the example,
   `parent?.parent?.name ?: "x"` is seen to change and has no `default`, while `parent?.parent?.parent?.name ?: "x"`
   passes as constant.
-- A value of a type with a [schema override](#schema-overrides), or one that does not look like its descriptor, counts
-  as a value that accepts no change, whatever the example holds. A property that is or contains such a value, required
-  or not, therefore removes the `default` of every other property of its class.
+- A required, non-null property of a type with a [schema override](#schema-overrides), such as a contextual one, that
+  the example writes as a JSON string, number or boolean is changed as that scalar: a text or number keeps the other
+  defaults only when every letter and digit of it was seen to change in a text of the same length, apart from the `T`
+  and `Z` of an ISO date or time. So a check that allows only one currency still leaves them out.
+- Every other value of such a type, and one that does not look like its descriptor, counts as a value that accepts no
+  change, whatever the example holds: an optional or nullable property, a list item, a map key or value, a JSON object
+  or array, a text without letters or digits or longer than 64 characters. A property that is or contains such a value
+  therefore removes the `default` of every other property of its class.
 - What no run shows passes as constant: a condition on a value that neither an example nor a changed value has, such as
   `if (country == "CZ")` without a Czech example, a condition on a combination of values that was not tried, where the
   inside of a made-up second item or entry is changed only all at once, a part of a text that a check keeps the same in
@@ -422,7 +427,7 @@ The `components/schemas` of its document is:
 ```
 
 - `withoutDefault("shop.Market", "region")` leaves out the `default` of `region`, while `priority` keeps its own. The
-  properties of `Price` itself could not have one next to the overridden `total`.
+  properties of `Price` itself could not have one next to `attributes`, whose overridden JSON is an object.
 - `type(Money::class.java, schema)` applies to the contextual elements of a class and to body examples of it; a
   primitive class and its boxed class are one key. `serialName("shop.Money", schema)` applies to every type with that
   serial name. A contextual element is looked up by its class first and then by the serial name of its descriptor.

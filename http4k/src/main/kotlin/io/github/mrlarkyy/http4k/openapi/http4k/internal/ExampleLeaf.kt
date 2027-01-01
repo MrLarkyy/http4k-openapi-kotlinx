@@ -66,7 +66,8 @@ internal class ExampleLeaf(
 
     /**
      * Those of the values [seen] in [first] that are nowhere at the place in [second]. None when the place is not
-     * [readable] or has nothing in [second], because what replaces a missing value may equal it.
+     * [readable] or has nothing in [second], because what replaces a missing value may equal it. A part of a text is
+     * only gone when a text of the same length has another character there, as in a longer one it may just have moved.
      */
     fun gone(
         first: DecodedObjects,
@@ -75,7 +76,12 @@ internal class ExampleLeaf(
         if (!readable) return emptySet()
         val left = observe(second)
         if (left.all { it === OMITTED }) return emptySet()
-        return seen(first).filterTo(HashSet()) { it !in left }
+        val places = left.filterIsInstance<ScalarTextVariants.Part>().mapTo(HashSet()) { it.length to it.index }
+        return seen(first).filterTo(HashSet()) {
+            it !in left &&
+                it !== ScalarTextVariants.UNREADABLE &&
+                (it !is ScalarTextVariants.Part || (it.length to it.index) in places)
+        }
     }
 
     private fun observe(decoded: DecodedObjects): Set<Any?> {

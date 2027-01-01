@@ -37,7 +37,9 @@ and Security. Entries are written for users of the library and name every breaki
   - Optional properties are not `required`; their constant default values, read from the body's example, are written as
     `default`. A default that may depend on another value of the object, also on one inside a value that is `null`,
     empty or left out in the example, or that differs between two objects of the example, is not written. Neither is
-    that of a property without which an object of the example, keeping its other values, is rejected.
+    that of a property without which an object of the example, keeping its other values, is rejected. Beside a
+    required, non-null contextual or overridden property written as a JSON string, number or boolean, the defaults are
+    kept when that scalar can be changed in every letter and digit without moving them.
   - Instantiations of a generic class or generic sealed type get their own schemas, named after their element types
     when there are several. A type argument that the Kotlin compiler drops (described as `kotlin.Unit`) accepts any
     JSON.

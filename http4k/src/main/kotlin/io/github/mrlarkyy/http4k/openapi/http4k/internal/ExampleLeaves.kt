@@ -45,7 +45,9 @@ internal class ExampleLeaves(
         val element = type.getElementDescriptor(index)
         val given = objects.mapNotNull { it[name] }
         val inProperty = path + ExampleLeaf.Step.Property(name)
-        val leaves = ofValues(element, given, inProperty, depth + 1)
+        val isRequired = !type.isElementOptional(index) && given.size == objects.size
+        val scalar = if (isRequired) ofOverridden(element, given, inProperty) else null
+        val leaves = scalar?.let(::listOf) ?: ofValues(element, given, inProperty, depth + 1)
         if (given.size == objects.size) return leaves
         // The property is left out of the JSON while it has its default.
         val added =
@@ -63,6 +65,21 @@ internal class ExampleLeaves(
                 owns = { it !in given },
             ) { if (it is JsonObject) listOf(it[name]) else emptyList() }
         return leaves + absent
+    }
+
+    /**
+     * The leaf of a required value of an overridden type, such as a contextual one, that is written as a scalar in every
+     * object; null for any other value.
+     */
+    private fun ofOverridden(
+        descriptor: SerialDescriptor,
+        values: List<JsonElement>,
+        path: List<ExampleLeaf.Step>,
+    ): ExampleLeaf? {
+        val resolved = resolver.resolve(descriptor)
+        if (resolved.override == null || resolved.nullable || resolved.descriptor.isUnknownType()) return null
+        val changes = ScalarTextVariants.changesOf(values) ?: return null
+        return ExampleLeaf(path, changes, observed = ScalarTextVariants::observed)
     }
 
     /** The leaves of [values], which are all at [path] and described by [descriptor]. */
