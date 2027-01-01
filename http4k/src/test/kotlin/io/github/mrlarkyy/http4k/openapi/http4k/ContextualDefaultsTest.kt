@@ -27,6 +27,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /** Defaults of classes that have a required value of a contextual serializer, which is changed as its JSON scalar. */
 class ContextualDefaultsTest {
@@ -1019,6 +1020,68 @@ class ContextualDefaultsTest {
     @Test
     fun `a default that needs the text of another one keeps the unrelated default`() {
         assertEquals(parse("""{"priority":1}"""), defaults(Printed(Money("1250", "EUR")), "Printed"))
+    }
+
+    @Test
+    fun `a serializer that renders its own class while that is probed does not go on without end`() {
+        val example = Priced(Money("10.50", "EUR"))
+        lateinit var renderer: KotlinxApiRenderer
+        var depth = 0
+        var deepest = 0
+        val reading =
+            object : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { text ->
+                depth++
+                deepest = maxOf(deepest, depth)
+                // Stops the test itself, should the renderer not stop.
+                if (depth < 10) renderer.toSchema(example, null, null)
+                depth--
+                money(text, "[A-Z]{3}")
+            }) {}
+        renderer = renderer(reading)
+
+        assertEquals(parse("""{"priority":1}"""), defaults(example, "Priced", renderer))
+        // Only the outer render reads the defaults.
+        assertEquals(1, deepest)
+    }
+
+    @Test
+    fun `serializers of two classes that render each other while probed do not go on without end`() {
+        val example = Priced(Money("10.50", "EUR"))
+        val other = Derived(Money("10.50", "EUR"))
+        lateinit var renderer: KotlinxApiRenderer
+        var depth = 0
+        var deepest = 0
+        val reading =
+            object : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { text ->
+                depth++
+                deepest = maxOf(deepest, depth)
+                // Stops the test itself, should the renderer not stop.
+                if (deepest <= 2) listOf(example, other).forEach { renderer.toSchema(it, null, null) }
+                depth--
+                money(text, "[A-Z]{3}")
+            }) {}
+        renderer = renderer(reading)
+
+        assertEquals(parse("""{"priority":1}"""), defaults(example, "Priced", renderer))
+        // The outer render reads one class and the render inside it the other.
+        assertEquals(2, deepest)
+    }
+
+    @Test
+    fun `defaults are read by the next render after an error ended the first one`() {
+        val example = Priced(Money("10.50", "EUR"))
+        var broken = true
+        val failing =
+            object : TextSerializer<Money>("probe.Money", { "${it.amount} ${it.currency}" }, { text ->
+                if (broken) throw LinkageError("incompatible")
+                money(text, "[A-Z]{3}")
+            }) {}
+        val renderer = renderer(failing)
+
+        assertFailsWith<LinkageError> { renderer.toSchema(example, null, null) }
+        broken = false
+
+        assertEquals(parse("""{"priority":1}"""), defaults(example, "Priced", renderer))
     }
 
     private fun format(money: KSerializer<Money>): ConfigurableKotlinxSerialization =

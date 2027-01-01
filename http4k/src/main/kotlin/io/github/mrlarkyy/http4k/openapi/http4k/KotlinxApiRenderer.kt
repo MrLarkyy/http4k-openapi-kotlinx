@@ -440,7 +440,8 @@ public class KotlinxApiRenderer
                 known.defaultsOf(encoded) { budget ->
                     defaultValues.probe(serializer, encoded, schema, clockChecked, budget)
                 }
-                    // A class over its limits has no defaults at all, so it does not matter which example came first.
+                    // A class over its limits has no defaults at all, so it does not matter which example came first. One
+                    // that is being read has an empty map instead and registers nothing, as its defaults are still to come.
                     ?: schema.definitions.keys.associateWith { emptyMap() }
             defaults.forEach { (name, values) ->
                 registry.registerDefaults(documentName(name), omittedDefaults.without(schema.definitions.getValue(name), values))

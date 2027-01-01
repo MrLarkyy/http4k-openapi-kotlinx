@@ -11,7 +11,8 @@ import kotlin.concurrent.withLock
  * examples told about defaults. A class beyond the bound gets an entry that is not kept.
  *
  * Walking and probing run user code, which may call the renderer again. A thread that does so never waits for another
- * entry, so two threads whose classes render each other cannot deadlock.
+ * entry, so two threads whose classes render each other cannot deadlock. Nor does it read the examples of a class while
+ * it already reads one of them, so classes that render each other are nested at most once each.
  */
 internal class ClassCache(
     private val capacity: Int,
@@ -19,6 +20,9 @@ internal class ClassCache(
     private val entries = ConcurrentHashMap<Class<*>, Entry>()
     private val adding = ReentrantLock()
     private val busy = ConcurrentHashMap.newKeySet<Thread>()
+
+    // By class and not by entry, as a class that a busy thread asks for has a new entry each time.
+    private val probing = ConcurrentHashMap.newKeySet<Pair<Thread, Class<*>>>()
 
     /** The number of classes that are kept. */
     val size: Int get() = entries.size
@@ -71,11 +75,21 @@ internal class ClassCache(
             }
         }
 
-        /** As [ProbedExamples.defaultsOf]. */
+        /**
+         * As [ProbedExamples.defaultsOf], but empty, without any definition, when [probe] of this class is what called
+         * the renderer again on this thread: that tells nothing about the defaults, while null says there are none.
+         */
         fun defaultsOf(
             example: JsonObject,
             probe: (DecodingBudget) -> Map<String, Map<String, JsonElement>>,
-        ): Map<String, Map<String, JsonElement>>? =
-            examples.defaultsOf(example, mayWait = !isBusy()) { budget -> busyWith { probe(budget) } }
+        ): Map<String, Map<String, JsonElement>>? {
+            val mark = Thread.currentThread() to type
+            if (!probing.add(mark)) return emptyMap()
+            try {
+                return examples.defaultsOf(example, mayWait = !isBusy()) { budget -> busyWith { probe(budget) } }
+            } finally {
+                probing.remove(mark)
+            }
+        }
     }
 }

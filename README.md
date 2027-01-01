@@ -154,7 +154,9 @@ defined once. `required` lists the properties in declaration order.
   `explicitNulls = false`.
 - Default values are written as `default`. They come from the example of the body: it is encoded and decoded again
   without the optional properties and with changed values, whatever `encodeDefaults` says, so the constructors and
-  serializers of your classes run several times, also with values that are not in your example.
+  serializers of your classes run several times, also with values that are not in your example. When one of them calls
+  the same renderer meanwhile, that call does not read the defaults of the class again and shows none that are not
+  known yet.
 - There is no `default` when the class does not occur in any example that can be decoded, when the value is longer
   than 4096 characters of JSON or is no finite number, or when it is not constant: random, clock, copied from another
   property, or different in two objects of an example, two examples or two classes with one serial name. Each object
